@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller (exe đưa lên GitHub Release, không commit)
+app_python/build/
+app_python/dist/
+*.spec
+
+# Dữ liệu chạy thật – không bao giờ đẩy lên
+*.xlsx
+*.xls
+*.csv
+*.pdf
+anh-loi/
+*.log
+settings.json
+appsettings.json

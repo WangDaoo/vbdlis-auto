@@ -1,0 +1,2555 @@
+"""Giao diện tkinter – một cửa sổ, bố cục theo bản dựng HTML của người dùng.
+
+┌ Tệp  Chạy  Xem ─────────────────────────────────────────────────────────────────────────┐
+│ [Tổng quan][Biên nhận][Chủ sử dụng][Thửa đất][Giấy tờ][Cài đặt]   │ Phiên đăng nhập       │
+│  ô đếm · bảng luồng / bảng dữ liệu theo tab · bảng lỗi kiểm tra §5 │ Dữ liệu (.xlsx / CSV) │
+│                                                                   │ Chạy (giai đoạn A/B/C)│
+│                                                                   │ Điều khiển  ▶ ■ ‖     │
+├ Bảng dữ liệu Excel  Tìm [   ] [Tất cả][Chưa chạy][Dở dang][Kiểm tay][Lỗi Excel][Lỗi chạy] ┤
+│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Luồng │ Vấn đề / Lỗi │ Cảnh báo │ Thời điểm │
+├ Thông báo lỗi ───────────────────────────┬ Nhật ký hoạt động ─────────────────────────────┤
+└ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                          Chế độ: Mô phỏng · Chạy thử ─────┘
+Chọn một dòng → các tab phía trên chỉ hiện TB đó. Cột □ chọn dòng để «Chạy (n dòng đã chọn)».
+Chuột phải dòng ⚠ Cần kiểm tra tay để mở khóa. Bấm đúp → ảnh chụp lỗi hoặc cửa sổ chi tiết TB.
+Widget chỉ được đụng trên luồng chính; luồng chạy gửi sự kiện qua queue, đọc bằng after(150).
+"""
+from __future__ import annotations
+
+import collections
+import copy
+import logging
+import os
+import queue
+import re
+import threading
+import time
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+from . import catalog, chrome, config, excel_io, scan_dir, validator
+from .engine import DONE_LEVEL, Engine
+from .models import (BLOCK, FIX, ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY,
+                     ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo)
+from .state import StateStore
+
+log = logging.getLogger("vbdlis")
+
+# ---------------------------------------------------------------- màu & chữ
+BG, CARD, LINE = "#dcdad5", "#ffffff", "#aba79e"
+INK, MUTED = "#1a1a1a", "#555555"
+HEAD = "#4a6984"
+GREEN, AMBER, BLUE, GRAY, RED, ORANGE = "#15803d", "#b45309", "#1d4ed8", "#6b7280", "#b91c1c", "#c2410c"
+SOFT = {GREEN: "#dcfce7", AMBER: "#fef3c7", BLUE: "#dbeafe", GRAY: "#f3f4f6", RED: "#fee2e2", ORANGE: "#ffedd5"}
+F = "Segoe UI"
+_K = 1.0   # hệ số phóng chữ của Windows (1.0 = 100 %), đặt khi tạo App
+
+
+def px(n: float) -> int:
+    """Đổi kích thước thiết kế ở 100 % sang pixel thật (cột bảng, độ rộng khung, ngắt dòng)."""
+    return int(round(n * _K))
+
+LEVEL_VI = {BLOCK: "⛔ Lỗi", FIX: "🔧 Tự sửa", WARN: "⚠ Cảnh báo"}
+DKCG = ["Chưa đủ điều kiện cấp giấy", "Đủ điều kiện cấp giấy",
+        "Không đủ điều kiện cấp giấy", "Không có nhu cầu cấp giấy"]
+STEPS = ["Tiếp nhận", "Chuyển CV", "Nhập đơn", "Chuyển LĐ", "Hồ sơ quét", "Trả hồ sơ"]
+DONE_STEPS = {ST_TIEPNHAN: 2, ST_CHUYENLD: 4, ST_XONG: 6}
+
+# nhóm trạng thái → (nhãn ô đếm, màu)
+BUCKETS = [("xong", "✓ Xong", GREEN), ("do", "◐ Dở dang", AMBER), ("dang", "▶ Đang chạy", BLUE),
+           ("chua", "○ Chưa chạy", GRAY), ("loi", "⛔ Lỗi", RED), ("kiemtay", "⚠ Kiểm tay", ORANGE)]
+BUCKET_COLOR = {k: c for k, _, c in BUCKETS}
+BUCKET_HINT = {
+    "xong": "Đã Trả hồ sơ – xong hẳn",
+    "do": "Đã nhập một phần (○ tiếp nhận / ◐ chuyển LĐ / ◇ chạy thử) – lượt sau làm tiếp",
+    "dang": "Đang có luồng làm",
+    "chua": "Chưa chạy hoặc đang chờ trong hàng đợi",
+    "loi": "Dữ liệu sai/thiếu (bỏ qua, không nhập) hoặc lỗi lúc chạy",
+    "kiemtay": "Đã bấm nút không hoàn tác được mà chưa thấy xác nhận – kiểm tra tay trên VBDLIS",
+}
+
+
+# Tk trên Windows vẽ hỏng phần lớn ký hiệu/emoji khi phải mượn font khác (nhất là chữ đậm), còn font
+# «Segoe UI Symbol» thì hỏng dấu tiếng Việt. Nên mọi chữ hiển thị đi qua G(): chỉ giữ ký hiệu có sẵn
+# trong Segoe UI (bộ WGL4). Dữ liệu, file nhật ký và file kết quả vẫn giữ ký hiệu gốc.
+GLYPH = {"✓": "√", "✔": "√", "✗": "×", "✖": "×", "✕": "×", "⛔": "×", "⚠": "▲", "◐": "●", "◇": "◊",
+         "◆": "♦", "▶": "►", "◀": "◄", "⏸": "‖", "ℹ": "•", "🔧": "≈", "✎": "≈", "⬇": "↓", "☰": "≡",
+         "↻": "»", "️": ""}
+_DROP = re.compile("[\U0001F300-\U0001FAFF☀-⛿] ?")
+_GT = str.maketrans(GLYPH)
+
+
+def G(text):
+    if not isinstance(text, str):
+        return text
+    return _DROP.sub("", text.translate(_GT))
+
+
+def _install_glyph_fix():
+    """Cho mọi option text/label/values của widget đi qua G() (gồm Treeview, Notebook, Menu)."""
+    if getattr(tk.Misc, "_glyph_fixed", False):
+        return
+
+    def clean(cnf):
+        for k in ("text", "label", "values"):
+            if k in cnf:
+                v = cnf[k]
+                cnf[k] = [G(x) for x in v] if isinstance(v, (list, tuple)) else G(v)
+        return cnf
+
+    orig_opts, orig_fmt = tk.Misc._options, ttk._format_optdict
+
+    def _options(self, cnf, kw=None):
+        if isinstance(cnf, dict):
+            cnf = clean(dict(cnf))
+        if kw:
+            kw = clean(dict(kw))
+        return orig_opts(self, cnf, kw)
+
+    def _format_optdict(optdict, script=False, ignore=None):
+        return orig_fmt(clean(dict(optdict)), script, ignore)
+
+    tk.Misc._options = _options
+    ttk._format_optdict = _format_optdict
+    tk.Misc._glyph_fixed = True
+
+
+def _setup_logging() -> str:
+    path = os.path.join(config.data_dir(), "logs", f"app_{datetime.now():%Y%m%d}.log")
+    if not log.handlers:
+        h = logging.FileHandler(path, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        log.addHandler(h)
+        log.setLevel(logging.INFO)
+    return path
+
+
+# ---------------------------------------------------------------- phân loại TB (không đụng widget)
+
+ACTIVE: set[str] = set()   # TB đang có luồng giữ (App cập nhật từ sự kiện «worker», chỉ trên luồng chính)
+
+
+def bucket(h: HoSo) -> str:
+    st = h.status or ST_CHUA
+    if st == ST_XONG:
+        return "xong"
+    if st == ST_KIEMTAY:
+        return "kiemtay"
+    if st.startswith("✗"):
+        return "loi"
+    if h.tb in ACTIVE or st == ST_DANG:      # engine giữ ○/◐ trong lúc làm giai đoạn sau
+        return "dang"
+    if h.blocked and st in (ST_CHUA, ST_CHO):
+        return "loi"
+    if st in (ST_TIEPNHAN, ST_CHUYENLD, ST_CHAYTHU):
+        return "do"
+    return "chua"
+
+
+def needs_look(h: HoSo) -> bool:
+    return bool(h.errors) or any(i.level in (BLOCK, WARN) for i in h.issues) or bucket(h) in ("loi", "kiemtay")
+
+
+def step_pos(step: str) -> int | None:
+    """Tên bước của engine («Nhập đơn: Chủ 2») → vị trí trên thanh 6 bước."""
+    s = step or ""
+    if s.startswith("Tiếp nhận:"):
+        return 1 if "Thực thi" in s else 0
+    if s.startswith("Nhập đơn:"):
+        return 3 if "Thực thi" in s else 2
+    if s.startswith("Trả hồ sơ:"):
+        rest = s.split(":", 1)[1]
+        return 5 if ("Kết ISO" in rest or "Trả hồ sơ" in rest) else 4
+    return None
+
+
+def progress_of(h: HoSo, done_status: str = "") -> tuple[int, int | None, str]:
+    """(số bước đã xong, vị trí bước hiện tại hoặc None, kiểu bước hiện tại run/err/warn/dry)."""
+    done = DONE_STEPS.get(h.status) or DONE_STEPS.get(done_status, 0)
+    b = bucket(h)
+    if b == "dang":
+        p = step_pos(h.step)
+        return (p if p is not None else done), (p if p is not None else done), "run"
+    if b in ("loi", "kiemtay") or h.status == ST_CHAYTHU:
+        if b == "loi" and h.blocked and not h.status.startswith("✗"):
+            return 0, None, ""
+        kind = {"loi": "err", "kiemtay": "warn"}.get(b, "dry")
+        return done, min(done, 5), kind
+    return done, None, ""
+
+
+def progress_text(done: int, cur: int | None, kind: str) -> str:
+    mark = {"run": "▶", "err": "✗", "warn": "▲", "dry": "◇"}.get(kind, "")
+    out = []
+    for i in range(6):
+        if cur is not None and i == cur and mark:
+            out.append(mark)
+        else:
+            out.append("●" if i < done else "○")
+    return "".join(out)
+
+
+def first_problem(h: HoSo) -> str:
+    items = list(h.errors) + [i.line() for i in h.issues if i.level == BLOCK] + \
+        [i.line() for i in h.issues if i.level == WARN]
+    if not items:
+        fixes = sum(1 for i in h.issues if i.level == FIX)
+        return f"🔧 {fixes} chỗ app tự chuẩn hóa" if fixes else ""
+    icon = "⛔" if (h.errors or h.blocked) else "⚠"
+    more = f"  (+{len(items) - 1})" if len(items) > 1 else ""
+    return f"{icon} {items[0]}{more}"
+
+
+# ---------------------------------------------------------------- khối giao diện nhỏ
+
+class Card(tk.Frame):
+    def __init__(self, master, title: str = "", **kw):
+        super().__init__(master, bg=CARD, highlightbackground=LINE, highlightthickness=1, **kw)
+        if title:
+            tk.Label(self, text=title, bg=CARD, fg=MUTED, font=(F, 9, "bold")).pack(anchor="w", padx=10, pady=(6, 0))
+
+
+class Stepper(tk.Frame):
+    """Thanh 6 bước: xanh = xong, lam = đang làm, đỏ = lỗi, cam = kiểm tay, xám = chưa tới."""
+
+    def __init__(self, master, bg=CARD, small=False):
+        super().__init__(master, bg=bg)
+        self.cells = []
+        for i, name in enumerate(STEPS):
+            lb = tk.Label(self, text=name, font=(F, 8 if small else 9), padx=6 if small else 9, pady=1 if small else 3,
+                          bg=SOFT[GRAY], fg=MUTED)
+            lb.pack(side="left", padx=(0, 2))
+            self.cells.append(lb)
+
+    def set(self, done: int, cur: int | None = None, kind: str = "", off_from: int = 6):
+        for i, lb in enumerate(self.cells):
+            if cur is not None and i == cur and kind:
+                c = {"run": BLUE, "err": RED, "warn": ORANGE, "dry": BLUE}[kind]
+                lb.configure(bg=c, fg="white", text=("▶ " if kind == "run" else "") + STEPS[i])
+            elif i < done:
+                lb.configure(bg=GREEN, fg="white", text="✓ " + STEPS[i])
+            elif i >= off_from:
+                lb.configure(bg=BG, fg="#b8bec7", text=STEPS[i])
+            else:
+                lb.configure(bg=SOFT[GRAY], fg=MUTED, text=STEPS[i])
+
+
+def _tree(master, cols, height=8, stretch=()):
+    frame = tk.Frame(master, bg=CARD)
+    tv = ttk.Treeview(frame, columns=[c[0] for c in cols], show="headings", height=height, selectmode="browse")
+    for name, w in cols:
+        tv.heading(name, text=name, anchor="w")
+        tv.column(name, width=w, stretch=name in stretch, anchor="w")
+    sy = ttk.Scrollbar(frame, orient="vertical", command=tv.yview)
+    tv.configure(yscrollcommand=sy.set)
+    tv.pack(side="left", fill="both", expand=True)
+    sy.pack(side="right", fill="y")
+    tv.tag_configure("block", foreground=RED)
+    tv.tag_configure("warn", foreground=AMBER)
+    tv.tag_configure("fix", foreground=BLUE)
+    return frame, tv
+
+
+def _fill(tv, rows, tags=None):
+    tv.delete(*tv.get_children())
+    for i, r in enumerate(rows):
+        tv.insert("", "end", values=r, tags=(tags[i],) if tags else ())
+
+
+def _issue_rows(issues):
+    tag = {BLOCK: "block", FIX: "fix", WARN: "warn"}
+    return ([(LEVEL_VI.get(i.level, i.level), i.code, i.where, i.message) for i in issues],
+            [tag.get(i.level, "") for i in issues])
+
+
+class _RtIssue:
+    """Lỗi lúc chạy (chuỗi 'MÃ – nội dung') hiển thị chung bảng với Issue."""
+    def __init__(self, text: str):
+        self.code, _, self.message = text.partition(" – ")
+        self.level, self.where, self.tb, self.row = BLOCK, "Lúc chạy", "", 0
+
+
+# ====================================================================== cửa sổ chi tiết TB
+
+class DetailWindow(tk.Toplevel):
+    def __init__(self, app: "App"):
+        super().__init__(app, bg=BG)
+        self.app = app
+        self.tb = ""
+        self.title("Chi tiết TB")
+        self.geometry("980x600")
+        self.minsize(760, 460)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.bind("<Escape>", lambda e: self._close())
+        self.bind("<Left>", lambda e: self.app.move_selection(-1))
+        self.bind("<Right>", lambda e: self.app.move_selection(1))
+
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=12, pady=(10, 4))
+        self.l_title = tk.Label(top, text="TB", bg=BG, fg=INK, font=(F, 16, "bold"))
+        self.l_title.pack(side="left")
+        self.l_status = tk.Label(top, text="", font=(F, 10, "bold"), padx=10, pady=2)
+        self.l_status.pack(side="left", padx=10)
+        tk.Button(top, text="TB sau ▶", relief="flat", bg=CARD, command=lambda: self.app.move_selection(1)).pack(side="right")
+        tk.Button(top, text="◀ TB trước", relief="flat", bg=CARD, command=lambda: self.app.move_selection(-1)).pack(side="right", padx=4)
+        self.stepper = Stepper(self, bg=BG)
+        self.stepper.pack(fill="x", padx=12)
+        self.l_step = tk.Label(self, text="", bg=BG, fg=MUTED, font=(F, 9), anchor="w")
+        self.l_step.pack(fill="x", padx=12, pady=(2, 6))
+
+        self.nb = ttk.Notebook(self)
+        self.nb.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+
+        # Tab 1: tổng quát
+        t1 = tk.Frame(self.nb, bg=CARD)
+        self.kv = {}
+        grid = tk.Frame(t1, bg=CARD)
+        grid.pack(fill="x", padx=10, pady=8)
+        for r, key in enumerate(("Số biên nhận", "Địa chỉ tài sản", "Người nộp", "Luồng · thời điểm", "Ghi chú Excel")):
+            tk.Label(grid, text=key, bg=CARD, fg=MUTED, font=(F, 9)).grid(row=r, column=0, sticky="nw", pady=2, padx=(0, 12))
+            v = tk.Label(grid, text="", bg=CARD, fg=INK, font=(F, 10), anchor="w", justify="left", wraplength=px(780))
+            v.grid(row=r, column=1, sticky="w", pady=2)
+            self.kv[key] = v
+        shot = tk.Frame(t1, bg=CARD)
+        shot.pack(fill="x", padx=10)
+        self.b_shot = tk.Button(shot, text="🖼 Mở ảnh chụp lúc lỗi", relief="flat", bg=SOFT[RED], command=self._open_shot)
+        tk.Label(t1, text="Lỗi & cảnh báo", bg=CARD, fg=MUTED, font=(F, 9, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
+        f, self.tv_iss = _tree(t1, [("Mức", 105), ("Mã", 120), ("Ở đâu", 110), ("Nội dung", 600)], 8, ("Nội dung",))
+        f.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.nb.add(t1, text="  Tổng quát  ")
+
+        # Tab 2–4
+        t2 = tk.Frame(self.nb, bg=CARD)
+        f, self.tv_chu = _tree(t2, [("#", 30), ("Họ tên", 190), ("Số giấy tờ", 110), ("Loại", 130), ("Năm sinh", 70),
+                                    ("Giới", 50), ("Địa chỉ", 320)], 6, ("Địa chỉ",))
+        f.pack(fill="both", expand=True, padx=10, pady=(10, 4))
+        f, self.tv_chu_iss = _tree(t2, [("Mức", 105), ("Mã", 60), ("Ở đâu", 110), ("Nội dung", 600)], 5, ("Nội dung",))
+        f.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.nb.add(t2, text="  Chủ sử dụng  ")
+
+        t3 = tk.Frame(self.nb, bg=CARD)
+        f, self.tv_thua = _tree(t3, [("Tờ", 45), ("Thửa", 55), ("Diện tích", 80), ("MĐSD", 70), ("Thời hạn", 90),
+                                     ("Nguồn gốc", 260), ("Địa chỉ", 250)], 6, ("Nguồn gốc", "Địa chỉ"))
+        f.pack(fill="both", expand=True, padx=10, pady=(10, 4))
+        f, self.tv_thua_iss = _tree(t3, [("Mức", 105), ("Mã", 60), ("Ở đâu", 110), ("Nội dung", 600)], 5, ("Nội dung",))
+        f.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.nb.add(t3, text="  Thửa đất  ")
+
+        t4 = tk.Frame(self.nb, bg=CARD)
+        bar = tk.Frame(t4, bg=CARD)
+        bar.pack(fill="x", padx=10, pady=(8, 0))
+        self.l_files = tk.Label(bar, text="", bg=CARD, fg=INK, font=(F, 9))
+        self.l_files.pack(side="left")
+        tk.Button(bar, text="📂 Mở thư mục TB", relief="flat", bg=SOFT[BLUE], command=self._open_dir).pack(side="right")
+        f, self.tv_files = _tree(t4, [("Loại", 150), ("Tên file", 420), ("Có trên máy", 110), ("Dài đường dẫn", 120)],
+                                 5, ("Tên file",))
+        f.pack(fill="both", expand=True, padx=10, pady=(6, 4))
+        f, self.tv_file_iss = _tree(t4, [("Mức", 105), ("Mã", 60), ("Ở đâu", 110), ("Nội dung", 600)], 5, ("Nội dung",))
+        f.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.nb.add(t4, text="  Giấy tờ quét  ")
+
+        t5 = tk.Frame(self.nb, bg=CARD)
+        self.logbox = tk.Text(t5, wrap="none", font=("Consolas", 9), state="disabled", relief="flat", bg="#fbfbfc")
+        sb = ttk.Scrollbar(t5, orient="vertical", command=self.logbox.yview)
+        self.logbox.configure(yscrollcommand=sb.set)
+        self.logbox.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
+        sb.pack(side="right", fill="y", pady=10)
+        self.nb.add(t5, text="  Nhật ký TB  ")
+        self.tabs = [t1, t2, t3, t4, t5]
+        self.h: HoSo | None = None
+
+    def _close(self):
+        self.app.detail = None
+        self.destroy()
+
+    def _open_shot(self):
+        if self.h and self.h.screenshot and os.path.isfile(self.h.screenshot):
+            os.startfile(self.h.screenshot)
+
+    def _open_dir(self):
+        if not self.h:
+            return
+        for f in self.h.files:
+            d = os.path.dirname(f["path"])
+            if os.path.isdir(d):
+                os.startfile(d)
+                return
+        messagebox.showinfo("Không có thư mục", f"TB {self.h.tb} chưa có file quét nào trên máy.", parent=self)
+
+    def show(self, h: HoSo | None):
+        self.h = h
+        if h is None:
+            self.l_title.configure(text="Chưa chọn TB")
+            return
+        app, s = self.app, self.app.settings
+        self.tb = h.tb
+        self.title(f"Chi tiết TB {h.tb}")
+        b = bucket(h)
+        c = BUCKET_COLOR[b]
+        self.l_title.configure(text=f"TB {h.tb}")
+        self.l_status.configure(text=h.status + ("  · dữ liệu lỗi" if h.blocked and b == "loi" else ""), bg=SOFT[c], fg=c)
+        done, cur, kind = progress_of(h, app.done_status(h.tb))
+        self.stepper.set(done, cur, kind, off_from=6 if s.scan_dir else 4)
+        self.l_step.configure(text=(f"Bước: {h.step}" if h.step else "")
+                              + ("" if s.scan_dir else "   ·   Chưa gán thư mục quét → chỉ chạy tới Chuyển LĐ (◐)"))
+
+        nn = h.nguoi_nop or {}
+        src = "cột Người nộp" if h.nguoi_nop_raw else "lấy chủ thứ nhất"
+        self.kv["Số biên nhận"].configure(text=h.so_bien_nhan or "(trống)")
+        self.kv["Địa chỉ tài sản"].configure(text=h.dia_chi or "(trống)")
+        self.kv["Người nộp"].configure(text=f"{nn.get('ho_ten', '')} · {nn.get('so_giay_to', '')} · {nn.get('dia_chi', '')}  ({src})")
+        self.kv["Luồng · thời điểm"].configure(text=" · ".join(x for x in (h.worker, h.finished_at) if x) or "—")
+        self.kv["Ghi chú Excel"].configure(text=h.ghi_chu or "—")
+        if h.screenshot and os.path.isfile(h.screenshot):
+            self.b_shot.pack(side="left")
+        else:
+            self.b_shot.pack_forget()
+
+        all_iss = list(h.issues) + [_RtIssue(e) for e in h.errors]
+        _fill(self.tv_iss, *_issue_rows(all_iss))
+        chu_iss = [i for i in all_iss if i.where.startswith("Chủ") or i.code.startswith("C")]
+        thua_iss = [i for i in all_iss if i.where.startswith("Thửa") or i.code.startswith("D")]
+        f_iss = [i for i in all_iss if i.code.startswith("P")]
+        _fill(self.tv_chu, [(k, p.get("ho_ten", ""), p.get("so_giay_to", ""), p.get("loai_giay_to", ""),
+                             p.get("nam_sinh", ""), p.get("gioi_tinh", ""), p.get("dia_chi", ""))
+                            for k, p in enumerate(h.chu, 1)])
+        _fill(self.tv_chu_iss, *_issue_rows(chu_iss))
+        _fill(self.tv_thua, [(t.get("so_to", ""), t.get("so_thua", ""), t.get("dien_tich") or t.get("dien_tich_raw", ""),
+                              t.get("mdsd", ""), t.get("thoi_han", ""), t.get("nguon_goc", ""),
+                              t.get("dia_chi", "") or h.dia_chi) for t in h.thua])
+        _fill(self.tv_thua_iss, *_issue_rows(thua_iss))
+        kinds = {f["kind"] for f in h.files}
+        self.l_files.configure(text=(("✓ Có" if "DDK" in kinds else "✗ Thiếu") + " Đơn đăng ký (DDK)    "
+                                     + ("✓ Có" if "TBXN" in kinds else "✗ Thiếu") + " Thông báo xác nhận (TBXN)")
+                               if s.scan_dir or h.files else "Chưa gán thư mục quét – giai đoạn Hồ sơ quét / Trả hồ sơ không chạy")
+        _fill(self.tv_files, [({"DDK": "Đơn đăng ký", "TBXN": "Thông báo xác nhận"}.get(f["kind"], "?"),
+                               os.path.basename(f["path"]) or f["path"],
+                               "Có" if os.path.isfile(f["path"]) else "Không", len(f["path"])) for f in h.files])
+        _fill(self.tv_file_iss, *_issue_rows(f_iss))
+        for tab, name, iss, n in ((1, "Chủ sử dụng", chu_iss, len(h.chu)), (2, "Thửa đất", thua_iss, len(h.thua)),
+                                  (3, "Giấy tờ quét", f_iss, len(h.files))):
+            nb_ = sum(1 for i in iss if i.level == BLOCK)
+            nw = sum(1 for i in iss if i.level == WARN)
+            mark = (f" ⛔{nb_}" if nb_ else "") + (f" ⚠{nw}" if nw else "")
+            self.nb.tab(self.tabs[tab], text=f"  {name} ({n}){mark}  ")
+        nb_ = sum(1 for i in all_iss if i.level == BLOCK)
+        self.nb.tab(self.tabs[0], text="  Tổng quát" + (f" ⛔{nb_}" if nb_ else "") + "  ")
+        self._fill_log()
+
+    def _fill_log(self):
+        if not self.h:
+            return
+        key = f"TB {self.h.tb}"
+        lines = [ln for ln in self.app.log_lines if key in ln]
+        self.logbox.configure(state="normal")
+        self.logbox.delete("1.0", "end")
+        self.logbox.insert("end", G("\n".join(lines)) if lines else "(chưa có dòng nhật ký nào của TB này)")
+        self.logbox.configure(state="disabled")
+        self.logbox.see("end")
+
+
+# ====================================================================== nhật ký chung
+
+class LogWindow(tk.Toplevel):
+    def __init__(self, app: "App"):
+        super().__init__(app)
+        self.app = app
+        self.title("Nhật ký chạy")
+        self.geometry("900x420")
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        bar = tk.Frame(self)
+        bar.pack(fill="x", padx=8, pady=4)
+        tk.Button(bar, text="Mở file nhật ký", relief="flat", command=lambda: os.startfile(app.logfile)).pack(side="right")
+        tk.Label(bar, text=app.logfile, fg=MUTED).pack(side="left")
+        self.box = tk.Text(self, wrap="none", font=("Consolas", 9))
+        for tag, color in (("⛔", RED), ("⚠", AMBER), ("✓", GREEN), ("◇", BLUE), ("↻", MUTED)):
+            self.box.tag_configure(tag, foreground=color)
+        sb = ttk.Scrollbar(self, orient="vertical", command=self.box.yview)
+        self.box.configure(yscrollcommand=sb.set)
+        self.box.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
+        sb.pack(side="right", fill="y", pady=(0, 8))
+        for ln in app.log_lines:
+            self.add(ln)
+
+    def add(self, line: str):
+        lvl = line.split(" ", 2)[1] if line[:2].isdigit() and " " in line else line[:1]
+        self.box.insert("end", G(line) + "\n", (lvl,))
+        self.box.see("end")
+
+    def _close(self):
+        self.app.logwin = None
+        self.destroy()
+
+
+# ====================================================================== khung cuộn (thanh bên, tab Cài đặt)
+
+def _box_img(master, s: int, fill: str, border: str, mark: str | None) -> tk.PhotoImage:
+    """Ảnh ô tick s×s (+4 px trong suốt bên phải làm khoảng cách với chữ)."""
+    img = tk.PhotoImage(master=master, width=s + 4, height=s)
+    img.put(border, to=(0, 0, s, s))
+    img.put(fill, to=(1, 1, s - 1, s - 1))
+    if mark:
+        t = max(2, s // 6)                       # độ dày nét ✓
+        pts = []
+        a, b, c = (s * 0.22, s * 0.52), (s * 0.42, s * 0.72), (s * 0.80, s * 0.28)
+        for (x0, y0), (x1, y1) in ((a, b), (b, c)):
+            n = int(max(abs(x1 - x0), abs(y1 - y0)) * 2) + 1
+            pts += [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) for i in range(n + 1)]
+        for x, y in pts:
+            xi, yi = int(round(x)), int(round(y))
+            img.put(mark, to=(xi, yi - t // 2, xi + t // 2 + 1, yi + (t + 1) // 2))
+    return img
+
+
+def _autoscroll(sb: ttk.Scrollbar):
+    """Thanh cuộn (đặt bằng grid) chỉ hiện khi nội dung dài hơn khung."""
+    def set_(lo, hi):
+        if float(lo) <= 0.0 and float(hi) >= 1.0:
+            sb.grid_remove()
+        else:
+            sb.grid()
+        sb.set(lo, hi)
+    return set_
+
+
+class ScrollFrame(ttk.Frame):
+    """Canvas + khung trong; thanh cuộn tự ẩn khi nội dung vừa. Lăn chuột: App._wheel."""
+
+    def __init__(self, master, width: int | None = None):
+        super().__init__(master)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        if width:
+            self.canvas.configure(width=width)
+        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self._on_scroll)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+
+    def _on_scroll(self, lo, hi):
+        self.sb.set(lo, hi)
+        if float(lo) <= 0.0 and float(hi) >= 1.0:
+            if self.sb.winfo_ismapped():
+                self.sb.pack_forget()
+        elif not self.sb.winfo_ismapped():
+            self.sb.pack(side="right", fill="y", before=self.canvas)
+
+
+# ====================================================================== cài đặt
+
+class SettingsPanel(ttk.Frame):
+    """Toàn bộ ô cài đặt. Dùng trong tab «Cài đặt» và trong SettingsDialog."""
+
+    def __init__(self, master, app: "App"):
+        super().__init__(master, padding=(10, 6))
+        self.app = app
+        self.sv = {k: tk.StringVar() for k in
+                   ("base_url", "chrome_path", "chromedriver_path", "tai_khoan", "phuong_xa", "quy_trinh",
+                    "dieu_kien_cap_giay", "noi_cap", "nhe_chan", "nhe_an")}
+        self.iv = {"workers": tk.IntVar(), "demo_loi_pct": tk.IntVar()}
+        self.dv = tk.DoubleVar()
+        self.bv = {k: tk.BooleanVar() for k in
+                   ("dry_run", "stage_a", "stage_b", "dang_ky_lan_dau", "hide_chrome", "che_do_nhe")}
+        self.mode = tk.StringVar()
+        self.load()
+        body = self
+        body.columnconfigure(1, weight=1)
+        r = 0
+
+        def head(text):
+            nonlocal r
+            ttk.Label(body, text=text, font=(F, 10, "bold"), foreground=HEAD).grid(
+                row=r, column=0, columnspan=3, sticky="w", pady=(8, 2))
+            r += 1
+
+        def row(label, widget, extra=None):
+            nonlocal r
+            ttk.Label(body, text=label).grid(row=r, column=0, sticky="w", pady=2)
+            widget.grid(row=r, column=1, sticky="we", padx=6)
+            if extra:
+                extra.grid(row=r, column=2)
+            r += 1
+
+        head("Chạy")
+        row("Số luồng (Chrome chạy cùng lúc)",
+            ttk.Spinbox(body, from_=1, to=config.MAX_WORKERS, width=5, textvariable=self.iv["workers"]))
+        m = ttk.Frame(body)
+        ttk.Radiobutton(m, text="Mô phỏng (không vào VBDLIS)", value="demo", variable=self.mode).pack(side="left")
+        ttk.Radiobutton(m, text="Thật (VBDLIS)", value="real", variable=self.mode).pack(side="left", padx=10)
+        row("Chế độ", m)
+        row("", ttk.Checkbutton(body, text="Chạy thử – dừng ngay trước nút Lưu / Thực thi đầu tiên",
+                                variable=self.bv["dry_run"]))
+        st = ttk.Frame(body)
+        ttk.Checkbutton(st, text="Tiếp nhận (A)", variable=self.bv["stage_a"]).pack(side="left")
+        ttk.Checkbutton(st, text="Nhập đơn → LĐ (B)", variable=self.bv["stage_b"]).pack(side="left", padx=8)
+        ttk.Label(st, text="Hoàn tất (C): bật khi gán thư mục quét", foreground=MUTED).pack(side="left", padx=8)
+        row("Giai đoạn", st)
+
+        head("Hồ sơ VBDLIS")
+        row("Tài khoản chuyên viên (bgi.…)", ttk.Entry(body, textvariable=self.sv["tai_khoan"], width=60))
+        row("Phường/Xã", ttk.Entry(body, textvariable=self.sv["phuong_xa"], width=60))
+        row("Quy trình", ttk.Entry(body, textvariable=self.sv["quy_trinh"], width=60))
+        row("Điều kiện cấp giấy", ttk.Combobox(body, textvariable=self.sv["dieu_kien_cap_giay"], values=DKCG,
+                                                state="readonly", width=58))
+        row("Nơi cấp mặc định", ttk.Entry(body, textvariable=self.sv["noi_cap"], width=60))
+        row("", ttk.Checkbutton(body, text="Đăng ký lần đầu", variable=self.bv["dang_ky_lan_dau"]))
+
+        head("Chrome")
+        row("Địa chỉ VBDLIS", ttk.Entry(body, textvariable=self.sv["base_url"], width=60))
+        row("Chrome (trống = tự tìm)", ttk.Entry(body, textvariable=self.sv["chrome_path"], width=60),
+            ttk.Button(body, text="Chọn…", command=lambda: self._pick("chrome_path")))
+        row("chromedriver (trống = tự tải)", ttk.Entry(body, textvariable=self.sv["chromedriver_path"], width=60),
+            ttk.Button(body, text="Chọn…", command=lambda: self._pick("chromedriver_path")))
+        row("", ttk.Checkbutton(body, text="Ẩn cửa sổ Chrome khi chạy (đưa ra ngoài màn hình, không tắt)",
+                                variable=self.bv["hide_chrome"]))
+
+        head("Tăng tốc trang VBDLIS")
+        row("", ttk.Checkbutton(body, text="Chế độ nhẹ – không tải ảnh/font, ẩn khối nặng, không chờ trang tải hết",
+                                variable=self.bv["che_do_nhe"]))
+        row("Không tải (mẫu địa chỉ)", ttk.Entry(body, textvariable=self.sv["nhe_chan"], width=60))
+        row("Ẩn khối (bộ chọn CSS)", ttk.Entry(body, textvariable=self.sv["nhe_an"], width=60))
+        ttk.Label(body, foreground=MUTED, justify="left", text=(
+            "Chỉ ẨN khối (không xóa), nút nhập liệu vẫn nguyên. Không bao giờ chặn .js / .css / API – app tự bỏ mẫu nguy hiểm.\n"
+            "Mẫu cách nhau bởi dấu cách (vd *.png *tile*), bộ chọn cách nhau bởi dấu phẩy (vd #map, .footer).\n"
+            "Có hiệu lực từ lần mở Chrome / chạy tiếp theo. Lỗi giao diện thì tắt ô này.")).grid(
+            row=r, column=0, columnspan=3, sticky="w", pady=(0, 2))
+        r += 1
+
+        head("Mô phỏng")
+        d = ttk.Frame(body)
+        ttk.Spinbox(d, from_=0, to=100, width=5, textvariable=self.iv["demo_loi_pct"]).pack(side="left")
+        ttk.Label(d, text="% TB gặp lỗi giả     hệ số thời gian").pack(side="left", padx=4)
+        ttk.Spinbox(d, from_=0.1, to=5, increment=0.1, width=5, textvariable=self.dv).pack(side="left")
+        row("Lỗi giả", d)
+        ttk.Label(body, foreground=MUTED, text=f"Dữ liệu app: {config.data_dir()}  ·  Không lưu mật khẩu / mã OTP.").grid(
+            row=r, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        r += 1
+        self.bot = ttk.Frame(body)
+        self.bot.grid(row=r, column=0, columnspan=3, sticky="we", pady=(10, 0))
+        self.b_save = ttk.Button(self.bot, text="Lưu cài đặt", style="Run.TButton", command=self._save)
+        self.b_save.pack(side="right")
+        self.l_run = ttk.Label(self.bot, text="", foreground=RED)
+        self.l_run.pack(side="left")
+
+    def load(self):
+        s = self.app.settings
+        for k, v in self.sv.items():
+            v.set(getattr(s, k))
+        for k, v in self.bv.items():
+            v.set(getattr(s, k))
+        self.iv["workers"].set(s.workers)
+        self.iv["demo_loi_pct"].set(s.demo_loi_pct)
+        self.dv.set(s.demo_toc_do)
+        self.mode.set(s.mode)
+
+    def set_running(self, running: bool):
+        self.b_save.state(["disabled"] if running else ["!disabled"])
+        self.l_run.configure(text="Đang chạy – dừng rồi mới đổi cài đặt" if running else "")
+
+    def _pick(self, key):
+        p = filedialog.askopenfilename(parent=self, filetypes=[("Chương trình", "*.exe")])
+        if p:
+            self.sv[key].set(p)
+
+    def _save(self) -> bool:
+        if self.app._running():
+            return False
+        s = self.app.settings
+        try:
+            workers = max(1, min(config.MAX_WORKERS, int(self.iv["workers"].get())))
+            loi = max(0, min(100, int(self.iv["demo_loi_pct"].get())))
+            toc = max(0.1, min(5.0, float(self.dv.get())))
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Sai số", "Số luồng / % lỗi / hệ số thời gian phải là số.", parent=self)
+            return False
+        for k, v in self.sv.items():
+            setattr(s, k, v.get().strip())
+        for k, v in self.bv.items():
+            setattr(s, k, v.get())
+        s.workers, s.demo_loi_pct, s.demo_toc_do = workers, loi, toc
+        s.mode = self.mode.get()
+        self.app.settings_changed()
+        return True
+
+
+class SettingsDialog(tk.Toplevel):
+    """Cửa sổ cài đặt rời (giữ cho tương thích); giao diện chính dùng tab «Cài đặt»."""
+
+    def __init__(self, app: "App"):
+        super().__init__(app, bg=BG)
+        self.app = app
+        self.title("Cài đặt")
+        self.transient(app)
+        self.resizable(False, False)
+        self.panel = SettingsPanel(self, app)
+        self.panel.pack(fill="both", expand=True)
+        self.panel.set_running(app._running())
+        self.panel.b_save.configure(command=self._save)
+        ttk.Button(self.panel.bot, text="Đóng", command=self.destroy).pack(side="right", padx=6)
+        self.sv, self.iv, self.dv, self.bv, self.mode = (self.panel.sv, self.panel.iv, self.panel.dv,
+                                                          self.panel.bv, self.panel.mode)
+        self.grab_set()
+
+    def _save(self):
+        if self.panel._save():
+            self.destroy()
+
+
+# ====================================================================== cửa sổ đăng nhập
+
+class LoginDialog(tk.Toplevel):
+    """Mỗi luồng 1 Chrome riêng. Người dùng tự đăng nhập + nhập mã Google Authenticator."""
+
+    def __init__(self, app: "App"):
+        super().__init__(app, bg=BG)
+        self.app = app
+        self.title("Đăng nhập VBDLIS cho từng luồng")
+        self.transient(app)
+        self.resizable(True, False)
+        ttk.Label(self, padding=8, wraplength=px(640), justify="left", text=(
+            "1. Bấm «Mở Chrome» ở từng luồng – mỗi luồng là một hồ sơ Chrome riêng, lưu trong máy này.\n"
+            "2. Trong cửa sổ Chrome vừa mở: đăng nhập VBDLIS, gõ mã Google Authenticator.\n"
+            "3. Bấm «Kiểm tra». Lần sau mở app, phiên vẫn còn nếu VBDLIS chưa cho hết hạn.\n"
+            "⚠ Mỗi luồng chỉ để ĐÚNG 1 tab VBDLIS – 2 tab chung một hồ sơ sẽ bị văng. "
+            "Không mở Chrome của luồng này bằng tay ở chỗ khác.")).pack(fill="x")
+        grid = ttk.Frame(self, padding=8)
+        grid.pack(fill="x")
+        for j, h in enumerate(("Luồng", "Cổng", "Trạng thái", "")):
+            ttk.Label(grid, text=h, font=(F, 9, "bold")).grid(row=0, column=j, sticky="w", padx=4)
+        self.labels = {}
+        for n in range(1, app.settings.workers + 1):
+            ttk.Label(grid, text=f"L{n}").grid(row=n, column=0, padx=4, pady=3)
+            ttk.Label(grid, text=str(config.port_of(n))).grid(row=n, column=1, padx=4)
+            v = tk.StringVar(value=G(app.sessions.get(n, ("", "Chưa kiểm"))[1]))
+            self.labels[n] = v
+            ttk.Label(grid, textvariable=v, width=58).grid(row=n, column=2, sticky="w", padx=4)
+            b = ttk.Frame(grid)
+            b.grid(row=n, column=3)
+            ttk.Button(b, text="Mở Chrome", command=lambda n=n: self.open(n)).pack(side="left", padx=2)
+            ttk.Button(b, text="Kiểm tra", command=lambda n=n: self.check(n)).pack(side="left", padx=2)
+            ttk.Button(b, text="Ẩn", width=5, command=lambda n=n: self.app.hide_show(n, True)).pack(side="left", padx=2)
+            ttk.Button(b, text="Hiện", width=5, command=lambda n=n: self.app.hide_show(n, False)).pack(side="left", padx=2)
+        bot = ttk.Frame(self, padding=8)
+        bot.pack(fill="x")
+        ttk.Button(bot, text="Mở tất cả", command=self.open_all).pack(side="left")
+        ttk.Button(bot, text="Kiểm tra tất cả", command=self.check_all).pack(side="left", padx=6)
+        ttk.Button(bot, text="Đóng", command=self.destroy).pack(side="right")
+
+    def update_row(self, n: int, text: str) -> None:
+        if n in self.labels and self.winfo_exists():
+            self.labels[n].set(G(text))
+
+    def open(self, n: int) -> None:
+        self.update_row(n, "Đang mở Chrome…")
+        self.app.open_chrome(n)
+
+    def open_all(self) -> None:
+        for n in self.labels:
+            self.open(n)
+
+    def check(self, n: int) -> None:
+        self.update_row(n, "Đang kiểm…")
+        self.app.check_session(n)
+
+    def check_all(self) -> None:
+        for n in self.labels:
+            self.check(n)
+
+
+# ====================================================================== cửa sổ chính
+
+LEVEL_NAME = {BLOCK: "⛔ Lỗi cứng", FIX: "🔧 Chuẩn hóa", WARN: "⚠ Cảnh báo"}
+LEVEL_ORDER = {BLOCK: 0, WARN: 1, FIX: 2}
+ROW_TAG = {"xong": "ok", "do": "mid", "loi": "err", "kiemtay": "manual", "dang": "running"}
+ROW_BG = {"ok": "#E8F5E9", "mid": "#FFFDE7", "err": "#FFEBEE", "manual": "#FFF3E0", "running": "#E3F2FD"}
+CHIPS = [("all", "Tất cả"), ("chua", "Chưa chạy"), ("do", "Dở dang"), ("kiemtay", "Cần kiểm tra tay"),
+         ("excel", "Lỗi Excel"), ("chay", "Lỗi lúc chạy")]
+CHIP_HINT = {"chua": "Chưa chạy lần nào (không tính TB lỗi Excel)",
+             "do": "Đã nhập một phần (○ tiếp nhận / ◐ chuyển LĐ / ◇ chạy thử) – lượt sau làm tiếp",
+             "kiemtay": "Đã bấm nút không hoàn tác được mà chưa thấy xác nhận – kiểm tra tay trên VBDLIS",
+             "excel": "Sai/thiếu dữ liệu Excel – app bỏ qua, không nhập",
+             "chay": "Lỗi trong lúc chạy (hết giờ chờ, mất phiên…)"}
+_TB_PREFIX = re.compile(r"^TB [^:]{1,24}: ")
+
+
+def _strip_tb(text: str) -> str:
+    return _TB_PREFIX.sub("", text or "")
+
+
+def _chip_ok(key: str, h: HoSo) -> bool:
+    b = bucket(h)
+    st = h.status or ST_CHUA
+    if key == "chua":
+        return b == "chua" and not h.blocked
+    if key == "do":
+        return b == "do"
+    if key == "kiemtay":
+        return b == "kiemtay"
+    if key == "excel":
+        return h.blocked
+    if key == "chay":
+        return st.startswith("✗") and not h.blocked
+    return True
+
+
+def _tb_key(tb: str):
+    return (0, int(tb), "") if str(tb).isdigit() else (1, 0, str(tb))
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.logfile = _setup_logging()
+        self.settings = config.load_settings()
+        self.title("VBDLIS Tự Động – nhập hồ sơ đất từ Excel")
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = min(1600, sw - 40), min(950, sh - 90)
+        self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
+        self.minsize(min(1200, w), min(700, h))
+        self.configure(bg=BG)
+        self.events: queue.Queue = queue.Queue()
+        self.ds: Dataset | None = None
+        self.store: StateStore | None = None
+        self.engine: Engine | None = None
+        self.sessions: dict[int, tuple[str, str]] = {}   # n → (trạng thái, mô tả)
+        self.workers_state: dict[int, tuple[str, str, str]] = {}   # n → (trạng thái, TB, ghi chú)
+        self.hidden: dict[int, bool] = {}                # n → đã ẩn cửa sổ Chrome (theo lệnh của app)
+        self.checked: set[str] = set()                   # TB tick ở cột □
+        self.login_dlg: LoginDialog | None = None
+        self.detail: DetailWindow | None = None
+        self.logwin: LogWindow | None = None
+        self.log_lines: collections.deque = collections.deque(maxlen=3000)
+        self.selected_tb = ""
+        self.filter = "all"
+        self.prog = (0, 0)          # (xong, tổng) lượt đang chạy
+        self.run_t0 = 0.0
+        self.scan_info: dict = {}
+        self._tab_dirty = True
+        self._top_sash: int | None = None
+        global _K
+        _K = max(1.0, self.winfo_fpixels("1i") / 96.0)
+        _install_glyph_fix()
+        self._style()
+        self._build()
+        self._fill_grid()
+        self._refresh()
+        self._fill_tab()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind_all("<MouseWheel>", self._wheel)
+        self.after(150, self._pump)
+        self.after(500, self._poll_chrome)
+        self.after(1000, self._tick)
+        self.after(60, self._init_sashes)
+
+    # ------------------------------------------------------------------ dựng giao diện
+    def _style(self):
+        st = ttk.Style(self)
+        st.theme_use("clam")
+        self.option_add("*Font", (F, 9))
+        self.option_add("*TLabel.font", "")   # ttk.Label lấy font theo style (Val.TLabel in đậm)
+        self.option_add("*Menu.font", (F, 9))
+        st.configure(".", background=BG, foreground=INK, font=(F, 9))
+        st.configure("Treeview", rowheight=px(22), background=CARD, fieldbackground=CARD, bordercolor=LINE, font=(F, 9))
+        st.configure("Treeview.Heading", background="#f5f4f1", foreground=INK, font=(F, 9), relief="flat",
+                     bordercolor="#c5c1b8")
+        st.map("Treeview", background=[("selected", HEAD)], foreground=[("selected", "white")])
+        st.configure("TLabelframe", background=BG, bordercolor=LINE, labeloutside=False, labelmargins=(8, 0, 8, 0))
+        st.configure("TLabelframe.Label", background=BG, foreground=INK, font=(F, 9))
+        st.configure("Val.TLabel", font=(F, 12, "bold"))
+        st.configure("ValSm.TLabel", font=(F, 9, "bold"))
+        st.configure("Run.TButton", font=(F, 10, "bold"), padding=(6, 4))
+        st.configure("TButton", padding=(6, 2), background="#ecebe8", bordercolor=LINE)
+        st.configure("Chip.TButton", padding=(6, 1))
+        st.configure("ChipOn.TButton", padding=(6, 1), background=HEAD, foreground="white")
+        st.map("ChipOn.TButton", background=[("active", "#3d5a73")], foreground=[("active", "white")])
+        st.configure("TNotebook", background=BG)
+        st.configure("TNotebook.Tab", padding=(12, 3))
+        st.configure("TEntry", fieldbackground=CARD)
+        st.configure("Horizontal.TProgressbar", thickness=14, troughcolor="#e8e6e1", background=GREEN,
+                     lightcolor=GREEN, darkcolor=GREEN, bordercolor=LINE)
+        # ô tick kiểu Windows: nền xanh + dấu ✓ trắng (clam mặc định vẽ dấu ×)
+        s = px(13)
+        self._img = {k: _box_img(self, s, *a) for k, a in {
+            "off": ("#ffffff", "#8a8a8a", None), "on": ("#1976D2", "#1976D2", "#ffffff"),
+            "off_dis": ("#ecebe8", "#c5c1b8", None), "on_dis": ("#9fb7cf", "#9fb7cf", "#ffffff")}.items()}
+        try:
+            st.element_create("Box.indicator", "image", self._img["off"],
+                              ("selected", "disabled", self._img["on_dis"]), ("disabled", self._img["off_dis"]),
+                              ("selected", self._img["on"]), sticky="")
+        except tk.TclError:
+            pass
+        st.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+            ("Box.indicator", {"side": "left", "sticky": ""}),
+            ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
+                ("Checkbutton.label", {"sticky": "nswe"})]})]})])
+        st.layout("Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Treeitem.image", {"side": "left", "sticky": ""}),
+            ("Treeitem.focus", {"side": "left", "sticky": "", "children": [
+                ("Treeitem.text", {"side": "left", "sticky": ""})]})]})])
+
+    def _build(self):
+        self._build_menu()
+        self._build_status()
+        self.pw = ttk.PanedWindow(self, orient="vertical")
+        self.pw.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        self.top, self.mid, self.bot = ttk.Frame(self.pw), ttk.Frame(self.pw), ttk.Frame(self.pw)
+        self.pw.add(self.top, weight=5)
+        self.pw.add(self.mid, weight=3)
+        self.pw.add(self.bot, weight=2)
+        self._build_top(self.top)
+        self._build_mid(self.mid)
+        self._build_bot(self.bot)
+
+    def _init_sashes(self):
+        h = self.pw.winfo_height()
+        if h < 200:
+            self.after(100, self._init_sashes)
+            return
+        self.pw.sashpos(0, int(h * 0.52))
+        self.pw.sashpos(1, int(h * 0.79))
+
+    def _toggle_top(self):
+        if self._top_sash is None:
+            self._top_sash = self.pw.sashpos(0)
+            self.pw.sashpos(0, 0)
+            self.b_collapse.configure(text="▼ Mở rộng trên")
+        else:
+            self.pw.sashpos(0, self._top_sash)
+            self._top_sash = None
+            self.b_collapse.configure(text="▲ Thu gọn trên")
+
+    def _wheel(self, e):
+        """Lăn chuột: Treeview/Text tự cuộn; còn lại cuộn khung ScrollFrame gần nhất (thanh bên, tab Cài đặt)."""
+        try:
+            w = self.winfo_containing(e.x_root, e.y_root)
+        except (KeyError, tk.TclError):
+            return
+        while w is not None:
+            if isinstance(w, (ttk.Treeview, tk.Text, ttk.Combobox, ttk.Spinbox)):
+                return
+            if isinstance(w, ScrollFrame):
+                if w.sb.winfo_ismapped():
+                    w.canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
+                return
+            w = getattr(w, "master", None)
+
+    def _build_menu(self):
+        m = tk.Menu(self)
+        f = tk.Menu(m, tearoff=0)
+        f.add_command(label="Chọn file Excel…", accelerator="Ctrl+O", command=self._load)
+        f.add_command(label="Kiểm tra / Nạp lại", command=self._reload)
+        f.add_separator()
+        f.add_command(label="Tạo file Excel mẫu (dữ liệu giả)…", command=self._make_sample)
+        f.add_command(label="Mở thư mục dữ liệu app", command=lambda: os.startfile(config.data_dir()))
+        f.add_command(label="Mở file nhật ký", command=lambda: os.startfile(self.logfile))
+        f.add_separator()
+        f.add_command(label="Quên tiến độ của file đang nạp…", command=self._forget_state)
+        f.add_separator()
+        f.add_command(label="Thoát", command=self._on_close)
+        m.add_cascade(label="Tệp", menu=f)
+        r = tk.Menu(m, tearoff=0)
+        r.add_command(label="Chạy", accelerator="F5", command=self._run_click)
+        r.add_command(label="Tạm dừng / Chạy tiếp", command=self._pause)
+        r.add_command(label="Dừng an toàn", command=self._stop)
+        m.add_cascade(label="Chạy", menu=r)
+        v = tk.Menu(m, tearoff=0)
+        v.add_command(label="Nhật ký chạy", command=self._open_log)
+        v.add_command(label="Chi tiết TB…", accelerator="Enter", command=self._open_detail)
+        v.add_command(label="Đăng nhập từng luồng…", command=self._open_login)
+        v.add_separator()
+        v.add_command(label="Cài đặt", command=self._open_settings)
+        m.add_cascade(label="Xem", menu=v)
+        self.configure(menu=m)
+        self.bind_all("<Control-o>", lambda e: self._load())
+        self.bind_all("<F5>", lambda e: self._run_click())
+
+    # ---- tầng trên: tab dữ liệu + thanh bên
+    def _build_top(self, p):
+        wrap = ttk.Frame(p)
+        wrap.pack(side="right", fill="y", padx=(6, 0))
+        self.side_fixed = ttk.Frame(wrap)
+        self.side_fixed.pack(side="bottom", fill="x")
+        self.side = ScrollFrame(wrap, width=px(292))
+        self.side.pack(side="top", fill="both", expand=True)
+        self.nb = ttk.Notebook(p)
+        self.nb.pack(side="left", fill="both", expand=True)
+        self._build_tab_overview()
+        self.t_bn = self._data_tab(
+            "Biên nhận",
+            ["Quy trình", "Hợp lệ SBN", "Trùng SBN (T06)", "Đã tiếp nhận (○)"],
+            [("Số TB", 70), ("Số biên nhận", 230), ("Địa chỉ tài sản (1c TBXN)", 360), ("Người nộp", 220)],
+            ("Địa chỉ tài sản (1c TBXN)",),
+            ["Đã chuyển LĐ (◐)", "Đã trả hồ sơ (✓)", "Lỗi biên nhận"],
+            [("Số TB", 70), ("Mốc không đảo ngược (⚠)", 220), ("Đã bấm", 140), ("Đã xác nhận", 140),
+             ("Ghi chú StateStore", 360)], ("Ghi chú StateStore",))
+        self.t_chu = self._data_tab(
+            "Chủ sử dụng",
+            ["Tổng số chủ", "CCCD 12 số", "Tự thêm số 0 (C04)", "Lỗi chủ"],
+            [("Số TB", 70), ("#", 34), ("Họ và tên", 200), ("Số giấy tờ", 120), ("Năm sinh", 70),
+             ("Giới tính", 70), ("Địa chỉ", 380)], ("Địa chỉ",),
+            ["Cảnh báo", "Tự chuẩn hóa", "Lỗi cứng"], None, None)
+        self.t_thua = self._data_tab(
+            "Thửa đất",
+            ["Tổng số thửa", "ONT → ODT (D05)", "Trùng tờ.thửa (D07)", "Lỗi diện tích (D03)"],
+            [("Số TB", 70), ("Tờ.Thửa", 90), ("Diện tích", 90), ("MĐSD gốc", 100), ("MĐSD điền", 100),
+             ("Thời hạn", 100), ("Nguồn gốc", 380)], ("Nguồn gốc",),
+            ["Cảnh báo", "Tự chuẩn hóa", "Lỗi cứng"], None, None)
+        self.t_gt = self._data_tab(
+            "Giấy tờ",
+            ["TB đủ DDK + TBXN", "Thiếu DDK / TBXN", "Đường dẫn dài (P03)", "Lỗi file"],
+            [("Số TB", 70), ("Loại hồ sơ quét", 160), ("Đường dẫn", 520), ("Kiểm tra", 200)], ("Đường dẫn",),
+            ["Giai đoạn C (Hoàn tất)", "Đã trả hồ sơ (✓)", "Cần kiểm tra tay (⚠)"], None, None)
+        sf = ScrollFrame(self.nb)
+        self.settings_panel = SettingsPanel(sf.inner, self)
+        self.settings_panel.pack(fill="both", expand=True)
+        self.nb.add(sf, text="Cài đặt")
+        self.tab_settings = sf
+        self.nb.bind("<<NotebookTabChanged>>", lambda e: self._fill_tab())
+        self._build_side(self.side.inner)
+
+    def _cards(self, parent, titles):
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=(2, 4))
+        vals = []
+        for i, t in enumerate(titles):
+            lf = ttk.LabelFrame(row, text=t, padding=(6, 0, 6, 2))
+            lf.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 6, 0))
+            row.columnconfigure(i, weight=1, uniform="c")
+            v = ttk.Label(lf, text="0", style="Val.TLabel")
+            v.pack(anchor="w")
+            vals.append(v)
+        return vals
+
+    def _table(self, parent, cols, stretch=(), height=5):
+        f = ttk.Frame(parent)
+        f.pack(fill="both", expand=True, pady=(0, 4))
+        tv = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=height, selectmode="browse")
+        for name, w in cols:
+            tv.heading(name, text=name, anchor="w")
+            tv.column(name, width=px(w), minwidth=px(30), stretch=name in stretch, anchor="w")
+        sy = ttk.Scrollbar(f, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=_autoscroll(sy))
+        tv.grid(row=0, column=0, sticky="nsew")
+        sy.grid(row=0, column=1, sticky="ns")
+        f.rowconfigure(0, weight=1)
+        f.columnconfigure(0, weight=1)
+        tv.tag_configure("block", foreground=RED)
+        tv.tag_configure("warn", foreground=AMBER)
+        tv.tag_configure("fix", foreground=BLUE)
+        tv.tag_configure("muted", foreground=MUTED)
+        return tv
+
+    def _tab(self, name):
+        t = ttk.Frame(self.nb, padding=(4, 4, 4, 0))
+        self.nb.add(t, text=name)
+        return t
+
+    ISSUE_COLS = [("Số TB", 70), ("Vị trí", 110), ("Mã", 60), ("Mức", 110), ("Chi tiết", 520)]
+
+    def _data_tab(self, name, cards1, cols, stretch, cards2, iss_cols, iss_stretch):
+        t = self._tab(name)
+        d = {"frame": t, "c1": self._cards(t, cards1), "tv": self._table(t, cols, stretch, height=6),
+             "c2": self._cards(t, cards2)}
+        d["iss"] = self._table(t, iss_cols or self.ISSUE_COLS, iss_stretch or ("Chi tiết",), height=4)
+        return d
+
+    def _build_tab_overview(self):
+        t = self._tab("Tổng quan")
+        self.c_ov = self._cards(t, ["Tổng số TB", "Đạt chuẩn (chạy được)", "Bỏ qua (lỗi Excel)", "Đã xong (✓)"])
+        tv = self._table(t, [("Luồng", 60), ("Cổng debug", 90), ("Tài khoản VBDLIS", 170), ("Số tab", 60),
+                             ("TB đang làm", 90), ("Trạng thái luồng", 420)], ("Trạng thái luồng",), height=3)
+        tv.tag_configure("err", background="#FFEBEE", foreground="#B71C1C")
+        tv.tag_configure("vis", background="#FFF8E1", foreground="#7C4D00")
+        tv.bind("<Double-1>", self._w_double)
+        tv.bind("<Button-3>", self._w_menu)
+        self.tv_w = tv
+        self.c_ov2 = self._cards(t, ["Đang chờ Lãnh đạo (◐)", "Cần kiểm tra tay (⚠)", "Lỗi lúc chạy (✗)",
+                                     "Cầu dao lỗi liên tiếp"])
+        _Tip.set(self.c_ov2[3].master, f"Số TB lỗi liền nhau nhiều nhất trong các luồng lượt này – "
+                                       f"tới {catalog.CIRCUIT_BREAKER} thì luồng đó tự dừng (W-5TB-LIEN)")
+        self.tv_ov = self._table(t, [("Mã", 60), ("Mức", 110), ("Số TB", 70), ("Vị trí", 110),
+                                     ("Nội dung kiểm tra dữ liệu (§5)", 520)], ("Nội dung kiểm tra dữ liệu (§5)",),
+                                 height=4)
+        _Tip.set(tv, "Bấm đúp một luồng để ẩn/hiện cửa sổ Chrome · chuột phải: mở Chrome, kiểm phiên")
+
+    # ---- thanh bên
+    def _side_box(self, parent, title):
+        lf = ttk.LabelFrame(parent, text=title, padding=(6, 2, 6, 6))
+        lf.pack(fill="x", pady=(0, 6))
+        return lf
+
+    def _two_buttons(self, parent, a, b):
+        f = ttk.Frame(parent)
+        f.pack(fill="x", pady=(4, 0))
+        f.columnconfigure((0, 1), weight=1, uniform="b")
+        b1 = ttk.Button(f, text=a[0], command=a[1])
+        b1.grid(row=0, column=0, sticky="we")
+        b2 = ttk.Button(f, text=b[0], command=b[1])
+        b2.grid(row=0, column=1, sticky="we", padx=(4, 0))
+        return b1, b2
+
+    def _build_side(self, p):
+        self.side_ctrls: list = []
+        # Phiên đăng nhập
+        box = self._side_box(p, "Phiên đăng nhập")
+        self.sess_box = ttk.Frame(box)
+        self.sess_box.pack(fill="x")
+        self._two_buttons(box, ("Mở Chrome ĐN", self._open_all_chrome), ("Kiểm phiên", self._check_all))
+        self._build_session_labels()
+
+        # Dữ liệu
+        box = self._side_box(p, "Dữ liệu (.xlsx / CSV UTF-8)")
+        self.v_excel = tk.StringVar(value="(chưa chọn file)")
+        e = ttk.Entry(box, textvariable=self.v_excel, state="readonly")
+        e.pack(fill="x")
+        self.v_excel.trace_add("write", lambda *a: e.after_idle(lambda: e.xview_moveto(1)))
+        self.side_ctrls += self._two_buttons(box, ("Chọn file…", self._load), ("Kiểm tra", self._reload))
+        self._cnt_frame = cnt = ttk.Frame(box)
+        cnt.pack(fill="x", pady=(4, 0))
+        self.l_cnt = {}
+        for lvl, color in ((BLOCK, RED), (FIX, BLUE), (WARN, AMBER)):
+            lb = ttk.Label(cnt, text="", foreground=color)
+            lb.pack(side="left", padx=(0, 8))
+            self.l_cnt[lvl] = lb
+        self.v_excel_hint = tk.StringVar()
+        self.l_excel_hint = ttk.Label(box, textvariable=self.v_excel_hint, wraplength=px(262), justify="left")
+        self.l_excel_hint.pack(fill="x", pady=(2, 0))
+        self.v_dir = tk.StringVar(value=self.settings.scan_dir or "(chưa gán)")
+        b1, self.b_exp_iss = self._two_buttons(box, ("File mẫu §4", self._make_sample),
+                                               ("Xuất TB lỗi §5", self._export_issues))
+        _Tip.set(b1, "Tạo file Excel mẫu (dữ liệu giả) đúng các cột app đọc")
+        _Tip.set(self.b_exp_iss, "Xuất toàn bộ lỗi / cảnh báo kiểm tra dữ liệu ra file …_loi_<giờ>.xlsx để sửa Excel")
+
+        # Chạy
+        box = self._side_box(p, "Chạy")
+        s = self.settings
+        self.side_bv = {k: tk.BooleanVar(value=getattr(s, k)) for k in ("stage_a", "stage_b", "dry_run", "hide_chrome")}
+        self.v_stage_c = tk.BooleanVar(value=bool(s.scan_dir))
+
+        def cb(text, var, cmd):
+            w = ttk.Checkbutton(box, text=text, variable=var, command=cmd)
+            w.pack(anchor="w", pady=1)
+            self.side_ctrls.append(w)
+            return w
+        cb("Giai đoạn A: Tiếp nhận", self.side_bv["stage_a"], self._side_changed)
+        cb("Giai đoạn B: Nhập đơn → Lãnh đạo", self.side_bv["stage_b"], self._side_changed)
+        c = cb("Giai đoạn C: Hoàn tất (cần thư mục quét)", self.v_stage_c, self._toggle_c)
+        _Tip.set(c, "Lưu kho hồ sơ quét → Kết ISO → Trả hồ sơ. Bật = chọn thư mục quét, tắt = bỏ thư mục.")
+        dr = ttk.Frame(box)
+        dr.pack(fill="x", padx=(px(20), 0))
+        b_dir = ttk.Button(dr, text="Chọn…", style="Chip.TButton", command=self._pick_dir)
+        b_dir.pack(side="right", anchor="n")
+        self.side_ctrls.append(b_dir)
+        _Tip.set(b_dir, "Chọn / đổi thư mục hồ sơ quét")
+        self.v_dir_hint = tk.StringVar()
+        self.l_dir_hint = ttk.Label(dr, textvariable=self.v_dir_hint, wraplength=px(172), justify="left")
+        self.l_dir_hint.pack(side="left", fill="x", expand=True)
+        ttk.Separator(box).pack(fill="x", pady=4)
+        iso = ttk.Checkbutton(box, text="Tự Kết ISO (mặc định tắt)", variable=tk.BooleanVar(value=False))
+        iso.state(["disabled"])
+        iso.pack(anchor="w", pady=1)
+        _Tip.set(iso, "Chưa hỗ trợ trong bản này – bước Kết ISO luôn dừng ở mốc ⚠ để người làm tự kiểm.")
+        cb("Chạy thử (dừng trước nút ⚠)", self.side_bv["dry_run"], self._side_changed)
+        cb("Chạy ẩn (đưa cửa sổ ra ngoài)", self.side_bv["hide_chrome"], self._side_changed)
+        wr = ttk.Frame(box)
+        wr.pack(fill="x", pady=(4, 0))
+        ttk.Label(wr, text=f"Số luồng (1–{config.MAX_WORKERS}):").pack(side="left")
+        self.v_workers = tk.StringVar(value=str(s.workers))
+        sp = ttk.Spinbox(wr, from_=1, to=config.MAX_WORKERS, width=5, textvariable=self.v_workers,
+                         command=self._side_changed)
+        sp.pack(side="right")
+        sp.bind("<Return>", lambda e: self._side_changed())
+        sp.bind("<FocusOut>", lambda e: self._side_changed())
+        self.side_ctrls.append(sp)
+
+        # Điều khiển
+        box = self._side_box(self.side_fixed, "Điều khiển")
+        box.pack_configure(pady=(4, 0))
+        self.b_run = ttk.Button(box, text="▶ Chạy", style="Run.TButton", command=self._run_click)
+        self.b_run.pack(fill="x")
+        self.b_pause, self.b_stop = self._two_buttons(box, ("‖ Tạm dừng", self._pause), ("■ Dừng an toàn", self._stop))
+        self.pb = ttk.Progressbar(box, mode="determinate")
+        self.pb.pack(fill="x", pady=(6, 0))
+        self.l_prog = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_prog.pack(fill="x", pady=(2, 0))
+
+        # Xuất kết quả
+        box = self._side_box(p, "Xuất kết quả")
+        self.b_export = ttk.Button(box, text="Xuất file …_ketqua.xlsx", command=self._export)
+        self.b_export.pack(fill="x")
+        ttk.Button(box, text="Mở thư mục ảnh lỗi", command=self._open_shots).pack(fill="x", pady=(4, 0))
+
+    def _build_session_labels(self):
+        for w in self.sess_box.winfo_children():
+            w.destroy()
+        self.sess_lbl: dict[int, ttk.Label] = {}
+        for n in range(1, self.settings.workers + 1):
+            lb = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left")
+            lb.pack(anchor="w")
+            lb.bind("<Button-1>", lambda e: self._open_login())
+            self.sess_lbl[n] = lb
+            st, msg = self.sessions.get(n, ("off", "Chưa kiểm"))
+            self._paint_session(n, st, msg)
+
+    def _paint_session(self, n, st, msg):
+        color = {"ok": GREEN, "vbdlis": AMBER, "login": RED, "tabs": RED, "err": RED, "other": AMBER}.get(st, MUTED)
+        if n in self.sess_lbl:
+            mm = re.match(r"(?:Phiên|Đã đăng nhập)\s+(\S+)", msg or "") if st == "ok" else None
+            show = f"Đã đăng nhập · {mm.group(1)}" if mm else msg
+            self.sess_lbl[n].configure(text=f"L{n} ({config.port_of(n)}): ● {show}"
+                                       + (" (Ẩn)" if self.hidden.get(n) else ""), foreground=color)
+            _Tip.set(self.sess_lbl[n], f"Luồng {n}: {msg} – bấm để mở bảng đăng nhập từng luồng")
+
+    # ---- tầng giữa: bảng dữ liệu Excel
+    def _build_mid(self, p):
+        lf = ttk.LabelFrame(p, text="Bảng dữ liệu Excel (cập nhật realtime — chuột phải dòng ⚠ để mở khóa)",
+                            padding=(6, 2, 6, 6))
+        lf.pack(fill="both", expand=True)
+        bar = ttk.Frame(lf)
+        bar.pack(fill="x", pady=(0, 4))
+        self.v_search = tk.StringVar()
+        e = ttk.Entry(bar, textvariable=self.v_search, width=26)
+        e.pack(side="left", padx=(0, 8))
+        e.bind("<Escape>", lambda ev: self.v_search.set(""))
+        _Tip.set(e, "Tìm theo số TB, số biên nhận hoặc tên chủ (Esc để xóa)")
+        ph = tk.Label(bar, text="Tìm Số TB / Số biên nhận…", bg=CARD, fg="#8a8a8a", font=(F, 9), cursor="xterm")
+        ph.bind("<Button-1>", lambda ev: e.focus_set())
+
+        def _ph(*_a):
+            try:
+                foc = self.focus_get()
+            except (KeyError, tk.TclError):
+                foc = None
+            if self.v_search.get() or foc is e:
+                ph.place_forget()
+            else:
+                ph.place(in_=e, x=px(4), rely=0.5, anchor="w")
+        e.bind("<FocusIn>", _ph, add="+")
+        e.bind("<FocusOut>", _ph, add="+")
+        self.after_idle(_ph)
+        self.v_search.trace_add("write", lambda *a: (_ph(), self._fill_grid()))
+        self.chips = {}
+        for key, label in CHIPS:
+            b = ttk.Button(bar, text=label, style="Chip.TButton", command=lambda k=key: self._set_filter(k))
+            b.pack(side="left", padx=(0, 4))
+            if key in CHIP_HINT:
+                _Tip.set(b, CHIP_HINT[key])
+            self.chips[key] = (b, label)
+        self.b_tbchip = ttk.Button(bar, text="", style="ChipOn.TButton", command=self._clear_tb_filter)
+        _Tip.set(self.b_tbchip, "Các tab phía trên đang chỉ hiện TB này – bấm để bỏ lọc")
+        self.l_shown = ttk.Label(bar, text="", foreground=MUTED)
+        self.l_shown.pack(side="right")
+        self.b_collapse = ttk.Button(bar, text="▲ Thu gọn trên", command=self._toggle_top)
+        self.b_collapse.pack(side="right", padx=(0, 8))
+        self.b_retry = ttk.Button(bar, text="Lỗi K-* (0)", command=self._retry_k)
+        self.b_retry.pack(side="right", padx=(0, 4))
+        _Tip.set(self.b_retry, "Chạy lại các TB lỗi kỹ thuật (K-: hết giờ chờ, mất kết nối…) – không đụng TB lỗi dữ liệu")
+
+        self.banner_anchor = ttk.Frame(lf, height=0)
+        self.banner_anchor.pack(fill="x")
+        self.banner = tk.Frame(lf, bg=SOFT[AMBER], highlightthickness=1, highlightbackground=AMBER)
+        self.l_banner = tk.Label(self.banner, text="", bg=SOFT[AMBER], fg=AMBER, font=(F, 9, "bold"),
+                                 anchor="w", justify="left", wraplength=px(1100))
+        self.l_banner.pack(side="left", fill="x", expand=True, padx=8, pady=3)
+        self.b_banner = tk.Button(self.banner, text="", relief="flat", font=(F, 9, "bold"), padx=10)
+        self.b_banner.pack(side="right", padx=6, pady=2)
+        self._banner_key = None
+
+        cols = [("Số TB", 62), ("Số biên nhận", 210), ("Trạng thái", 150), ("Bước", 175),
+                ("Luồng", 52), ("Vấn đề / Lỗi", 330), ("Cảnh báo", 100), ("Thời điểm", 118)]
+        self.grid_frame = f = ttk.Frame(lf)
+        f.pack(fill="both", expand=True)
+        tv = ttk.Treeview(f, columns=[c[0] for c in cols], show=("tree", "headings"), selectmode="browse")
+        for name, w in cols:
+            tv.heading(name, text=name, anchor="w")
+            tv.column(name, width=px(w), minwidth=px(30), stretch=name == "Vấn đề / Lỗi", anchor="w")
+        tv.heading("#0", image=self._img["off"], anchor="center", command=self._toggle_all)
+        tv.column("#0", width=px(30), minwidth=px(30), stretch=False, anchor="center")
+        for tag, color in ROW_BG.items():
+            tv.tag_configure(tag, background=color)
+        sy = ttk.Scrollbar(f, orient="vertical", command=tv.yview)
+        sx = ttk.Scrollbar(f, orient="horizontal", command=tv.xview)
+        tv.configure(yscrollcommand=_autoscroll(sy), xscrollcommand=_autoscroll(sx))
+        tv.grid(row=0, column=0, sticky="nsew")
+        sy.grid(row=0, column=1, sticky="ns")
+        sx.grid(row=1, column=0, sticky="ew")
+        f.rowconfigure(0, weight=1)
+        f.columnconfigure(0, weight=1)
+        tv.bind("<<TreeviewSelect>>", self._on_select)
+        tv.bind("<Button-1>", self._tv_click)
+        tv.bind("<Double-1>", self._tv_double)
+        tv.bind("<Return>", lambda e: self._open_detail())
+        tv.bind("<Button-3>", self._tv_menu)
+        self.tv = tv
+        self.l_empty = ttk.Label(f, text="Chọn file Excel ở thanh bên (Dữ liệu → Chọn file…) – dữ liệu sẽ hiện ở đây.\n"
+                                         "Chưa có file? Bấm «File mẫu §4» để tạo file dữ liệu giả.",
+                                 background=CARD, foreground=MUTED, font=(F, 10), justify="center")
+
+    # ---- tầng dưới: thông báo lỗi + nhật ký
+    def _build_bot(self, p):
+        pw = ttk.PanedWindow(p, orient="horizontal")
+        pw.pack(fill="both", expand=True, pady=(0, 2))
+        a = ttk.LabelFrame(pw, text="Thông báo lỗi", padding=4)
+        b = ttk.LabelFrame(pw, text="Nhật ký hoạt động", padding=4)
+        pw.add(a, weight=1)
+        pw.add(b, weight=1)
+        self.errbox = self._textbox(a)
+        self.logbox = self._textbox(b)
+
+    def _textbox(self, parent):
+        f = ttk.Frame(parent)
+        f.pack(fill="both", expand=True)
+        box = tk.Text(f, wrap="word", font=("Consolas", 9), state="disabled", relief="flat", bg=CARD, fg=INK,
+                      highlightthickness=1, highlightbackground="#c5c1b8", padx=6, pady=4, height=6)
+        sb = ttk.Scrollbar(f, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=_autoscroll(sb))
+        box.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        f.rowconfigure(0, weight=1)
+        f.columnconfigure(0, weight=1)
+        for tag, color in (("⛔", RED), ("⚠", AMBER), ("✓", GREEN), ("◇", BLUE), ("↻", MUTED)):
+            box.tag_configure(tag, foreground=color)
+        return box
+
+    def _build_status(self):
+        bar = ttk.Frame(self, padding=(8, 2, 8, 3))
+        bar.pack(fill="x", side="bottom")
+        self.l_stat = ttk.Label(bar, text="")
+        self.l_stat.pack(side="left")
+        self.l_mode = ttk.Label(bar, text="")
+        self.l_mode.pack(side="right")
+
+    # ------------------------------------------------------------------ chọn file / thư mục
+    def _load(self):
+        if self._running():
+            return
+        p = filedialog.askopenfilename(title="Chọn file Excel dữ liệu",
+                                       filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("Tất cả", "*.*")])
+        if p:
+            self.load_file(p)
+
+    def _reload(self):
+        if self.ds and not self._running():
+            self.load_file(self.ds.path)
+
+    def _pick_dir(self) -> bool:
+        if self._running():
+            return False
+        d = filedialog.askdirectory(title="Chọn thư mục hồ sơ quét (chứa các thư mục «TB <số>»)",
+                                    initialdir=self.settings.scan_dir or None)
+        if d:
+            self.settings.scan_dir = os.path.normpath(d)
+            self._dir_changed()
+            return True
+        return False
+
+    def _clear_dir(self):
+        if self._running() or not self.settings.scan_dir:
+            return
+        self.settings.scan_dir = ""
+        self._dir_changed()
+
+    def _toggle_c(self):
+        if self._running():
+            self.v_stage_c.set(bool(self.settings.scan_dir))
+            return
+        if self.v_stage_c.get():
+            if not self.settings.scan_dir and not self._pick_dir():
+                self.v_stage_c.set(False)
+        else:
+            self._clear_dir()
+
+    def _dir_changed(self):
+        s = self.settings
+        self.v_dir.set(s.scan_dir or "(chưa gán)")
+        self.v_stage_c.set(bool(s.scan_dir))
+        try:
+            config.save_settings(s)
+        except OSError:
+            pass
+        if self.ds:
+            self.load_file(self.ds.path)
+        else:
+            self._refresh()
+
+    def load_file(self, path: str):
+        if self._running():
+            messagebox.showwarning("Đang chạy", "Dừng chạy trước khi nạp lại dữ liệu.")
+            return
+        s = self.settings
+        s.stage_c = bool(s.scan_dir)
+        ds = excel_io.load(path)
+        self.scan_info = scan_dir.attach(ds, s.scan_dir) if s.scan_dir else {}
+        validator.validate(ds, stage_c=s.stage_c)
+        self.ds = ds
+        self.store = StateStore(path)
+        for h in ds.hoso:  # khôi phục tiến độ lần chạy trước
+            rec = self.store.get(h.tb)
+            if self.store.pending_marks(h.tb):
+                h.status = ST_KIEMTAY
+                h.errors = rec.get("errors", []) or ["Đã bấm nút ⚠ mà chưa thấy xác nhận – kiểm tra tay trên VBDLIS"]
+            elif rec.get("status"):
+                h.status = rec["status"]
+                h.errors = rec.get("errors", []) if rec["status"] not in DONE_LEVEL else []
+            h.worker = rec.get("worker", "")
+        log.info("Nạp %s: %d TB, %d lỗi cứng", os.path.basename(path), len(ds.hoso), ds.count(BLOCK))
+        self.errbox.configure(state="normal")   # thông báo lỗi của file cũ không còn đúng
+        self.errbox.delete("1.0", "end")
+        self.errbox.configure(state="disabled")
+        self.v_excel.set(path)
+        self.prog = (0, 0)
+        tbs = {h.tb for h in ds.hoso}
+        self.checked &= tbs
+        if self.selected_tb not in tbs:
+            self.selected_tb = ""
+        self._fill_grid()
+        self._refresh()
+        self._fill_tab()
+        self.log_line("ℹ", f"Nạp {os.path.basename(path)}: {len(ds.hoso)} TB, "
+                           f"{ds.count(BLOCK)} lỗi, {ds.count(FIX)} tự sửa, {ds.count(WARN)} cảnh báo")
+        nb = sum(1 for h in ds.hoso if h.blocked)
+        if nb:
+            self.log_line("⚠", f"{nb} TB sai/thiếu dữ liệu sẽ bị bỏ qua khi chạy: "
+                               + ", ".join(h.tb for h in ds.hoso if h.blocked)[:200])
+        for i in sorted(ds.all_issues(), key=lambda i: (LEVEL_ORDER.get(i.level, 3), _tb_key(i.tb))):
+            if i.level == BLOCK:
+                self.log_line("⛔", (f"TB {i.tb} [{i.code}]: " if i.tb else f"[{i.code}]: ") + _strip_tb(i.message),
+                              to_log=False)
+
+    # ------------------------------------------------------------------ bảng Excel
+    def _row_values(self, h: HoSo):
+        b = bucket(h)
+        st = h.status or ST_CHUA
+        if b == "loi" and h.blocked and not st.startswith("✗"):
+            st = "✗ Bỏ qua (lỗi Excel)"
+        elif b == "dang":
+            st = "▶ đang chạy"
+        if h.step:
+            step = h.step
+        elif h.blocked and not (h.status or "").startswith("✗") and b == "loi":
+            step = "Kiểm tra §5"
+        else:
+            step = "—"
+        probs = list(h.errors) + [f"{i.code} – {_strip_tb(i.message)}" for i in h.issues if i.level == BLOCK]
+        prob = (probs[0] + (f"  (+{len(probs) - 1})" if len(probs) > 1 else "")) if probs else ""
+        warn = "; ".join(sorted({i.code for i in h.issues if i.level in (WARN, FIX)}))
+        return (h.tb, h.so_bien_nhan, st, step, h.worker or "—", prob, warn, h.finished_at or "")
+
+    def _row_img(self, h: HoSo):
+        return self._img["on" if h.tb in self.checked else "off"]
+
+    def _row_tag(self, h: HoSo) -> str:
+        b = bucket(h)
+        if b == "chua":
+            return "mid" if needs_look(h) else ""
+        return ROW_TAG.get(b, "")
+
+    def _visible(self, h: HoSo) -> bool:
+        if not _chip_ok(self.filter, h):
+            return False
+        q = self.v_search.get().strip().lower() if hasattr(self, "v_search") else ""
+        if q:
+            hay = " ".join([h.tb, h.so_bien_nhan] + [p.get("ho_ten", "") for p in h.chu]).lower()
+            return q in hay
+        return True
+
+    def _fill_grid(self):
+        if not hasattr(self, "tv"):
+            return
+        keep = self.selected_tb
+        y = self.tv.yview()[0]
+        self.tv.delete(*self.tv.get_children())
+        for h in self.ds.hoso if self.ds else []:
+            if self._visible(h):
+                tag = self._row_tag(h)
+                self.tv.insert("", "end", iid=h.tb, values=self._row_values(h), image=self._row_img(h),
+                               tags=(tag,) if tag else ())
+        if keep and self.tv.exists(keep):
+            self.tv.selection_set(keep)
+        self.tv.yview_moveto(y)
+        if self.ds and self.ds.hoso:
+            self.l_empty.place_forget()
+        else:
+            self.l_empty.place(relx=0.5, rely=0.5, anchor="center")
+            self.l_empty.lift()
+        self._paint_filter()
+
+    def _update_row(self, h: HoSo) -> bool:
+        """Cập nhật 1 dòng. Trả về True nếu dòng phải ẩn/hiện (cần vẽ lại cả bảng)."""
+        vis = self._visible(h)
+        if self.tv.exists(h.tb) != vis:
+            return True
+        if vis:
+            tag = self._row_tag(h)
+            self.tv.item(h.tb, values=self._row_values(h), image=self._row_img(h), tags=(tag,) if tag else ())
+        return False
+
+    def _set_filter(self, key: str, toggle: bool = False):
+        self.filter = "all" if (toggle and self.filter == key) else key
+        self._fill_grid()
+
+    def _paint_filter(self):
+        hs = self.ds.hoso if self.ds else []
+        for key, (b, label) in self.chips.items():
+            n = sum(1 for h in hs if _chip_ok(key, h))
+            b.configure(text=f"{label} ({n})", style="ChipOn.TButton" if self.filter == key else "Chip.TButton")
+        vis = set(self.tv.get_children())
+        self.l_shown.configure(text=f"Hiển thị {len(vis)} / {len(hs)} dòng")
+        self.tv.heading("#0", image=self._img["on" if vis and vis <= self.checked else "off"])
+        self._paint_tbchip()
+
+    def _paint_tbchip(self):
+        if self.selected_tb:
+            self.b_tbchip.configure(text=f"Đang lọc TB {self.selected_tb}  ×")
+            if not self.b_tbchip.winfo_ismapped():
+                self.b_tbchip.pack(side="left", padx=(6, 4))
+        else:
+            self.b_tbchip.pack_forget()
+
+    def _clear_tb_filter(self):
+        self.selected_tb = ""
+        sel = self.tv.selection()
+        if sel:
+            self.tv.selection_remove(*sel)
+        self._paint_tbchip()
+        self._fill_tab()
+
+    def _on_select(self, _e=None):
+        sel = self.tv.selection()
+        if sel and sel[0] != self.selected_tb:
+            self.selected_tb = sel[0]
+            if self.detail and self.detail.winfo_exists():
+                self.detail.show(self._hoso(self.selected_tb))
+            self._paint_tbchip()
+            self._fill_tab()
+
+    def _tv_click(self, e):
+        if self.tv.identify_region(e.x, e.y) in ("tree", "cell") and self.tv.identify_column(e.x) == "#0":
+            tb = self.tv.identify_row(e.y)
+            if tb:
+                self.checked.symmetric_difference_update({tb})
+                h = self._hoso(tb)
+                if h:
+                    self._update_row(h)
+                self._paint_run_btn()
+                return "break"
+        return None
+
+    def _toggle_all(self):
+        vis = set(self.tv.get_children())
+        if vis and vis <= self.checked:
+            self.checked -= vis
+        else:
+            self.checked |= vis
+        self._fill_grid()
+        self._paint_run_btn()
+
+    def _tv_double(self, e):
+        tb = self.tv.identify_row(e.y)
+        if not tb or self.tv.identify_column(e.x) == "#0":
+            return
+        h = self._hoso(tb)
+        if h and h.screenshot and os.path.isfile(h.screenshot):
+            os.startfile(h.screenshot)
+        else:
+            self._open_detail()
+
+    def _tv_menu(self, e):
+        tb = self.tv.identify_row(e.y)
+        if not tb:
+            return
+        self.tv.selection_set(tb)
+        h = self._hoso(tb)
+        if h is None:
+            return
+        running = self._running()
+        has_shot = bool(h.screenshot and os.path.isfile(h.screenshot))
+        target, pend = self._resolve_target(h)
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="Xem ảnh chụp lỗi", state="normal" if has_shot else "disabled",
+                      command=lambda: os.startfile(h.screenshot))
+        m.add_command(label="Chạy riêng TB này", state="disabled" if running or h.blocked else "normal",
+                      command=lambda: self._run(only={tb}))
+        m.add_command(label="Chi tiết TB…", command=self._open_detail)
+        m.add_separator()
+        m.add_command(label="Đã kiểm — đánh dấu xong bước này" + (f" ({target})" if target else ""),
+                      state="normal" if target and not running else "disabled",
+                      command=lambda: self._mark_checked(h, target, pend))
+        m.add_command(label="Cho chạy lại từ đầu giai đoạn",
+                      state="normal" if h.status == ST_KIEMTAY and not running else "disabled",
+                      command=lambda: self._allow_rerun(h, pend))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _resolve_target(self, h: HoSo) -> tuple[str, str]:
+        """TB «Cần kiểm tra tay»: mốc ⚠ đang treo → trạng thái nếu người dùng xác nhận đã làm xong."""
+        if h.status != ST_KIEMTAY or not self.store:
+            return "", ""
+        pend = self.store.pending_marks(h.tb)
+        text = "; ".join(pend)
+        if "Trả hồ sơ" in text:
+            return ST_XONG, text
+        if "Lãnh đạo" in text:
+            return ST_CHUYENLD, text
+        if "Nhập đơn" in text:
+            return ST_TIEPNHAN, text
+        return "", text
+
+    def _clear_kiemtay(self, h: HoSo, status: str, done: str):
+        self.store.update(h.tb, status=status, done=done, errors=[], step="")
+        h.status, h.errors, h.step = status, [], ""
+        h.issues = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
+        self._update_row(h)
+        self._refresh()
+        self._fill_tab()
+
+    def _mark_checked(self, h: HoSo, new: str, pend: str):
+        if not new or self._running():
+            return
+        if not messagebox.askyesno("Đã kiểm tay", (
+                f"TB {h.tb}: bạn đã mở VBDLIS và thấy bước «{pend}» ĐÃ thực hiện xong?\n\n"
+                f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.")):
+            return
+        self.store.resolve_marks(h.tb, f"đã kiểm tay → {new}")
+        old = self.done_status(h.tb)
+        done = new if DONE_LEVEL.get(new, 0) >= DONE_LEVEL.get(old, 0) else old
+        self._clear_kiemtay(h, new, done)
+        self.log_line("✓", f"TB {h.tb}: người dùng xác nhận đã xong «{pend}» → {new}")
+
+    def _allow_rerun(self, h: HoSo, pend: str):
+        if self._running():
+            return
+        if not messagebox.askyesno("Cho chạy lại", (
+                f"TB {h.tb}: chỉ làm khi bạn đã kiểm trên VBDLIS rằng bước «{pend or 'đang treo'}» CHƯA được thực hiện.\n\n"
+                "Nếu thực ra đã thực hiện, chạy lại sẽ NHẬP TRÙNG hồ sơ. Tiếp tục?"), icon="warning"):
+            return
+        self.store.resolve_marks(h.tb, "cho chạy lại từ đầu giai đoạn")
+        done = self.done_status(h.tb)
+        self._clear_kiemtay(h, done or ST_CHUA, done)
+        self.log_line("ℹ", f"TB {h.tb}: mở khóa, lượt sau chạy lại từ đầu giai đoạn đang dở")
+
+    def move_selection(self, step: int):
+        kids = list(self.tv.get_children())
+        if not kids:
+            return
+        i = kids.index(self.selected_tb) if self.selected_tb in kids else -1
+        j = max(0, min(len(kids) - 1, i + step))
+        self.tv.selection_set(kids[j])
+        self.tv.see(kids[j])
+
+    def _hoso(self, tb) -> HoSo | None:
+        if not self.ds:
+            return None
+        for h in self.ds.hoso:
+            if h.tb == tb:
+                return h
+        return None
+
+    def done_status(self, tb: str) -> str:
+        return self.store.get(tb).get("done", "") if self.store else ""
+
+    def _level(self, h: HoSo) -> int:
+        return max(DONE_LEVEL.get(h.status, 0), DONE_LEVEL.get(self.done_status(h.tb), 0))
+
+    def _open_detail(self):
+        if not self.ds:
+            return
+        h = self._hoso(self.selected_tb)
+        if h is None:
+            kids = self.tv.get_children()
+            if not kids:
+                return
+            self.tv.selection_set(kids[0])
+            h = self._hoso(kids[0])
+        if not self.detail or not self.detail.winfo_exists():
+            self.detail = DetailWindow(self)
+        self.detail.show(h)
+        self.detail.lift()
+        self.detail.focus_set()
+
+    # ------------------------------------------------------------------ các tab phía trên
+    def _shown(self) -> list[HoSo]:
+        hs = self.ds.hoso if self.ds else []
+        if self.selected_tb:
+            return [h for h in hs if h.tb == self.selected_tb]
+        return list(hs)
+
+    @staticmethod
+    def _refill(tv, rows, tags=None):
+        y = tv.yview()[0]
+        tv.delete(*tv.get_children())
+        for i, r in enumerate(rows):
+            tv.insert("", "end", values=r, tags=(tags[i],) if tags and tags[i] else ())
+        tv.yview_moveto(y)
+
+    @staticmethod
+    def _set_cards(labels, values):
+        for lb, v in zip(labels, values):
+            lb.configure(text=str(v))
+
+    def _issues(self, prefix: str = "", shown=None) -> list:
+        """Lỗi kiểm tra dữ liệu (không gồm lỗi lúc chạy) của các TB đang hiện; mã bắt đầu bằng prefix."""
+        if not self.ds:
+            return []
+        tbs = {h.tb for h in (shown if shown is not None else self._shown())}
+        out = [i for i in self.ds.all_issues() if (i.tb in tbs or (not i.tb and not self.selected_tb))
+               and i.code.startswith(prefix) and i.code[:2] not in ("W-", "K-", "S-", "M-")]
+        return sorted(out, key=lambda i: (LEVEL_ORDER.get(i.level, 3), _tb_key(i.tb), i.code))
+
+    def _iss_rows(self, issues):
+        tag = {BLOCK: "block", FIX: "fix", WARN: "warn"}
+        rows = [(i.tb or "—", i.where or "—", i.code, LEVEL_NAME.get(i.level, i.level), _strip_tb(i.message))
+                for i in issues]
+        return rows, [tag.get(i.level, "") for i in issues]
+
+    def _fill_tab(self):
+        self._tab_dirty = False
+        try:
+            idx = self.nb.index("current")
+        except tk.TclError:
+            return
+        fill = [self._fill_overview, self._fill_bn, self._fill_chu, self._fill_thua, self._fill_gt]
+        if idx < len(fill):
+            try:
+                fill[idx]()
+            except Exception:
+                log.exception("Lỗi vẽ tab")
+
+    def _fill_overview(self):
+        hs = self.ds.hoso if self.ds else []
+        nb = sum(1 for h in hs if h.blocked)
+        self._set_cards(self.c_ov, [len(hs), len(hs) - nb, nb, sum(1 for h in hs if h.status == ST_XONG)])
+        self._set_cards(self.c_ov2, [sum(1 for h in hs if h.status == ST_CHUYENLD),
+                                     sum(1 for h in hs if h.status == ST_KIEMTAY),
+                                     sum(1 for h in hs if (h.status or "").startswith("✗") and not h.blocked),
+                                     ""])
+        m, top = max(self.engine.fails.values(), default=0) if self.engine else 0, catalog.CIRCUIT_BREAKER
+        self.c_ov2[3].configure(text=f"{m} / {top}", foreground=RED if m >= top else AMBER if m else INK)
+        iss = self._issues()
+        tag = {BLOCK: "block", FIX: "fix", WARN: "warn"}
+        self._refill(self.tv_ov, [(i.code, LEVEL_NAME.get(i.level, i.level), i.tb or "File", i.where or "—",
+                                   _strip_tb(i.message)) for i in iss], [tag.get(i.level, "") for i in iss])
+
+    def _fill_bn(self):
+        d, hs, shown = self.t_bn, (self.ds.hoso if self.ds else []), self._shown()
+        tbad = {i.tb for h in hs for i in h.issues if i.code.startswith("T") and i.level == BLOCK}
+        q = self.settings.quy_trinh or "—"
+        self._set_cards(d["c1"], [q if len(q) <= 34 else q[:33] + "…",
+                                  f"{len(hs) - len(tbad)} / {len(hs)}",
+                                  sum(1 for h in hs for i in h.issues if i.code == "T06"),
+                                  sum(1 for h in hs if self._level(h) >= 1)])
+        d["c1"][0].configure(style="ValSm.TLabel")
+        self._set_cards(d["c2"], [sum(1 for h in hs if self._level(h) >= 2),
+                                  sum(1 for h in hs if self._level(h) >= 3), len(tbad)])
+        self._refill(d["tv"], [(h.tb, h.so_bien_nhan, h.dia_chi, (h.nguoi_nop or {}).get("ho_ten", ""))
+                               for h in shown], ["block" if h.tb in tbad else "" for h in shown])
+        rows, tags = [], []
+        for h in shown:
+            rec = self.store.get(h.tb) if self.store else {}
+            hist = [(m, False) for m in rec.get("marks", [])] + [(m, True) for m in rec.get("marks_done", [])]
+            steps: dict[str, dict] = {}
+            note = ""
+            for m, old in hist:
+                kind, _, rest = m.partition(":")
+                name, _, when = rest.rpartition("@")
+                if kind == "kiemtay":
+                    note = f"{name} ({when})"
+                    continue
+                e = steps.setdefault(name, {"bam": "", "xacnhan": "", "old": old})
+                e[kind] = when
+                e["old"] = e["old"] and old
+            for name, e in steps.items():
+                pending = e["bam"] and not e["xacnhan"] and not e["old"]
+                rows.append((h.tb, name, e["bam"] or "—", e["xacnhan"] or ("⚠ chưa thấy" if pending else "—"),
+                             note if e["old"] else ("Đang treo – kiểm tay" if pending else "")))
+                tags.append("warn" if pending else ("muted" if e["old"] else ""))
+        self._refill(d["iss"], rows, tags)
+
+    def _fill_lvl_cards(self, labels, issues):
+        self._set_cards(labels, [sum(1 for i in issues if i.level == WARN), sum(1 for i in issues if i.level == FIX),
+                                 sum(1 for i in issues if i.level == BLOCK)])
+
+    def _fill_chu(self):
+        d, hs, shown = self.t_chu, (self.ds.hoso if self.ds else []), self._shown()
+        all_c = [i for h in hs for i in h.issues if i.code.startswith("C")]
+        chu = [p for h in hs for p in h.chu]
+        self._set_cards(d["c1"], [len(chu), sum(1 for p in chu if re.fullmatch(r"\d{12}", p.get("so_giay_to", "") or "")),
+                                  sum(1 for i in all_c if i.code == "C04"), sum(1 for i in all_c if i.level == BLOCK)])
+        self._fill_lvl_cards(d["c2"], all_c)
+        cbad = {(i.tb, i.where) for i in all_c if i.level == BLOCK}
+        rows, tags = [], []
+        for h in shown:
+            for k, p in enumerate(h.chu, 1):
+                rows.append((h.tb, k, p.get("ho_ten", ""), p.get("so_giay_to", ""), p.get("nam_sinh", ""),
+                             p.get("gioi_tinh", ""), p.get("dia_chi", "")))
+                tags.append("block" if (h.tb, f"Chủ {k}") in cbad else "")
+        self._refill(d["tv"], rows, tags)
+        self._refill(d["iss"], *self._iss_rows(self._issues("C", shown)))
+
+    def _fill_thua(self):
+        d, hs, shown = self.t_thua, (self.ds.hoso if self.ds else []), self._shown()
+        all_d = [i for h in hs for i in h.issues if i.code.startswith("D")]
+        self._set_cards(d["c1"], [sum(len(h.thua) for h in hs)] +
+                        [sum(1 for i in all_d if i.code == c) for c in ("D05", "D07", "D03")])
+        self._fill_lvl_cards(d["c2"], all_d)
+        dbad = {(i.tb, i.where) for i in all_d if i.level == BLOCK}
+        rows, tags = [], []
+        for h in shown:
+            for k, t in enumerate(h.thua, 1):
+                goc = t.get("mdsd_goc", "") or t.get("mdsd", "")
+                rows.append((h.tb, f"{t.get('so_to', '?')}.{t.get('so_thua', '?')}",
+                             t.get("dien_tich") or t.get("dien_tich_raw", ""), goc, t.get("mdsd", ""),
+                             t.get("thoi_han", ""), t.get("nguon_goc", "")))
+                tags.append("block" if (h.tb, f"Thửa {k}") in dbad else ("fix" if goc != t.get("mdsd", "") else ""))
+        self._refill(d["tv"], rows, tags)
+        self._refill(d["iss"], *self._iss_rows(self._issues("D", shown)))
+
+    def _fill_gt(self):
+        d, hs, shown = self.t_gt, (self.ds.hoso if self.ds else []), self._shown()
+        s = self.settings
+        all_p = [i for h in hs for i in h.issues if i.code.startswith("P")]
+
+        def full(h):
+            return {"DDK", "TBXN"} <= {f["kind"] for f in h.files}
+        nfull = sum(1 for h in hs if full(h))
+        self._set_cards(d["c1"], [f"{nfull} / {len(hs)}", (len(hs) - nfull) if s.scan_dir else "—",
+                                  sum(1 for i in all_p if i.code == "P03"), sum(1 for i in all_p if i.level == BLOCK)])
+        self._set_cards(d["c2"], ["Bật" if s.scan_dir else "Tắt (chưa gán thư mục quét)",
+                                  sum(1 for h in hs if self._level(h) >= 3),
+                                  sum(1 for h in hs if h.status == ST_KIEMTAY)])
+        d["c2"][0].configure(style="ValSm.TLabel")
+        rows, tags = [], []
+        if s.scan_dir or any(h.files for h in hs):
+            for h in shown:
+                long_ = any(i.code == "P03" for i in h.issues)
+                for kind, label in (("DDK", "Đơn đăng ký (DDK)"), ("TBXN", "Thông báo xác nhận (TBXN)")):
+                    fs = [f for f in h.files if f["kind"] == kind]
+                    if not fs:
+                        rows.append((h.tb, label, "(thiếu)", "✗ Thiếu file"))
+                        tags.append("block")
+                        continue
+                    for f in fs:
+                        ok = os.path.isfile(f["path"])
+                        chk = ("⚠ Đường dẫn dài " + str(len(f["path"])) + " ký tự") if long_ else \
+                            ("✓ Có" if ok else "✗ Không thấy file")
+                        rows.append((h.tb, label, f["path"], chk))
+                        tags.append("warn" if long_ else ("" if ok else "block"))
+        self._refill(d["tv"], rows, tags)
+        self._refill(d["iss"], *self._iss_rows(self._issues("P", shown)))
+
+    # ------------------------------------------------------------------ luồng (bảng Tổng quan)
+    def _paint_workers(self):
+        s, tv = self.settings, self.tv_w
+        want = {f"w{n}" for n in range(1, s.workers + 1)}
+        for iid in tv.get_children():
+            if iid not in want:
+                tv.delete(iid)
+        for n in range(1, s.workers + 1):
+            st, tb, note = self.workers_state.get(n, ("", "", ""))
+            sst, smsg = self.sessions.get(n, ("", "Chưa kiểm"))
+            acc = s.tai_khoan or "—"
+            if sst == "ok":
+                for pre in ("Đã đăng nhập ", "Phiên "):
+                    if smsg.startswith(pre):
+                        acc = smsg[len(pre):].split(" ")[0] or acc
+            tabs = {"off": "0", "tabs": "≥2", "": "—"}.get(sst, "1")
+            h = self._hoso(tb) if tb else None
+            if st == "chạy" and h is not None:
+                state = f"▶ {h.step or note or 'đang làm'}"
+            elif st == "lỗi":
+                state = f"⛔ {note}"
+            else:
+                state = {"xong": "✓ hết việc", "dừng": "đã dừng"}.get(st) or f"● Rảnh ({smsg})"
+            if self.hidden.get(n):
+                state += " [Ẩn]"
+            bad = st == "lỗi" or sst in ("err", "login", "tabs")
+            tag = "err" if bad else ("vis" if self.hidden.get(n) is False else "")
+            vals = (f"L{n}", config.port_of(n), acc, tabs, f"TB {tb}" if st == "chạy" and tb else "—", state)
+            iid = f"w{n}"
+            if tv.exists(iid):
+                tv.item(iid, values=vals, tags=(tag,) if tag else ())
+            else:
+                tv.insert("", "end", iid=iid, values=vals, tags=(tag,) if tag else ())
+
+    def _w_of(self, e) -> int:
+        iid = self.tv_w.identify_row(e.y)
+        return int(iid[1:]) if iid.startswith("w") and iid[1:].isdigit() else 0
+
+    def _w_double(self, e):
+        n = self._w_of(e)
+        if n:
+            self.hide_show(n, not self.hidden.get(n, False))
+
+    def _w_menu(self, e):
+        n = self._w_of(e)
+        if not n:
+            return
+        self.tv_w.selection_set(f"w{n}")
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label=f"Hiện cửa sổ Chrome L{n}", command=lambda: self.hide_show(n, False))
+        m.add_command(label=f"Ẩn cửa sổ Chrome L{n}", command=lambda: self.hide_show(n, True))
+        m.add_separator()
+        m.add_command(label="Mở Chrome đăng nhập (OTP)", command=lambda: self.open_chrome(n))
+        m.add_command(label="Kiểm phiên", command=lambda: self.check_session(n))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    # ------------------------------------------------------------------ vẽ trạng thái chung
+    def _refresh(self):
+        """Vẽ lại mọi thứ không phải từng dòng bảng: thanh bên, nút chạy, chip, thanh trạng thái, banner."""
+        s = self.settings
+        running = self._running()
+        ds = self.ds
+        # Dữ liệu
+        if not ds:
+            self._hint(self.v_excel_hint, "Chọn file .xlsx / .csv (mỗi TB một dòng)")
+            self.l_excel_hint.configure(foreground=MUTED)
+            for lb in self.l_cnt.values():
+                lb.configure(text="")
+        else:
+            for lvl, lb in self.l_cnt.items():
+                lb.configure(text=f"{LEVEL_NAME[lvl]}: {ds.count(lvl)}")
+            nb = sum(1 for h in ds.hoso if h.blocked)
+            ferr = [i for i in ds.file_issues if i.level == BLOCK]
+            if ferr:
+                self._hint(self.v_excel_hint, f"⛔ {ferr[0].message}")
+                self.l_excel_hint.configure(foreground=RED)
+            elif nb:
+                self._hint(self.v_excel_hint, f"⚠ {len(ds.hoso)} TB đọc được · {nb} TB lỗi dữ liệu sẽ bỏ qua")
+                self.l_excel_hint.configure(foreground=AMBER)
+            else:
+                self._hint(self.v_excel_hint, "")
+        if self.v_excel_hint.get():
+            if not self.l_excel_hint.winfo_ismapped():
+                self.l_excel_hint.pack(fill="x", pady=(2, 0), after=self._cnt_frame)
+        else:
+            self.l_excel_hint.pack_forget()
+        # thư mục quét
+        _Tip.set(self.l_dir_hint, (s.scan_dir + "\n\n" if s.scan_dir else "")
+                 + "Thư mục chứa các thư mục con «TB <số>», mỗi thư mục có PDF …DDK.pdf và …TBXN.pdf")
+        if not s.scan_dir:
+            self._hint(self.v_dir_hint, "Chưa gán thư mục quét (không bắt buộc)")
+            self.l_dir_hint.configure(foreground=MUTED)
+        elif not os.path.isdir(s.scan_dir):
+            self._hint(self.v_dir_hint, "⛔ Không thấy thư mục này nữa – chọn lại")
+            self.l_dir_hint.configure(foreground=RED)
+        elif not ds:
+            n = len(scan_dir.find_tb_dirs(s.scan_dir))
+            self._hint(self.v_dir_hint, f"{_short(s.scan_dir)}: {n} thư mục TB")
+            self.l_dir_hint.configure(foreground=INK if n else AMBER)
+        else:
+            full = sum(1 for h in ds.hoso if {"DDK", "TBXN"} <= {f["kind"] for f in h.files}
+                       and not any(i.code.startswith("P") and i.level == BLOCK for i in h.issues))
+            tot = len(ds.hoso)
+            if full == tot:
+                self._hint(self.v_dir_hint, f"✓ {_short(s.scan_dir)}: {full}/{tot} TB đủ DDK + TBXN")
+                self.l_dir_hint.configure(foreground=GREEN)
+            else:
+                self._hint(self.v_dir_hint, f"⚠ {_short(s.scan_dir)}: {full}/{tot} TB đủ file · {tot - full} thiếu / sai")
+                self.l_dir_hint.configure(foreground=AMBER)
+        # điều khiển
+        ok, why = self._can_run()
+        self._paint_run_btn(ok)
+        stopping = running and self.engine._stop.is_set()
+        self.b_pause.state(["!disabled"] if running and not stopping else ["disabled"])
+        self.b_pause.configure(text="▶ Chạy tiếp" if running and self.engine.paused else "‖ Tạm dừng")
+        self.b_stop.state(["!disabled"] if running and not stopping else ["disabled"])
+        self.b_stop.configure(text="… đang dừng" if stopping else "■ Dừng an toàn")
+        for w in self.side_ctrls:
+            w.state(["disabled"] if running else ["!disabled"])
+        self.b_export.state(["!disabled"] if ds and ds.hoso and not running else ["disabled"])
+        self.b_exp_iss.state(["!disabled"] if ds and ds.all_issues() else ["disabled"])
+        self.settings_panel.set_running(running)
+        nk = len(self._k_errors())
+        self.b_retry.configure(text=f"» Chạy lại lỗi K-* ({nk})" if nk else "Lỗi K-* (0)")
+        self.b_retry.state(["!disabled"] if nk and not running else ["disabled"])
+        self._paint_progress()
+        self._paint_filter()
+        self._paint_status()
+        self._paint_banner(ok, why)
+        self._tab_dirty = True
+
+    def _paint_run_btn(self, ok: bool | None = None):
+        if ok is None:
+            ok = self._can_run()[0]
+        n = len(self.checked)
+        self.b_run.configure(text=f"▶ Chạy ({n} dòng đã chọn)" if n else "▶ Chạy")
+        self.b_run.state(["!disabled"] if ok and not self._running() else ["disabled"])
+
+    def _paint_status(self):
+        s = self.settings
+        hs = self.ds.hoso if self.ds else []
+        c = collections.Counter(bucket(h) for h in hs)
+        text = (f"Tổng {len(hs)} TB · ✓ {c['xong']} · ◐ {c['do']} · ⚠ {c['kiemtay']} · ✗ {c['loi']} · Chờ {c['chua']}"
+                + (f" · ▶ {c['dang']}" if c["dang"] or self._running() else ""))
+        self.l_stat.configure(text=text)
+        self.l_mode.configure(text="Chế độ: " + ("Mô phỏng" if s.mode == "demo" else "Thật (VBDLIS)") + " · "
+                              + ("Chạy thử (an toàn)" if s.dry_run else "Bấm thật các nút ⚠")
+                              + (" · Chạy ẩn" if s.hide_chrome else ""),
+                              foreground=INK if s.dry_run or s.mode == "demo" else RED)
+
+    def _paint_progress(self):
+        ds = self.ds
+        if not ds:
+            self.pb.configure(maximum=1, value=0)
+            self.l_prog.configure(text="Chưa có dữ liệu – chọn file Excel ở mục Dữ liệu.")
+            return
+        done, total = self.prog
+        running = self._running()
+        if running or total:
+            self.pb.configure(maximum=max(total, 1), value=done)
+            pct = done * 100 // max(total, 1)
+            text = f"{done} / {total} TB lượt này · {pct}%"
+            if running:
+                el = time.monotonic() - self.run_t0
+                text += f" · đã chạy {_dur(el)}"
+                if done and total > done:
+                    text += f" · còn ~{_dur(el / done * (total - done))}"
+                if self.engine.paused:
+                    text += " · ĐANG TẠM DỪNG"
+            self.l_prog.configure(text=text)
+        else:
+            last = 3 if self.settings.scan_dir else 2
+            fin = sum(1 for h in ds.hoso if self._level(h) >= last)
+            self.pb.configure(maximum=max(len(ds.hoso), 1), value=fin)
+            self.l_prog.configure(text=f"{fin} / {len(ds.hoso)} TB đã xong tới "
+                                  + ("Trả hồ sơ" if last == 3 else "Chuyển LĐ")
+                                  + f" · {fin * 100 // max(len(ds.hoso), 1)}%")
+
+    def _paint_banner(self, ok: bool, why: str):
+        """Dải «Chờ bạn» trên bảng Excel: chỉ hiện khi cần người dùng làm gì đó. Ưu tiên việc gấp nhất."""
+        ds = self.ds
+        running = self._running()
+        b = None
+        if running and self.engine.paused:
+            b = ("pause", AMBER, "⏸ Đã tạm dừng – các luồng dừng lại sau bước đang làm.", "▶ Chạy tiếp", self._pause)
+        if not b:
+            bad = [(n, w[2]) for n, w in self.workers_state.items() if w[0] == "lỗi"]
+            if bad:
+                n, note = bad[0]
+                b = ("worker", RED, f"⛔ Chờ bạn: luồng L{n} đã dừng – {note}. Đăng nhập / mở lại Chrome rồi bấm ▶ Chạy"
+                     + (" (các luồng khác vẫn chạy)" if running else "") + ".", "Mở đăng nhập", self._open_login)
+        if not b and ds:
+            k = sum(1 for h in ds.hoso if h.status == ST_KIEMTAY)
+            if k:
+                b = ("kiemtay", ORANGE, f"⚠ Chờ bạn: {k} TB đã bấm nút không hoàn tác được mà chưa thấy xác nhận – "
+                     "mở VBDLIS kiểm tra tay, rồi chuột phải dòng đó để mở khóa.", "Xem các TB này",
+                     lambda: self._set_filter("kiemtay"))
+        if not b and not running and ds and not ok and why:
+            b = ("why", RED, f"⛔ {why}", "Xem TB lỗi", lambda: self._set_filter("excel"))
+        if not b and not running and ds:
+            nb = sum(1 for h in ds.hoso if h.blocked)
+            if nb:   # TB lỗi dữ liệu luôn bị bỏ qua – app chỉ nhập TB đủ dữ liệu
+                b = ("skip", AMBER, f"⚠ {nb} TB sai/thiếu dữ liệu sẽ bị bỏ qua, chỉ nhập {len(ds.hoso) - nb} TB đủ dữ liệu. "
+                     "Lý do ở cột «Vấn đề / Lỗi» và «Xuất TB lỗi §5»; sửa Excel rồi «Kiểm tra» nếu muốn nhập cả các TB này.",
+                     "Xem TB lỗi", lambda: self._set_filter("excel"))
+        if not b and ds and ds.file_issues and not running:
+            i = ds.file_issues[0]
+            b = ("fileinfo", AMBER, f"⚠ {i.message}", "Ẩn", self._hide_banner)
+        if b and getattr(self, "_banner_hidden", None) == G(b[2]):
+            b = None
+        if not b:
+            self.banner.pack_forget()
+            self._banner_key = None
+            return
+        key, color, text, btn, cmd = b
+        self._banner_key = key
+        self.banner.configure(bg=SOFT[color], highlightbackground=color)
+        self.l_banner.configure(text=text, bg=SOFT[color], fg=color)
+        self.b_banner.configure(text=btn, command=cmd, bg=color, fg="white", activebackground=color)
+        if not self.banner.winfo_ismapped():
+            self.banner.pack(fill="x", pady=(0, 4), after=self.banner_anchor)
+
+    @staticmethod
+    def _hint(var, text):
+        var.set(G(text))
+
+    def _hide_banner(self):
+        self._banner_hidden = self.l_banner.cget("text")   # ẩn đúng thông báo này, thông báo khác vẫn hiện
+        self._refresh()
+
+    def _tick(self):
+        try:
+            if self._running():
+                self._paint_progress()
+            if self._tab_dirty:
+                self._fill_tab()
+        except Exception:
+            log.exception("Lỗi vẽ định kỳ")
+        self.after(1000, self._tick)
+
+    # ------------------------------------------------------------------ chạy
+    def _running(self) -> bool:
+        return self.engine is not None and self.engine.alive > 0
+
+    def _can_run(self) -> tuple[bool, str]:
+        s = self.settings
+        if not self.ds:
+            return False, ""
+        ok, why = validator.can_run(self.ds)
+        if ok and s.scan_dir and not os.path.isdir(s.scan_dir):
+            return False, "Không thấy thư mục quét đã gán – chọn lại hoặc bấm «Bỏ»"
+        if ok and s.mode == "real":
+            return False, ("Chế độ Thật: bản này mới có Đăng nhập / Kiểm tra phiên; các bước nhập VBDLIS chưa port – "
+                           "vào tab Cài đặt chọn Mô phỏng để thử luồng chạy")
+        if ok and not (s.stage_a or s.stage_b or s.scan_dir):
+            return False, "Chưa bật giai đoạn nào – tick Giai đoạn A / B / C ở mục Chạy"
+        return ok, why
+
+    def _k_errors(self) -> list[str]:
+        return [h.tb for h in (self.ds.hoso if self.ds else [])
+                if (h.status or "").startswith("✗") and not h.blocked and any(e.startswith("K-") for e in h.errors)]
+
+    def _retry_k(self):
+        tbs = self._k_errors()
+        if tbs:
+            self._run(only=set(tbs))
+
+    def _run_click(self):
+        if not self._running():
+            self._run(only=set(self.checked) if self.checked else None)
+
+    def _run(self, only: set[str] | None = None):
+        if self._running():
+            return
+        ok, why = self._can_run()
+        if not ok:
+            if why:
+                messagebox.showwarning("Chưa chạy được", why)
+            return
+        s = self.settings
+        s.stage_c = bool(s.scan_dir)
+        try:
+            config.save_settings(s)
+        except OSError:
+            pass
+        self.workers_state = {}
+        ACTIVE.clear()
+        self.engine = Engine(self.ds, copy.copy(s), self.events, self.store,  # bản sao cài đặt riêng cho lượt chạy
+                             shot_dir=os.path.join(config.data_dir(), "anh-loi"), only=only)
+        n = self.engine.start()
+        self.prog = (0, n)
+        self.run_t0 = time.monotonic()
+        nb = sum(1 for h in self.ds.hoso if h.blocked)
+        self.log_line("ℹ", f"Bắt đầu: {n} TB, {min(s.workers, max(n, 1))} luồng, giai đoạn {'+'.join(s.stages)}"
+                           + (f", chỉ {len(only)} TB đã chọn" if only else "")
+                           + (", chạy thử" if s.dry_run else "") + (", mô phỏng" if s.mode == "demo" else "")
+                           + (f" · bỏ qua {nb} TB lỗi dữ liệu" if nb and not only else ""))
+        self._refresh()
+
+    def _pause(self):
+        if not self._running():
+            return
+        if self.engine.paused:
+            self.engine.resume()
+            self.log_line("ℹ", "Chạy tiếp")
+        else:
+            self.engine.pause()
+            self.log_line("ℹ", "Tạm dừng – các luồng dừng sau bước đang làm")
+        self._refresh()
+
+    def _stop(self):
+        if self._running():
+            self.engine.stop()
+            self.log_line("ℹ", "Đang dừng – mỗi luồng làm xong bước hiện tại rồi dừng")
+            self._refresh()
+
+    def _export(self):
+        if not self.ds:
+            return
+        try:
+            out = excel_io.export(self.ds)
+        except PermissionError:
+            messagebox.showerror("Không ghi được", "File kết quả đang mở trong Excel – đóng lại rồi xuất.")
+            return
+        except Exception as e:
+            messagebox.showerror("Lỗi xuất file", f"{type(e).__name__}: {e}")
+            return
+        self.log_line("✓", f"Đã xuất {out}")
+        if messagebox.askyesno("Đã xuất", f"{out}\n\nMở thư mục chứa file?"):
+            os.startfile(os.path.dirname(out))
+
+    def _export_issues(self):
+        if not self.ds:
+            return
+        try:
+            out = excel_io.export_issues(self.ds)
+        except PermissionError:
+            messagebox.showerror("Không ghi được", "File lỗi đang mở trong Excel – đóng lại rồi xuất.")
+            return
+        except Exception as e:
+            messagebox.showerror("Lỗi xuất file", f"{type(e).__name__}: {e}")
+            return
+        self.log_line("✓", f"Đã xuất danh sách lỗi kiểm tra dữ liệu: {out}")
+        if messagebox.askyesno("Đã xuất", f"{out}\n\nMở thư mục chứa file?"):
+            os.startfile(os.path.dirname(out))
+
+    def _open_shots(self):
+        d = os.path.join(config.data_dir(), "anh-loi")
+        os.makedirs(d, exist_ok=True)
+        os.startfile(d)
+
+    # ------------------------------------------------------------------ sự kiện từ luồng chạy
+    def _pump(self):
+        changed = regrid = False
+        try:
+            for _ in range(400):
+                kind, key, data = self.events.get_nowait()
+                changed = True
+                if kind == "tb":
+                    h = self._hoso(key)
+                    if h:
+                        h.status, h.step, h.worker = data["status"], data["step"], data["worker"]
+                        h.finished_at, h.screenshot = data["finished_at"], data["screenshot"]
+                        h.errors = data.get("errors", h.errors)
+                        if "rt_issues" in data:
+                            static = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
+                            h.issues = static + data["rt_issues"]
+                        regrid = self._update_row(h) or regrid
+                        if self.detail and key == self.detail.tb:
+                            self.detail.show(h)
+                elif kind == "worker":
+                    self.workers_state[key] = (data["state"], data.get("tb", ""), data.get("msg", ""))
+                    now = {w[1] for w in self.workers_state.values() if w[0] == "chạy" and w[1]}
+                    if now != ACTIVE:
+                        ACTIVE.clear()
+                        ACTIVE.update(now)
+                        regrid = True
+                    if data["state"] == "lỗi":
+                        self.sessions[key] = ("err", data.get("msg", ""))
+                        self._paint_session(key, "err", data.get("msg", ""))
+                    elif data["state"] == "chạy" and data.get("msg", "").startswith("Phiên"):
+                        self.sessions[key] = ("ok", data["msg"])
+                        self._paint_session(key, "ok", data["msg"])
+                elif kind == "log":
+                    self.log_line(key, data, stamp=False)
+                elif kind == "progress":
+                    self.prog = (data["done"], data["total"])
+                elif kind == "session":
+                    self.sessions[key] = data
+                    self._paint_session(key, *data)
+                    if self.login_dlg and self.login_dlg.winfo_exists():
+                        self.login_dlg.update_row(key, data[1])
+                elif kind == "done":
+                    c = data
+                    msg = c.get("msg") or (f"Xong lượt: {c.get('ok', 0)} đạt, {c.get('fail', 0)} lỗi, "
+                                           f"{c.get('lock', 0)} cần kiểm tra tay")
+                    self.log_line("✓", msg)
+                    self.after(50, self._after_done)
+        except queue.Empty:
+            pass
+        except Exception:  # không để 1 sự kiện hỏng làm dừng cập nhật realtime
+            log.exception("Lỗi xử lý sự kiện")
+        finally:
+            try:
+                if regrid:
+                    self._fill_grid()
+                if changed:
+                    self._paint_workers()
+                    self._refresh()
+            except Exception:
+                log.exception("Lỗi vẽ giao diện")
+            self.after(150, self._pump)
+
+    def _after_done(self):
+        ACTIVE.clear()
+        self._fill_grid()
+        self._paint_workers()
+        self._refresh()
+        self._fill_tab()
+        if self.detail and self.detail.winfo_exists():
+            self.detail.show(self._hoso(self.detail.tb))
+
+    _LINE = re.compile(r"^(?:(\d\d:\d\d:\d\d) (\S+)|(\S+) (\d\d:\d\d:\d\d)) ?(.*)$", re.S)
+
+    def log_line(self, level: str, msg: str, stamp: bool = True, to_log: bool = True):
+        text = (f"{datetime.now():%H:%M:%S} " if stamp else "") + f"{level} {msg}"
+        if to_log:
+            log.info(text)
+            self.log_lines.append(text)
+            if self.logwin and self.logwin.winfo_exists():
+                self.logwin.add(text)
+        m = self._LINE.match(text)
+        if m:
+            t, lvl, rest = m.group(1) or m.group(4), m.group(2) or m.group(3), m.group(5)
+        else:
+            t, lvl, rest = f"{datetime.now():%H:%M:%S}", level, msg
+        line = f"[{t}] {rest}"
+        if to_log:
+            self._append(self.logbox, line, lvl)
+        if lvl in ("⛔", "⚠"):
+            self._append(self.errbox, line, lvl)
+
+    @staticmethod
+    def _append(box: tk.Text, line: str, tag: str):
+        box.configure(state="normal")
+        box.insert("end", G(line) + "\n", (tag,))
+        n = int(box.index("end-1c").split(".")[0])
+        if n > 2000:
+            box.delete("1.0", f"{n - 2000}.0")
+        box.see("end")
+        box.configure(state="disabled")
+
+    # ------------------------------------------------------------------ cửa sổ phụ
+    def _open_log(self):
+        if not self.logwin or not self.logwin.winfo_exists():
+            self.logwin = LogWindow(self)
+        self.logwin.lift()
+
+    def _open_settings(self):
+        self.settings_panel.load()
+        self.nb.select(self.tab_settings)
+
+    def _sync_side(self):
+        s = self.settings
+        for k, v in self.side_bv.items():
+            v.set(getattr(s, k))
+        self.v_stage_c.set(bool(s.scan_dir))
+        self.v_workers.set(str(s.workers))
+
+    def _side_changed(self, *_):
+        s = self.settings
+        if self._running():
+            self._sync_side()
+            return
+        for k, v in self.side_bv.items():
+            setattr(s, k, v.get())
+        try:
+            n = max(1, min(config.MAX_WORKERS, int(self.v_workers.get())))
+        except (ValueError, tk.TclError):
+            n = s.workers
+        self.v_workers.set(str(n))
+        more = n != s.workers
+        s.workers = n
+        try:
+            config.save_settings(s)
+        except OSError:
+            pass
+        if more:
+            self._build_session_labels()
+            self._paint_workers()
+        self.settings_panel.load()
+        self._refresh()
+
+    def settings_changed(self):
+        s = self.settings
+        try:
+            config.save_settings(s)
+        except OSError:
+            pass
+        self._build_session_labels()
+        self._paint_workers()
+        self._sync_side()
+        self.settings_panel.load()
+        self.log_line("ℹ", f"Đã lưu cài đặt: {s.workers} luồng, {'mô phỏng' if s.mode == 'demo' else 'thật'}"
+                           + (", chạy thử" if s.dry_run else ""))
+        if self.ds:
+            self._fill_grid()
+        self._refresh()
+
+    def _open_login(self):
+        if self.login_dlg and self.login_dlg.winfo_exists():
+            self.login_dlg.destroy()
+        self.login_dlg = LoginDialog(self)
+
+    # ------------------------------------------------------------------ đăng nhập / Chrome
+    def open_chrome(self, n: int) -> None:
+        """Mở Chrome của luồng n (hồ sơ riêng, cổng riêng) để người dùng tự đăng nhập + nhập OTP."""
+        self._paint_session(n, "other", "Đang mở Chrome…")
+        events, s = self.events, self.settings
+
+        def work():   # chrome.launch có thể chờ cổng DevTools tới ~5 s → chạy nền, báo về qua hàng đợi
+            try:
+                ok, msg = chrome.launch(n, s)
+            except Exception as e:
+                ok, msg = False, f"Không mở được Chrome: {type(e).__name__}"
+            events.put(("session", n, ("other" if ok else "err", msg)))
+            events.put(("log", "ℹ" if ok else "⛔", f"{datetime.now():%H:%M:%S} L{n}: {msg}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_all_chrome(self):
+        for n in range(1, self.settings.workers + 1):
+            self.open_chrome(n)
+
+    def _check_all(self):
+        for n in range(1, self.settings.workers + 1):
+            self._paint_session(n, "other", "Đang kiểm…")
+            self.check_session(n)
+
+    def _driver_ok(self) -> bool:
+        """Selenium Manager tải chromedriver từ Google lần đầu – hỏi người dùng trước."""
+        s = self.settings
+        if s.chromedriver_path or s.extra.get("cho_tai_driver"):
+            return True
+        if messagebox.askyesno("Cần chromedriver", (
+                "Để đọc tên tài khoản trên trang, app cần chromedriver khớp với bản Chrome của máy.\n"
+                "Selenium sẽ tự tải chromedriver chính thức của Google (khoảng 10 MB) vào thư mục cache.\n\n"
+                "Đồng ý tải? (Chọn Không nếu muốn tự chỉ đường dẫn chromedriver ở tab Cài đặt)")):
+            s.extra["cho_tai_driver"] = True
+            config.save_settings(s)
+            return True
+        return False
+
+    def check_session(self, n: int):
+        s = self.settings
+        driver_ready = self._driver_ok()
+        if driver_ready and s.hide_chrome:
+            self.hidden[n] = True
+
+        def work():
+            st, msg = chrome.quick_status(n, s)
+            if st in ("off", "tabs", "other", "login"):
+                self.events.put(("session", n, (st, msg)))
+                return
+            if not driver_ready:
+                self.events.put(("session", n, ("vbdlis", "Đang ở VBDLIS (chưa xác nhận tên – chưa có chromedriver)")))
+                return
+            sess = chrome.Session(n, s)
+            try:
+                ok, info = sess.check_login()
+                res = ("ok", f"Đã đăng nhập {info}") if ok else ("err", info)
+                if ok and s.hide_chrome:
+                    sess.hide()
+            except Exception as e:
+                res = ("err", f"Không gắn được Selenium: {type(e).__name__}")
+            finally:
+                sess.detach()
+            self.events.put(("session", n, res))
+        threading.Thread(target=work, daemon=True).start()
+
+    def hide_show(self, n: int, hide: bool):
+        s = self.settings
+        if not self._driver_ok():
+            return
+        self.hidden[n] = hide
+        self._paint_workers()
+        self._paint_session(n, *self.sessions.get(n, ("off", "Chưa kiểm")))
+
+        def work():
+            if chrome.devtools_tabs(config.port_of(n)) is None:
+                self.events.put(("session", n, ("off", "Chrome chưa mở")))
+                return
+            sess = chrome.Session(n, s)
+            try:
+                sess.attach()
+                sess.hide() if hide else sess.show()
+            except Exception as e:
+                self.events.put(("session", n, ("err", f"Không điều khiển được cửa sổ: {type(e).__name__}")))
+            finally:
+                sess.detach()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll_chrome(self):
+        """5 giây/lần: hỏi cổng DevTools (không cần chromedriver) để biết Chrome luồng nào đang mở."""
+        s = self.settings
+        n_workers = s.workers
+        sessions_snap = dict(self.sessions)
+
+        def work():
+            for n in range(1, n_workers + 1):
+                st, msg = chrome.quick_status(n, s)
+                old = sessions_snap.get(n, ("", ""))[0]
+                if st == "off" or old not in ("ok", "err") or st in ("tabs", "login"):
+                    if (st, msg) != sessions_snap.get(n):
+                        self.events.put(("session", n, (st, msg)))
+        if not self._running() or s.mode == "real":
+            threading.Thread(target=work, daemon=True).start()
+        self.after(5000, self._poll_chrome)
+
+    # ------------------------------------------------------------------ khác
+    def _make_sample(self):
+        from .tao_file_mau import write_samples
+        d = filedialog.askdirectory(title="Lưu file mẫu (dữ liệu giả) vào thư mục")
+        if not d:
+            return
+        paths = write_samples(d)
+        self.log_line("ℹ", "Đã tạo " + ", ".join(os.path.basename(p) for p in paths))
+        if messagebox.askyesno("File mẫu", "Đã tạo file mẫu dữ liệu giả.\nNạp file 'mau_dung.xlsx' luôn?"):
+            self.load_file(paths[0])
+
+    def _forget_state(self):
+        if not self.store or self._running():
+            return
+        if messagebox.askyesno("Quên tiến độ", "Xóa tiến độ đã lưu của file này?\n"
+                               "TB đã nhập trên VBDLIS sẽ bị coi là chưa chạy – chỉ làm khi chắc chắn."):
+            self.store.forget()
+            self.load_file(self.ds.path)
+
+    def _on_close(self):
+        if self._running():
+            if not messagebox.askyesno("Đang chạy", "Còn luồng đang chạy. Dừng và thoát?\n(Chrome và phiên đăng nhập vẫn giữ.)"):
+                return
+            self.engine.stop()
+        try:
+            config.save_settings(self.settings)
+        except OSError:
+            pass
+        self.destroy()
+
+
+# ---------------------------------------------------------------- tiện ích
+
+def _dur(sec: float) -> str:
+    sec = int(sec)
+    if sec < 60:
+        return f"{sec} giây"
+    if sec < 3600:
+        return f"{sec // 60} phút {sec % 60:02d}s"
+    return f"{sec // 3600} giờ {sec % 3600 // 60:02d} phút"
+
+
+def _short(path: str, n: int = 22) -> str:
+    """Tên thư mục cuối, cắt bớt nếu dài."""
+    name = os.path.basename(os.path.normpath(path)) or path
+    return name if len(name) <= n else name[:n - 1] + "…"
+
+
+class _Tip:
+    """Chú thích nhỏ khi rê chuột (dùng chung 1 cửa sổ)."""
+    _win: tk.Toplevel | None = None
+    _text: dict = {}
+
+    @classmethod
+    def set(cls, widget, text: str):
+        first = widget not in cls._text
+        cls._text[widget] = text
+        if first:
+            widget.bind("<Enter>", lambda e, w=widget: cls._show(w), add="+")
+            widget.bind("<Leave>", lambda e: cls._hide(), add="+")
+
+    @classmethod
+    def _show(cls, w):
+        cls._hide()
+        text = cls._text.get(w)
+        if not text:
+            return
+        win = tk.Toplevel(w)
+        win.wm_overrideredirect(True)
+        win.wm_geometry(f"+{w.winfo_rootx() + 10}+{w.winfo_rooty() + w.winfo_height() + 4}")
+        tk.Label(win, text=text, bg="#111827", fg="white", padx=8, pady=4, font=(F, 9), wraplength=px(420),
+                 justify="left").pack()
+        cls._win = win
+
+    @classmethod
+    def _hide(cls):
+        if cls._win is not None:
+            try:
+                cls._win.destroy()
+            except tk.TclError:
+                pass
+            cls._win = None
+
+
+def main(argv=None):
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    app = App()
+    if argv and os.path.isfile(argv[0]):
+        app.after(200, lambda: app.load_file(argv[0]))
+    app.mainloop()
