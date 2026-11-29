@@ -3,8 +3,9 @@
 Nguyên tắc (README §2, §7, §10):
 - 1 luồng = 1 thư mục hồ sơ Chrome riêng = 1 phiên đăng nhập = đúng 1 tab VBDLIS.
   Hai tab chung một hồ sơ trên trang thật bị văng → app không bao giờ mở tab thứ hai.
-- Đăng nhập (mật khẩu + mã Google Authenticator) do người dùng tự gõ trong cửa sổ Chrome thường,
-  KHÔNG có cờ tự động hóa. App chỉ gắn Selenium vào sau (debugger_address).
+- Chrome thường, KHÔNG có cờ tự động hóa. Đăng nhập: người dùng tự gõ, hoặc app điền hộ qua cổng
+  DevTools (cdp.py) bằng tài khoản / mật khẩu / mã Google Authenticator người dùng gõ vào app
+  (chỉ giữ trong bộ nhớ). Gặp captcha → người dùng tự làm. App gắn Selenium vào sau (debugger_address).
 - Không chép / tiêm cookie giữa các luồng.
 """
 from __future__ import annotations
@@ -169,6 +170,29 @@ def _profile_in_use(profile: str) -> bool:
         return True
 
 
+def _no_password_prompt(profile: str) -> None:
+    """Tắt trình quản lý mật khẩu của Chrome trong hồ sơ luồng: không hiện bong bóng «Lưu mật khẩu?»
+    và không lưu mật khẩu VBDLIS vào hồ sơ. Gọi khi hồ sơ chưa mở (Chrome ghi đè Preferences lúc chạy)."""
+    path = os.path.join(profile, "Default", "Preferences")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return
+        data["credentials_enable_service"] = False
+        prof = data.get("profile")
+        if not isinstance(prof, dict):
+            prof = data["profile"] = {}
+        prof["password_manager_enabled"] = False
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except (OSError, ValueError):
+        pass
+
+
 # Số lần và khoảng cách poll sau khi Popen (5 s tổng)
 _POLL_ATTEMPTS = 10
 _POLL_SLEEP = 0.5
@@ -198,6 +222,7 @@ def launch(n: int, settings: config.Settings) -> tuple[bool, str]:
         )
 
     _clear_stale_locks(prof)
+    _no_password_prompt(prof)
     args = [exe, f"--user-data-dir={prof}", f"--remote-debugging-port={port}",
             "--remote-allow-origins=http://127.0.0.1", "--no-first-run", "--no-default-browser-check",
             "--new-window", settings.base_url]
@@ -292,7 +317,8 @@ class Session:
 
     def show(self) -> None:
         if self.driver:
-            self.driver.set_window_position(40 + 30 * self.n, 40 + 30 * self.n)
+            k = (self.n - 1) % 12                      # 20+ luồng: xếp bậc thang, quay vòng 12 nấc cho khỏi tràn màn hình
+            self.driver.set_window_position(40 + 30 * k, 40 + 30 * k)
 
     def screenshot(self, path: str) -> bool:
         try:

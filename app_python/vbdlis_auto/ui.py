@@ -27,7 +27,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from . import catalog, chrome, config, excel_io, scan_dir, validator
+from . import catalog, cdp, chrome, config, excel_io, scan_dir, validator
 from .engine import DONE_LEVEL, Engine
 from .models import (BLOCK, FIX, ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY,
                      ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo)
@@ -700,22 +700,33 @@ class SettingsDialog(tk.Toplevel):
 # ====================================================================== cửa sổ đăng nhập
 
 class LoginDialog(tk.Toplevel):
-    """Mỗi luồng 1 Chrome riêng. Người dùng tự đăng nhập + nhập mã Google Authenticator."""
+    """Mỗi luồng 1 Chrome riêng. Tự đăng nhập hàng loạt (mật khẩu + 1 mã Google Authenticator dùng chung)
+    hoặc người dùng tự đăng nhập trong từng cửa sổ."""
 
     def __init__(self, app: "App"):
         super().__init__(app, bg=BG)
         self.app = app
         self.title("Đăng nhập VBDLIS cho từng luồng")
         self.transient(app)
-        self.resizable(True, False)
-        ttk.Label(self, padding=8, wraplength=px(640), justify="left", text=(
-            "1. Bấm «Mở Chrome» ở từng luồng – mỗi luồng là một hồ sơ Chrome riêng, lưu trong máy này.\n"
-            "2. Trong cửa sổ Chrome vừa mở: đăng nhập VBDLIS, gõ mã Google Authenticator.\n"
-            "3. Bấm «Kiểm tra». Lần sau mở app, phiên vẫn còn nếu VBDLIS chưa cho hết hạn.\n"
-            "⚠ Mỗi luồng chỉ để ĐÚNG 1 tab VBDLIS – 2 tab chung một hồ sơ sẽ bị văng. "
-            "Không mở Chrome của luồng này bằng tay ở chỗ khác.")).pack(fill="x")
-        grid = ttk.Frame(self, padding=8)
-        grid.pack(fill="x")
+        self.resizable(True, True)
+        ttk.Label(self, padding=(8, 8, 8, 4), wraplength=px(860), justify="left", text=(
+            "Mỗi luồng là một hồ sơ Chrome riêng trong máy này. Tự đăng nhập: điền tài khoản + mật khẩu → bấm ① "
+            "(app mở Chrome và điền cho mọi luồng) → khi các luồng báo «Chờ mã», mở Google Authenticator, gõ mã "
+            "đang hiện → bấm ② (gửi cùng lúc cho mọi luồng đang chờ). Hoặc tự làm tay: «Mở Chrome» rồi đăng nhập "
+            "trong cửa sổ đó, bấm «Kiểm tra».\n"
+            "⚠ Mỗi luồng chỉ để ĐÚNG 1 tab VBDLIS – 2 tab chung một hồ sơ sẽ bị văng.")).pack(fill="x")
+        self._build_auto()
+        nw = app.settings.workers
+        bot = ttk.Frame(self, padding=8)
+        bot.pack(side="bottom", fill="x")
+        if nw > 8:                        # 20+ luồng: danh sách cuộn, cửa sổ không cao quá màn hình
+            sf = ScrollFrame(self)
+            sf.canvas.configure(height=px(34) * 10, width=px(900))
+            sf.pack(fill="both", expand=True, padx=8)
+            grid = sf.inner
+        else:
+            grid = ttk.Frame(self, padding=8)
+            grid.pack(fill="x")
         for j, h in enumerate(("Luồng", "Cổng", "Trạng thái", "")):
             ttk.Label(grid, text=h, font=(F, 9, "bold")).grid(row=0, column=j, sticky="w", padx=4)
         self.labels = {}
@@ -724,30 +735,108 @@ class LoginDialog(tk.Toplevel):
             ttk.Label(grid, text=str(config.port_of(n))).grid(row=n, column=1, padx=4)
             v = tk.StringVar(value=G(app.sessions.get(n, ("", "Chưa kiểm"))[1]))
             self.labels[n] = v
-            ttk.Label(grid, textvariable=v, width=58).grid(row=n, column=2, sticky="w", padx=4)
+            ttk.Label(grid, textvariable=v, width=52).grid(row=n, column=2, sticky="w", padx=4)
             b = ttk.Frame(grid)
             b.grid(row=n, column=3)
             ttk.Button(b, text="Mở Chrome", command=lambda n=n: self.open(n)).pack(side="left", padx=2)
             ttk.Button(b, text="Kiểm tra", command=lambda n=n: self.check(n)).pack(side="left", padx=2)
             ttk.Button(b, text="Ẩn", width=5, command=lambda n=n: self.app.hide_show(n, True)).pack(side="left", padx=2)
             ttk.Button(b, text="Hiện", width=5, command=lambda n=n: self.app.hide_show(n, False)).pack(side="left", padx=2)
-        bot = ttk.Frame(self, padding=8)
-        bot.pack(fill="x")
         ttk.Button(bot, text="Mở tất cả", command=self.open_all).pack(side="left")
         ttk.Button(bot, text="Kiểm tra tất cả", command=self.check_all).pack(side="left", padx=6)
+        ttk.Button(bot, text="Ẩn tất cả", command=lambda: app.hide_show_many(list(self.labels), True)).pack(side="left")
+        ttk.Button(bot, text="Hiện tất cả", command=lambda: app.hide_show_many(list(self.labels), False)).pack(
+            side="left", padx=6)
         ttk.Button(bot, text="Đóng", command=self.destroy).pack(side="right")
+        self._paint_counts()
+
+    def _build_auto(self):
+        app = self.app
+        af = ttk.LabelFrame(self, text="Tự đăng nhập hàng loạt – mã Google Authenticator dùng chung", padding=8)
+        af.pack(fill="x", padx=8)
+        self.v_user = tk.StringVar(value=app.settings.tai_khoan)
+        self.v_pw = tk.StringVar()
+        self.v_code = tk.StringVar()
+        self.v_rem = tk.BooleanVar(value=True)
+        r1 = ttk.Frame(af)
+        r1.pack(fill="x")
+        ttk.Label(r1, text="Tài khoản").pack(side="left")
+        ttk.Entry(r1, textvariable=self.v_user, width=22).pack(side="left", padx=(4, 12))
+        ttk.Label(r1, text="Mật khẩu").pack(side="left")
+        e_pw = ttk.Entry(r1, textvariable=self.v_pw, width=20, show="•")
+        e_pw.pack(side="left", padx=(4, 12))
+        e_pw.bind("<Return>", lambda e: self.step1())
+        ttk.Checkbutton(r1, text="Tích «lưu 24h / ghi nhớ»", variable=self.v_rem).pack(side="left")
+        self.b1 = ttk.Button(r1, text="① Điền mật khẩu – mọi luồng", style="Run.TButton", command=self.step1)
+        self.b1.pack(side="right")
+        r2 = ttk.Frame(af)
+        r2.pack(fill="x", pady=(8, 0))
+        ttk.Label(r2, text="Mã Google Authenticator").pack(side="left")
+        e_code = ttk.Entry(r2, textvariable=self.v_code, width=10, font=(F, 13, "bold"), justify="center")
+        e_code.pack(side="left", padx=(6, 8))
+        e_code.bind("<Return>", lambda e: self.step2())
+        self.b2 = ttk.Button(r2, text="② Gửi mã cho các luồng đang chờ", command=self.step2)
+        self.b2.pack(side="left")
+        self.l_al = ttk.Label(r2, text="", foreground=MUTED)
+        self.l_al.pack(side="left", padx=12)
+        ttk.Label(af, foreground=MUTED, wraplength=px(860), justify="left", text=(
+            "Mật khẩu và mã chỉ nằm trong bộ nhớ khi bảng này mở – không ghi ra đĩa, không vào nhật ký; "
+            "đóng bảng là xóa. Mã đổi sau mỗi 30 giây: gõ mã đang hiện rồi bấm ② ngay. Mã gõ sẵn (dưới 45 giây) "
+            "tự dùng cho luồng nào tới bước nhập mã sau. Luồng bị từ chối mã sẽ chờ mã mới, không gửi lại mã cũ. "
+            "Trang đòi captcha → luồng đó dừng, cửa sổ hiện ra để bạn tự làm.")).pack(fill="x", pady=(6, 0))
+
+    def step1(self) -> None:
+        pw = self.v_pw.get()
+        if not pw:
+            messagebox.showwarning("Thiếu mật khẩu", "Gõ mật khẩu VBDLIS trước.", parent=self)
+            return
+        code = "".join(ch for ch in self.v_code.get() if ch.isdigit())
+        if code:
+            self.app.otp_remember(code)
+        self.app.autologin(list(self.labels), self.v_user.get().strip(), pw, self.v_rem.get())
+        self._paint_counts()
+
+    def step2(self) -> None:
+        code = "".join(ch for ch in self.v_code.get() if ch.isdigit())
+        if not 6 <= len(code) <= 8:
+            messagebox.showwarning("Mã chưa đúng", "Gõ mã 6 số đang hiện trong Google Authenticator.", parent=self)
+            return
+        k = self.app.autologin_otp(code, self.v_rem.get())
+        self.v_code.set("")
+        self.l_al.configure(text=f"Đã gửi mã cho {k} luồng" if k else
+                            "Chưa luồng nào chờ mã – mã được giữ 45 giây cho luồng tới sau", foreground=BLUE)
+        self.after(2500, self._paint_counts)
+
+    def _paint_counts(self) -> None:
+        if not self.winfo_exists() or not hasattr(self, "labels"):
+            return
+        c = collections.Counter(self.app.sessions.get(n, ("off", ""))[0] for n in self.labels)
+        busy = len(self.app._al_busy)
+        parts = [f"Chờ mã: {c['otp']}", f"Đã vào: {c['ok']}", f"Lỗi / cần làm tay: {c['err'] + c['login'] + c['tabs']}"]
+        if busy:
+            parts.append(f"Đang xử lý: {busy}")
+        self.l_al.configure(text=" · ".join(parts), foreground=AMBER if c["otp"] else MUTED)
+
+    def destroy(self):
+        for v in ("v_pw", "v_code"):        # không giữ mật khẩu / mã sau khi đóng bảng
+            if hasattr(self, v):
+                getattr(self, v).set("")
+        super().destroy()
 
     def update_row(self, n: int, text: str) -> None:
         if n in self.labels and self.winfo_exists():
             self.labels[n].set(G(text))
+            if hasattr(self, "l_al") and not str(self.l_al.cget("text")).startswith(("Đã gửi", "Chưa luồng")):
+                self._paint_counts()
 
     def open(self, n: int) -> None:
         self.update_row(n, "Đang mở Chrome…")
         self.app.open_chrome(n)
 
     def open_all(self) -> None:
-        for n in self.labels:
-            self.open(n)
+        for i, n in enumerate(self.labels):      # mở giãn 0,7 s/luồng – 20+ Chrome bật cùng lúc dễ treo máy
+            self.update_row(n, "Chờ mở Chrome…")
+            self.after(700 * i, lambda n=n: self.winfo_exists() and self.open(n))
 
     def check(self, n: int) -> None:
         self.update_row(n, "Đang kiểm…")
@@ -816,6 +905,13 @@ class App(tk.Tk):
         self.sessions: dict[int, tuple[str, str]] = {}   # n → (trạng thái, mô tả)
         self.workers_state: dict[int, tuple[str, str, str]] = {}   # n → (trạng thái, TB, ghi chú)
         self.hidden: dict[int, bool] = {}                # n → đã ẩn cửa sổ Chrome (theo lệnh của app)
+        self.w_since: dict[int, datetime] = {}           # n → lúc luồng bắt đầu TB hiện tại
+        self._win_sem = threading.Semaphore(8)           # ẩn/hiện / xếp cửa sổ hàng loạt: tối đa 8 luồng cùng lúc
+        self._al_busy: set[int] = set()                  # luồng đang tự đăng nhập (không cho dò 5 s/lần ghi đè)
+        self._otp = ("", 0.0)                            # (mã, lúc gõ) – chỉ trong bộ nhớ
+        self._otp_tried: dict[int, set] = collections.defaultdict(set)
+        self._hud_last: dict[int, tuple] = {}            # n → (nội dung khung tiến độ, lúc đẩy)
+        self._hud_busy = False
         self.checked: set[str] = set()                   # TB tick ở cột □
         self.login_dlg: LoginDialog | None = None
         self.detail: DetailWindow | None = None
@@ -841,6 +937,7 @@ class App(tk.Tk):
         self.after(150, self._pump)
         self.after(500, self._poll_chrome)
         self.after(1000, self._tick)
+        self.after(2000, self._hud_tick)
         self.after(60, self._init_sashes)
 
     # ------------------------------------------------------------------ dựng giao diện
@@ -976,6 +1073,7 @@ class App(tk.Tk):
         self.nb = ttk.Notebook(p)
         self.nb.pack(side="left", fill="both", expand=True)
         self._build_tab_overview()
+        self._build_tab_workers()
         self.t_bn = self._data_tab(
             "Biên nhận",
             ["Quy trình", "Hợp lệ SBN", "Trùng SBN (T06)", "Đã tiếp nhận (○)"],
@@ -1065,6 +1163,7 @@ class App(tk.Tk):
         tv.bind("<Double-1>", self._w_double)
         tv.bind("<Button-3>", self._w_menu)
         self.tv_w = tv
+        self.tv_ws = [tv]
         self.c_ov2 = self._cards(t, ["Đang chờ Lãnh đạo (◐)", "Cần kiểm tra tay (⚠)", "Lỗi lúc chạy (✗)",
                                      "Cầu dao lỗi liên tiếp"])
         _Tip.set(self.c_ov2[3].master, f"Số TB lỗi liền nhau nhiều nhất trong các luồng lượt này – "
@@ -1072,7 +1171,69 @@ class App(tk.Tk):
         self.tv_ov = self._table(t, [("Mã", 60), ("Mức", 110), ("Số TB", 70), ("Vị trí", 110),
                                      ("Nội dung kiểm tra dữ liệu (§5)", 520)], ("Nội dung kiểm tra dữ liệu (§5)",),
                                  height=4)
-        _Tip.set(tv, "Bấm đúp một luồng để ẩn/hiện cửa sổ Chrome · chuột phải: mở Chrome, kiểm phiên")
+        _Tip.set(tv, "Bấm đúp một luồng để ẩn/hiện cửa sổ Chrome · chuột phải: mở Chrome, kiểm phiên · "
+                     "xem đủ mọi luồng ở tab «Luồng»")
+
+    W_COLS = [("Luồng", 50), ("Cổng", 52), ("Tài khoản", 120), ("Cửa sổ", 64), ("Số tab", 50),
+              ("TB đang làm", 84), ("Bước đang làm", 260), ("Bắt đầu TB", 72), ("Đã làm", 54), ("Lỗi", 40),
+              ("Ghi chú", 260)]
+
+    def _build_tab_workers(self):
+        """Tab «Luồng»: mọi luồng trên một bảng – TB nào, bước nào, cửa sổ đang ẩn hay hiện. Cập nhật trực tiếp."""
+        t = self._tab("Luồng")
+        bar = ttk.Frame(t)
+        bar.pack(fill="x", pady=(0, 4))
+        for text, cmd in (("Ẩn tất cả", lambda: self.hide_show_many(self._all_w(), True)),
+                          ("Hiện tất cả", lambda: self.hide_show_many(self._all_w(), False)),
+                          ("Ẩn luồng đã chọn", lambda: self.hide_show_many(self._sel_w(), True)),
+                          ("Hiện luồng đã chọn", lambda: self.hide_show_many(self._sel_w(), False)),
+                          ("Mở Chrome đã chọn", lambda: [self.open_chrome(n) for n in self._sel_w()]),
+                          ("Kiểm phiên tất cả", self._check_all),
+                          ("Tự đăng nhập…", self._open_login)):
+            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
+        bar2 = ttk.Frame(t)                            # hàng 2: màn 1366 px không đủ chỗ cho một hàng
+        bar2.pack(fill="x", pady=(0, 4))
+        mb = ttk.Menubutton(bar2, text="Xếp cửa sổ Chrome ▾")
+        m = tk.Menu(mb, tearoff=0)
+        m.add_command(label="Lưới kín màn hình", command=lambda: self.arrange("grid"))
+        m.add_command(label="Lưới 3/5 bên phải (chừa chỗ cho app)", command=lambda: self.arrange("right"))
+        m.add_command(label="Lưới nửa trái màn hình", command=lambda: self.arrange("left"))
+        m.add_command(label="Xếp chồng lệch nhau", command=lambda: self.arrange("cascade"))
+        m.add_separator()
+        m.add_command(label="Đưa app lên trên cùng", command=lambda: (self.lift(), self.focus_force()))
+        mb["menu"] = m
+        mb.pack(side="left", padx=(0, 4))
+        _Tip.set(mb, "Xếp các cửa sổ Chrome đang mở (đang chọn dòng nào thì chỉ xếp các luồng đó) thành lưới để "
+                     "theo dõi. Cửa sổ ẩn sẽ được hiện lại.")
+        self.v_hud = tk.BooleanVar(value=bool(self.settings.extra.get("hud", True)))
+        hb = ttk.Checkbutton(bar2, text="Hiện tiến độ trên Chrome", variable=self.v_hud, command=self._hud_toggle)
+        hb.pack(side="left", padx=(8, 0))
+        _Tip.set(hb, "Khung nhỏ góc dưới phải mỗi trang VBDLIS: luồng, TB, bước đang làm, lỗi (không chặn chuột). "
+                     "Tiêu đề tab có tiền tố [L3 ► 9101] để nhận ra trên thanh tác vụ.")
+        self.l_wsum = ttk.Label(t, text="", foreground=MUTED)
+        self.l_wsum.pack(fill="x", pady=(0, 4))
+        tv = self._table(t, self.W_COLS, ("Bước đang làm", "Ghi chú"), height=20)
+        tv.configure(selectmode="extended")
+        tv.tag_configure("err", background="#FFEBEE", foreground="#B71C1C")
+        tv.tag_configure("vis", background="#FFF8E1", foreground="#7C4D00")
+        tv.tag_configure("run", background="#E3F2FD")
+        tv.bind("<Double-1>", self._w_double)
+        tv.bind("<Button-3>", self._w_menu)
+        tv.bind("<Control-a>", lambda e: (tv.selection_set(tv.get_children()), "break")[1])
+        _Tip.set(tv, "Bấm đúp: ẩn/hiện cửa sổ Chrome luồng đó · Ctrl/Shift + bấm để chọn nhiều luồng, "
+                     "chuột phải để ẩn/hiện, mở Chrome, kiểm phiên cả nhóm")
+        self.tv_wl = tv
+        self.tv_ws.append(tv)
+
+    def _all_w(self) -> list[int]:
+        return list(range(1, self.settings.workers + 1))
+
+    def _sel_w(self) -> list[int]:
+        out = [int(i[1:]) for i in self.tv_wl.selection() if i.startswith("w") and i[1:].isdigit()]
+        if not out:
+            messagebox.showinfo("Chọn luồng", "Chọn một hoặc nhiều luồng trong bảng trước (Ctrl/Shift + bấm).",
+                                parent=self)
+        return out
 
     # ---- thanh bên
     def _side_box(self, parent, title):
@@ -1097,6 +1258,9 @@ class App(tk.Tk):
         self.sess_box = ttk.Frame(box)
         self.sess_box.pack(fill="x")
         self._two_buttons(box, ("Mở Chrome ĐN", self._open_all_chrome), ("Kiểm phiên", self._check_all))
+        b_al = ttk.Button(box, text="Tự đăng nhập tất cả (mật khẩu + mã)…", command=self._open_login)
+        b_al.pack(fill="x", pady=(4, 0))
+        _Tip.set(b_al, "Gõ tài khoản, mật khẩu, mã Google Authenticator một lần – app điền cho mọi luồng")
         self._build_session_labels()
 
         # Dữ liệu
@@ -1163,6 +1327,8 @@ class App(tk.Tk):
         sp.bind("<Return>", lambda e: self._side_changed())
         sp.bind("<FocusOut>", lambda e: self._side_changed())
         self.side_ctrls.append(sp)
+        _Tip.set(sp, f"Tối đa {config.MAX_WORKERS} luồng. Mỗi luồng = 1 Chrome riêng (khoảng 300–500 MB RAM), "
+                     "đăng nhập một lần cho từng luồng – dùng «Tự đăng nhập tất cả» để điền hộ hàng loạt.")
 
         # Điều khiển
         box = self._side_box(self.side_fixed, "Điều khiển")
@@ -1185,6 +1351,18 @@ class App(tk.Tk):
         for w in self.sess_box.winfo_children():
             w.destroy()
         self.sess_lbl: dict[int, ttk.Label] = {}
+        self.sess_sum = None
+        if self.settings.workers > 6:          # 20+ luồng: 1 dòng tóm tắt + các luồng có vấn đề, chi tiết ở tab «Luồng»
+            self.sess_sum = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left")
+            self.sess_sum.pack(anchor="w")
+            self.sess_bad = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left",
+                                      foreground=RED)
+            self.sess_bad.pack(anchor="w")
+            for lb in (self.sess_sum, self.sess_bad):
+                lb.bind("<Button-1>", lambda e: self._open_login())
+            _Tip.set(self.sess_sum, "Bấm để mở bảng đăng nhập từng luồng · xem từng luồng ở tab «Luồng»")
+            self._paint_sess_summary()
+            return
         for n in range(1, self.settings.workers + 1):
             lb = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left")
             lb.pack(anchor="w")
@@ -1193,8 +1371,32 @@ class App(tk.Tk):
             st, msg = self.sessions.get(n, ("off", "Chưa kiểm"))
             self._paint_session(n, st, msg)
 
+    def _paint_sess_summary(self):
+        nw = self.settings.workers
+        ok, bad, wait, hid, otp = 0, [], 0, 0, 0
+        for n in range(1, nw + 1):
+            st, msg = self.sessions.get(n, ("off", "Chưa kiểm"))
+            otp += st == "otp"
+            if st == "ok":
+                ok += 1
+            elif st in ("err", "login", "tabs"):
+                bad.append(f"L{n}: {_strip_tb(msg)[:48]}")
+            else:
+                wait += 1
+            hid += bool(self.hidden.get(n))
+        parts = [f"● {ok}/{nw} đã đăng nhập"] + ([f"{len(bad)} lỗi"] if bad else []) + \
+                ([f"{otp} chờ mã"] if otp else []) + ([f"{wait - otp} chưa sẵn sàng"] if wait > otp else []) + \
+                [f"ẩn {hid}/{nw}"]
+        self.sess_sum.configure(text=" · ".join(parts), foreground=GREEN if ok == nw else AMBER if not bad else RED)
+        more = f"\n… và {len(bad) - 5} luồng khác" if len(bad) > 5 else ""
+        self.sess_bad.configure(text="\n".join(bad[:5]) + more)
+
     def _paint_session(self, n, st, msg):
-        color = {"ok": GREEN, "vbdlis": AMBER, "login": RED, "tabs": RED, "err": RED, "other": AMBER}.get(st, MUTED)
+        if getattr(self, "sess_sum", None) is not None:
+            self._paint_sess_summary()
+            return
+        color = {"ok": GREEN, "vbdlis": AMBER, "login": RED, "tabs": RED, "err": RED, "other": AMBER,
+                 "otp": AMBER}.get(st, MUTED)
         if n in self.sess_lbl:
             mm = re.match(r"(?:Phiên|Đã đăng nhập)\s+(\S+)", msg or "") if st == "ok" else None
             show = f"Đã đăng nhập · {mm.group(1)}" if mm else msg
@@ -1712,7 +1914,8 @@ class App(tk.Tk):
             idx = self.nb.index("current")
         except tk.TclError:
             return
-        fill = [self._fill_overview, self._fill_bn, self._fill_chu, self._fill_thua, self._fill_gt]
+        fill = [self._fill_overview, self._paint_workers, self._fill_bn, self._fill_chu, self._fill_thua,
+                self._fill_gt]
         if idx < len(fill):
             try:
                 fill[idx]()
@@ -1843,11 +2046,21 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ luồng (bảng Tổng quan)
     def _paint_workers(self):
-        s, tv = self.settings, self.tv_w
+        s = self.settings
         want = {f"w{n}" for n in range(1, s.workers + 1)}
-        for iid in tv.get_children():
-            if iid not in want:
-                tv.delete(iid)
+        for tv in self.tv_ws:
+            for iid in tv.get_children():
+                if iid not in want:
+                    tv.delete(iid)
+        done, fail = collections.Counter(), collections.Counter()
+        for h in (self.ds.hoso if self.ds else []):
+            if h.worker:
+                b = bucket(h)
+                if b in ("xong", "do"):
+                    done[h.worker] += 1
+                elif b in ("loi", "kiemtay") and not h.blocked:
+                    fail[h.worker] += 1
+        cnt = collections.Counter()
         for n in range(1, s.workers + 1):
             st, tb, note = self.workers_state.get(n, ("", "", ""))
             sst, smsg = self.sessions.get(n, ("", "Chưa kiểm"))
@@ -1864,19 +2077,42 @@ class App(tk.Tk):
                 state = f"⛔ {note}"
             else:
                 state = {"xong": "✓ hết việc", "dừng": "đã dừng"}.get(st) or f"● Rảnh ({smsg})"
-            if self.hidden.get(n):
-                state += " [Ẩn]"
+            hid = self.hidden.get(n)
             bad = st == "lỗi" or sst in ("err", "login", "tabs")
-            tag = "err" if bad else ("vis" if self.hidden.get(n) is False else "")
-            vals = (f"L{n}", config.port_of(n), acc, tabs, f"TB {tb}" if st == "chạy" and tb else "—", state)
+            running = st == "chạy" and bool(tb)
+            cnt["lỗi" if bad else "chạy" if running else "xong" if st == "xong" else "rảnh"] += 1
+            cnt["ẩn"] += bool(hid)
+            tb_txt = f"TB {tb}" if running else "—"
+            win = "Chưa mở" if sst == "off" else {True: "Ẩn", False: "Hiện"}.get(hid, "—")
+            since = self.w_since.get(n)
+            step = (h.step or "đang làm") if running and h is not None else ""
+            note = _strip_tb(note)
+            if running and note in (step, f"TB {tb}"):
+                note = ""
+            if not running and st not in ("lỗi", "xong", "dừng"):
+                note = smsg
+            tag = "err" if bad else "run" if running else ("vis" if hid is False else "")
+            tags = (tag,) if tag else ()
+            rows = {self.tv_w: (f"L{n}", config.port_of(n), acc, tabs, tb_txt, state + (" [Ẩn]" if hid else "")),
+                    self.tv_wl: (f"L{n}", config.port_of(n), acc, win, tabs, tb_txt, step or "—",
+                                 since.strftime("%H:%M:%S") if running and since else "—",
+                                 done.get(f"L{n}", 0), fail.get(f"L{n}", 0),
+                                 {"xong": "✓ hết việc", "dừng": "đã dừng", "lỗi": f"⛔ {note}"}.get(st, note or "")),
+                    }
             iid = f"w{n}"
-            if tv.exists(iid):
-                tv.item(iid, values=vals, tags=(tag,) if tag else ())
-            else:
-                tv.insert("", "end", iid=iid, values=vals, tags=(tag,) if tag else ())
+            for tv in self.tv_ws:
+                vals = rows[tv]
+                if tv.exists(iid):
+                    tv.item(iid, values=vals, tags=tags if tv is self.tv_wl or tag != "run" else ())
+                else:
+                    tv.insert("", "end", iid=iid, values=vals, tags=tags if tv is self.tv_wl or tag != "run" else ())
+        self.l_wsum.configure(text=(
+            f"{s.workers} luồng · ▶ đang làm {cnt['chạy']} · ● rảnh {cnt['rảnh']} · ✓ hết việc {cnt['xong']} · "
+            f"⛔ lỗi {cnt['lỗi']} · cửa sổ ẩn {cnt['ẩn']}/{s.workers}"
+            f"   (tự cập nhật – {datetime.now():%H:%M:%S})"))
 
     def _w_of(self, e) -> int:
-        iid = self.tv_w.identify_row(e.y)
+        iid = e.widget.identify_row(e.y)
         return int(iid[1:]) if iid.startswith("w") and iid[1:].isdigit() else 0
 
     def _w_double(self, e):
@@ -1888,13 +2124,20 @@ class App(tk.Tk):
         n = self._w_of(e)
         if not n:
             return
-        self.tv_w.selection_set(f"w{n}")
+        tv = e.widget
+        if f"w{n}" not in tv.selection():
+            tv.selection_set(f"w{n}")
+        ns = [int(i[1:]) for i in tv.selection() if i.startswith("w") and i[1:].isdigit()] or [n]
+        who = f"L{n}" if len(ns) == 1 else f"{len(ns)} luồng đã chọn"
         m = tk.Menu(self, tearoff=0)
-        m.add_command(label=f"Hiện cửa sổ Chrome L{n}", command=lambda: self.hide_show(n, False))
-        m.add_command(label=f"Ẩn cửa sổ Chrome L{n}", command=lambda: self.hide_show(n, True))
+        m.add_command(label=f"Hiện cửa sổ Chrome {who}", command=lambda: self.hide_show_many(ns, False))
+        m.add_command(label=f"Ẩn cửa sổ Chrome {who}", command=lambda: self.hide_show_many(ns, True))
         m.add_separator()
-        m.add_command(label="Mở Chrome đăng nhập (OTP)", command=lambda: self.open_chrome(n))
-        m.add_command(label="Kiểm phiên", command=lambda: self.check_session(n))
+        m.add_command(label=f"Mở Chrome đăng nhập (OTP) – {who}", command=lambda: [self.open_chrome(k) for k in ns])
+        m.add_command(label=f"Kiểm phiên – {who}", command=lambda: [self.check_session(k) for k in ns])
+        m.add_separator()
+        m.add_command(label=f"Xếp lưới kín màn hình – {who}", command=lambda: self.arrange("grid", ns))
+        m.add_command(label=f"Xếp lưới 3/5 bên phải – {who}", command=lambda: self.arrange("right", ns))
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
@@ -2130,6 +2373,10 @@ class App(tk.Tk):
         except OSError:
             pass
         self.workers_state = {}
+        self.w_since = {}
+        if s.hide_chrome and s.mode == "real":       # engine tự đưa cửa sổ ra ngoài sau khi gắn phiên
+            for k in range(1, s.workers + 1):
+                self.hidden[k] = True
         ACTIVE.clear()
         self.engine = Engine(self.ds, copy.copy(s), self.events, self.store,  # bản sao cài đặt riêng cho lượt chạy
                              shot_dir=os.path.join(config.data_dir(), "anh-loi"), only=only)
@@ -2215,6 +2462,9 @@ class App(tk.Tk):
                         if self.detail and key == self.detail.tb:
                             self.detail.show(h)
                 elif kind == "worker":
+                    old_tb = self.workers_state.get(key, ("", "", ""))[1]
+                    if data.get("tb") and data.get("tb") != old_tb:
+                        self.w_since[key] = datetime.now()
                     self.workers_state[key] = (data["state"], data.get("tb", ""), data.get("msg", ""))
                     now = {w[1] for w in self.workers_state.values() if w[0] == "chạy" and w[1]}
                     if now != ACTIVE:
@@ -2231,6 +2481,9 @@ class App(tk.Tk):
                     self.log_line(key, data, stamp=False)
                 elif kind == "progress":
                     self.prog = (data["done"], data["total"])
+                elif kind == "hidden":
+                    self.hidden[key] = data
+                    self._paint_session(key, *self.sessions.get(key, ("off", "Chưa kiểm")))
                 elif kind == "session":
                     self.sessions[key] = data
                     self._paint_session(key, *data)
@@ -2397,52 +2650,271 @@ class App(tk.Tk):
         return False
 
     def check_session(self, n: int):
-        s = self.settings
-        driver_ready = self._driver_ok()
-        if driver_ready and s.hide_chrome:
-            self.hidden[n] = True
+        """Đọc tên tài khoản trên trang qua cổng DevTools (không cần chromedriver)."""
+        s = copy.copy(self.settings)
 
         def work():
             st, msg = chrome.quick_status(n, s)
             if st in ("off", "tabs", "other", "login"):
                 self.events.put(("session", n, (st, msg)))
                 return
-            if not driver_ready:
-                self.events.put(("session", n, ("vbdlis", "Đang ở VBDLIS (chưa xác nhận tên – chưa có chromedriver)")))
-                return
-            sess = chrome.Session(n, s)
             try:
-                ok, info = sess.check_login()
+                ok, info = cdp.check_login(n, s)
                 res = ("ok", f"Đã đăng nhập {info}") if ok else ("err", info)
                 if ok and s.hide_chrome:
-                    sess.hide()
+                    cdp.hide(n, s)
+                    self.events.put(("hidden", n, True))
             except Exception as e:
-                res = ("err", f"Không gắn được Selenium: {type(e).__name__}")
-            finally:
-                sess.detach()
+                res = ("err", f"Không đọc được trang: {type(e).__name__}")
             self.events.put(("session", n, res))
         threading.Thread(target=work, daemon=True).start()
 
     def hide_show(self, n: int, hide: bool):
-        s = self.settings
-        if not self._driver_ok():
+        self.hide_show_many([n], hide)
+
+    def hide_show_many(self, ns, hide: bool):
+        """Ẩn/hiện cửa sổ Chrome của nhiều luồng qua cổng DevTools; tối đa 8 luồng cùng lúc."""
+        s = copy.copy(self.settings)
+        if not ns:
             return
-        self.hidden[n] = hide
+        for n in ns:
+            self.hidden[n] = hide
+            self._paint_session(n, *self.sessions.get(n, ("off", "Chưa kiểm")))
         self._paint_workers()
-        self._paint_session(n, *self.sessions.get(n, ("off", "Chưa kiểm")))
+
+        def work(n):
+            with self._win_sem:
+                if chrome.devtools_tabs(config.port_of(n)) is None:
+                    self.events.put(("session", n, ("off", "Chrome chưa mở")))
+                    return
+                try:
+                    cdp.hide(n, s) if hide else cdp.show(n, s)
+                except Exception as e:
+                    self.events.put(("log", "⚠", f"{datetime.now():%H:%M:%S} L{n}: không điều khiển được cửa sổ "
+                                                 f"({type(e).__name__})"))
+        for n in ns:
+            threading.Thread(target=work, args=(n,), daemon=True).start()
+
+    # ------------------------------------------------------------------ xếp cửa sổ
+    def _work_area(self) -> tuple[int, int, int, int]:
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+            r = wt.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):   # SPI_GETWORKAREA
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:
+            pass
+        return 0, 0, self.winfo_screenwidth(), self.winfo_screenheight() - 40
+
+    def arrange(self, how: str, ns=None) -> None:
+        """Xếp cửa sổ Chrome các luồng: grid = lưới kín màn hình, right = lưới 3/5 phải, left = nửa trái,
+        cascade = xếp chồng. ns=None → luồng đang chọn ở tab «Luồng», không chọn thì mọi luồng."""
+        s = copy.copy(self.settings)
+        x, y, w, h = self._work_area()
+        area = {"right": (x + w * 2 // 5, y, w - w * 2 // 5, h), "left": (x, y, w // 2, h)}.get(how, (x, y, w, h))
+        if ns is None:
+            sel = [int(i[1:]) for i in self.tv_wl.selection() if i.startswith("w") and i[1:].isdigit()]
+            ns = sel or self._all_w()
+        ns = list(ns)
+        events = self.events
 
         def work():
-            if chrome.devtools_tabs(config.port_of(n)) is None:
-                self.events.put(("session", n, ("off", "Chrome chưa mở")))
+            live = [n for n in ns if chrome.devtools_tabs(config.port_of(n)) is not None]
+            if not live:
+                events.put(("log", "⚠", f"{datetime.now():%H:%M:%S} Xếp cửa sổ: chưa luồng nào mở Chrome"))
                 return
-            sess = chrome.Session(n, s)
+            boxes = cdp.cascade(len(live), area) if how == "cascade" else cdp.grid(len(live), area)
+            bad = []
+            for n, (l, t, bw, bh) in zip(live, boxes):
+                try:
+                    cdp.set_window(n, s, l, t, bw, bh, front=how == "cascade")
+                    events.put(("hidden", n, False))
+                except Exception:
+                    bad.append(f"L{n}")
+            events.put(("log", "ℹ", f"{datetime.now():%H:%M:%S} Đã xếp {len(live) - len(bad)} cửa sổ Chrome"
+                                    + (f" · không xếp được {', '.join(bad)}" if bad else "")))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------------ tự đăng nhập hàng loạt
+    def otp_remember(self, code: str) -> None:
+        self._otp = (code, time.monotonic())
+
+    def _otp_fresh(self, n: int) -> str:
+        code, t = self._otp
+        return code if code and time.monotonic() - t < 45 and code not in self._otp_tried[n] else ""
+
+    def autologin(self, ns, user: str, password: str, remember: bool) -> None:
+        """Bước 1: mở Chrome (nếu chưa) + điền tài khoản / mật khẩu + tích lưu 24h cho các luồng ns.
+        Mật khẩu chỉ nằm trong bộ nhớ của các luồng nền này – không ghi đĩa, không ghi nhật ký."""
+        s = copy.copy(self.settings)
+        ns = [n for n in ns if n not in self._al_busy]
+        sem = threading.Semaphore(6)                      # 6 trang đăng nhập cùng lúc cho máy khỏi treo
+        self.log_line("ℹ", f"Tự đăng nhập {len(ns)} luồng" + (f" – tài khoản {user}" if user else ""))
+
+        def work(n, delay):
+            time.sleep(delay)
+            with sem:
+                try:
+                    if chrome.devtools_tabs(config.port_of(n)) is None:
+                        self.events.put(("session", n, ("other", "Đang mở Chrome…")))
+                        ok, msg = chrome.launch(n, s)
+                        if not ok:
+                            self._al_done(n, "err", msg, s, remember)
+                            return
+                        time.sleep(1.5)
+                    self.events.put(("session", n, ("other", "Đang điền tài khoản / mật khẩu…")))
+                    k, msg = cdp.login_password(n, s, user, password, remember)
+                except Exception as e:
+                    k, msg = "err", f"Tự đăng nhập lỗi: {type(e).__name__}"
+            self._al_done(n, k, msg, s, remember)
+
+        for i, n in enumerate(ns):
+            self._al_busy.add(n)
+            self.sessions[n] = ("other", "Chờ tự đăng nhập…")
+            self._paint_session(n, *self.sessions[n])
+            if self.login_dlg and self.login_dlg.winfo_exists():
+                self.login_dlg.update_row(n, "Chờ tự đăng nhập…")
+            threading.Thread(target=work, args=(n, 0.6 * i), daemon=True).start()
+
+    def autologin_otp(self, code: str, remember: bool) -> int:
+        """Bước 2: gửi cùng một mã Google Authenticator cho mọi luồng đang chờ mã (song song, cho kịp 30 giây)."""
+        self.otp_remember(code)
+        s = copy.copy(self.settings)
+        ns = [n for n in range(1, s.workers + 1)
+              if self.sessions.get(n, ("", ""))[0] == "otp" and n not in self._al_busy and code not in self._otp_tried[n]]
+        for n in ns:
+            self._al_busy.add(n)
+            self.sessions[n] = ("otp", "Đang gửi mã…")
+            self._paint_session(n, *self.sessions[n])
+            threading.Thread(target=self._otp_one, args=(n, code, s, remember), daemon=True).start()
+        if ns:
+            self.log_line("ℹ", f"Gửi mã Google Authenticator cho {len(ns)} luồng")
+        return len(ns)
+
+    def _otp_one(self, n: int, code: str, s, remember: bool) -> None:
+        self._otp_tried[n].add(code)
+        try:
+            k, msg = cdp.login_otp(n, s, code, remember)
+        except Exception as e:
+            k, msg = "err", f"Gửi mã lỗi: {type(e).__name__}"
+        self._al_done(n, k, msg, s, remember)
+
+    def _al_done(self, n: int, k: str, msg: str, s, remember: bool) -> None:
+        """Kết quả 1 luồng (chạy ở luồng nền): báo về giao diện, ẩn / hiện cửa sổ."""
+        ev = self.events
+        try:
+            if k == "otp" or k == "otp_bad":
+                code = self._otp_fresh(n)
+                if code:                       # đã có mã gõ sẵn còn mới → dùng luôn
+                    ev.put(("session", n, ("otp", "Đang gửi mã đã gõ…")))
+                    self._otp_one(n, code, s, remember)
+                    return
+                ev.put(("session", n, ("otp", msg)))
+            elif k == "in":
+                ev.put(("session", n, ("ok", msg)))
+                ev.put(("log", "✓", f"{datetime.now():%H:%M:%S} L{n}: {msg}"))
+                if s.hide_chrome:
+                    try:
+                        cdp.hide(n, s)
+                        ev.put(("hidden", n, True))
+                    except Exception:
+                        pass
+            else:                              # captcha / lỗi: hiện cửa sổ để người dùng tự làm
+                ev.put(("session", n, ("login" if k == "captcha" else "err", msg)))
+                ev.put(("log", "⚠", f"{datetime.now():%H:%M:%S} L{n}: {msg}"))
+                try:
+                    cdp.show(n, s)
+                    ev.put(("hidden", n, False))
+                except Exception:
+                    pass
+        finally:
+            self._al_busy.discard(n)
+
+    # ------------------------------------------------------------------ khung tiến độ trên Chrome
+    def _hud_toggle(self):
+        self.settings.extra["hud"] = bool(self.v_hud.get())
+        try:
+            config.save_settings(self.settings)
+        except OSError:
+            pass
+
+    def _hud_spec(self, n: int, done, fail):
+        st, tb, note = self.workers_state.get(n, ("", "", ""))
+        sst, smsg = self.sessions.get(n, ("off", ""))
+        if sst == "off":
+            return None
+        d, f = done.get(f"L{n}", 0), fail.get(f"L{n}", 0)
+        tail = f"✓ {d} xong · ✗ {f} lỗi"
+        if st == "chạy" and tb:
+            h = self._hoso(tb)
+            step = (h.step if h else "") or _strip_tb(note) or "đang làm"
+            since = self.w_since.get(n)
+            el = f"  · {_dur((datetime.now() - since).total_seconds())}" if since else ""
+            return (f"L{n} ► TB {tb}{el}\n{step}\n{tail}", "#1565C0", f"[L{n} ► {tb}]")
+        if st == "lỗi" or sst in ("err", "tabs"):
+            return (f"L{n} ⛔ LỖI\n{_strip_tb(note) if st == 'lỗi' else smsg}\n{tail}", "#C62828", f"[L{n} ⛔]")
+        if st == "xong":
+            return (f"L{n} ✓ Hết việc\n{tail}", "#2E7D32", f"[L{n} ✓]")
+        if st == "dừng":
+            return (f"L{n} ‖ Đã dừng\n{tail}", "#546E7A", f"[L{n} ‖]")
+        if sst == "otp":
+            return (f"L{n} · Chờ mã Google Authenticator\nGõ mã trong app VBDLIS Tự Động (nút ②)", "#B45309",
+                    f"[L{n} mã]")
+        if sst == "login":
+            return (f"L{n} · {smsg}", "#B45309", f"[L{n} !]")
+        if sst == "ok":
+            return (f"L{n} · Sẵn sàng\n{smsg}", "#546E7A", f"[L{n}]")
+        return None                            # chưa đăng nhập: không chen chữ vào trang đăng nhập
+
+    def _hud_tick(self):
+        try:
+            self._hud_push()
+        except Exception:
+            log.exception("Lỗi khung tiến độ")
+        self.after(1500, self._hud_tick)
+
+    def _hud_push(self):
+        if self._hud_busy:
+            return
+        s = copy.copy(self.settings)
+        on = bool(getattr(self, "v_hud", None) and self.v_hud.get())
+        jobs, now = [], time.monotonic()
+        if on:
+            done, fail = collections.Counter(), collections.Counter()
+            for h in (self.ds.hoso if self.ds else []):
+                if h.worker:
+                    b = bucket(h)
+                    if b in ("xong", "do"):
+                        done[h.worker] += 1
+                    elif b in ("loi", "kiemtay") and not h.blocked:
+                        fail[h.worker] += 1
+            for n in range(1, s.workers + 1):
+                if n in self._al_busy:
+                    continue
+                spec = self._hud_spec(n, done, fail)
+                last = self._hud_last.get(n)
+                if spec is None:
+                    if last and last[0]:
+                        jobs.append((n, ("", "", "")))
+                elif not last or last[0] != spec or now - last[1] > 6:   # trang chuyển → khung mất, đẩy lại
+                    jobs.append((n, spec))
+        else:
+            jobs = [(n, ("", "", "")) for n, last in self._hud_last.items() if last[0]]
+        if not jobs:
+            return
+        self._hud_busy = True
+
+        def work():
             try:
-                sess.attach()
-                sess.hide() if hide else sess.show()
-            except Exception as e:
-                self.events.put(("session", n, ("err", f"Không điều khiển được cửa sổ: {type(e).__name__}")))
+                for n, spec in jobs:
+                    try:
+                        cdp.hud(n, s, spec[0], spec[1] or "#1565C0", spec[2])
+                        self._hud_last[n] = (spec if spec[0] else None, time.monotonic())
+                    except Exception:
+                        self._hud_last.pop(n, None)
             finally:
-                sess.detach()
+                self._hud_busy = False
         threading.Thread(target=work, daemon=True).start()
 
     def _poll_chrome(self):
@@ -2451,10 +2923,16 @@ class App(tk.Tk):
         n_workers = s.workers
         sessions_snap = dict(self.sessions)
 
+        busy = set(self._al_busy)
+
         def work():
             for n in range(1, n_workers + 1):
+                if n in busy:
+                    continue
                 st, msg = chrome.quick_status(n, s)
-                old = sessions_snap.get(n, ("", ""))[0]
+                old, old_msg = sessions_snap.get(n, ("", ""))
+                if st != "off" and (old == "otp" or (old == "login" and "captcha" in old_msg)):
+                    continue                     # đang chờ mã / chờ người làm captcha – giữ nguyên lời nhắn
                 if st == "off" or old not in ("ok", "err") or st in ("tabs", "login"):
                     if (st, msg) != sessions_snap.get(n):
                         self.events.put(("session", n, (st, msg)))

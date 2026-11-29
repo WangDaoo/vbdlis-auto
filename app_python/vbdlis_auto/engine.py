@@ -170,6 +170,9 @@ class Engine:
             if DONE_LEVEL.get(self._base_status(h), 0) >= last:
                 continue
             out.append(h)
+        # TB chưa làm bước nào chạy trước, TB đã qua một phần (○, ◐) chạy sau – không làm lẫn lộn.
+        # sort ổn định: trong cùng nhóm vẫn giữ thứ tự hàng Excel.
+        out.sort(key=lambda h: DONE_LEVEL.get(self._base_status(h), 0))
         return out
 
     def start(self) -> int:

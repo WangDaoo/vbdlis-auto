@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 APP_NAME = "VbdlisAuto"
 BASE_URL = "https://bgi.mplis.gov.vn/"
 BASE_PORT = 9221            # luồng N dùng cổng 9221+N
-MAX_WORKERS = 4
+MAX_WORKERS = 32          # cổng 9222…9253; mỗi luồng 1 hồ sơ Chrome riêng, khoảng 300–500 MB RAM/luồng
 # Chế độ nhẹ: mặc định chỉ chặn ảnh, font và đo lượt truy cập – KHÔNG chặn .js/.css/API của VBDLIS.
 NHE_CHAN_MAC_DINH = ("*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.woff *.woff2 *.ttf *.otf *.eot "
                      "*google-analytics.com* *googletagmanager.com*")

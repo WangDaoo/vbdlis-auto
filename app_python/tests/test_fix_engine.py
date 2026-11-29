@@ -13,7 +13,7 @@ os.environ["VBDLIS_AUTO_HOME"] = HOME
 
 from vbdlis_auto import catalog, config, excel_io, tao_file_mau, validator  # noqa: E402
 from vbdlis_auto.engine import Engine, StepError  # noqa: E402
-from vbdlis_auto.models import BLOCK, ST_LOI, ST_CHUYENLD  # noqa: E402
+from vbdlis_auto.models import BLOCK, ST_CHUYENLD, ST_DANG, ST_LOI, ST_TIEPNHAN  # noqa: E402
 from vbdlis_auto.state import StateStore  # noqa: E402
 
 SAMPLES = os.path.join(HOME, "mau")
@@ -148,6 +148,59 @@ class TestCircuitCounter(unittest.TestCase):
         eng, _, _ = run_engine(self.ds, self.store, workers=2)
         self.assertTrue(eng.fails and all(v == 0 for v in eng.fails.values()), eng.fails)
         self.assertLess(max(eng.fails.values()), catalog.CIRCUIT_BREAKER)
+
+
+class TestQueueOrder(unittest.TestCase):
+    """Giống tiện ích 1.21.46: TB chưa làm bước nào chạy trước, TB đã qua một phần chạy sau."""
+
+    def setUp(self):
+        self.ds = load()
+        self.store = StateStore(GOOD)
+        self.store.forget()
+        self.tbs = [h.tb for h in self.ds.hoso if not h.blocked]
+        # TB đầu đã qua Tiếp nhận (○), TB thứ hai đã qua Nhập đơn (◐) – còn lại chưa làm gì
+        self.store.update(self.tbs[0], status=ST_TIEPNHAN, done=ST_TIEPNHAN)
+        self.store.update(self.tbs[1], status=ST_CHUYENLD, done=ST_CHUYENLD)
+
+    def test_eligible_puts_untouched_first(self):
+        s = config.Settings(workers=1, stage_c=True)
+        eng = Engine(self.ds, s, queue.Queue(), self.store, runner_cls=Scripted)
+        want = self.tbs[2:] + [self.tbs[0], self.tbs[1]]
+        self.assertEqual([h.tb for h in eng.eligible()], want)
+
+    def test_one_worker_runs_in_that_order(self):
+        _, _, events = run_engine(self.ds, self.store, workers=1, stage_c=True)
+        started = []
+        for e in events:
+            if e[0] == "tb" and e[2]["status"] == ST_DANG and e[1] not in started:
+                started.append(e[1])
+        self.assertEqual(started, self.tbs[2:] + [self.tbs[0], self.tbs[1]])
+
+
+class TestManyWorkers(unittest.TestCase):
+    """20+ luồng: cổng không trùng, cài đặt giữ được 24 luồng, engine chạy xong với nhiều luồng hơn số TB."""
+
+    def test_ports_unique_up_to_max(self):
+        self.assertGreaterEqual(config.MAX_WORKERS, 20)
+        ports = [config.port_of(n) for n in range(1, config.MAX_WORKERS + 1)]
+        self.assertEqual(len(set(ports)), len(ports))
+        self.assertEqual(ports[0], 9222)
+
+    def test_settings_keep_24_and_clamp_above_max(self):
+        for want, got in ((24, 24), (config.MAX_WORKERS + 10, config.MAX_WORKERS), (0, 1)):
+            config.save_settings(config.Settings(workers=want))
+            self.assertEqual(config.load_settings().workers, got)
+        os.remove(config.settings_path())
+
+    def test_engine_with_24_workers(self):
+        ds = load()
+        store = StateStore(GOOD)
+        store.forget()
+        eng, res, events = run_engine(ds, store, workers=24)
+        self.assertTrue(all(h.status == ST_CHUYENLD for h in res.values() if not h.blocked),
+                        {k: h.status for k, h in res.items()})
+        busy = {e[2].get("worker") for e in events if e[0] == "tb" and e[2]["status"] == ST_DANG}
+        self.assertGreater(len(busy), 1, "nhiều luồng phải cùng nhận việc")
 
 
 class TestR1EventSnapshot(unittest.TestCase):
