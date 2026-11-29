@@ -7,6 +7,8 @@
 > **bỏ qua, làm hồ sơ khác**, lỗi ghi vào **một cột riêng** trong file kết quả.
 >
 > Mọi tên, số giấy tờ, số TB trong tài liệu này là **dữ liệu giả** (NGUYỄN VĂN GIẢ, TB 9101–9104).
+>
+> **Cập nhật 29/11/2026:** đã có ứng dụng Python chạy được (v0.2.0) – xem tình trạng ở [TOM_TAT_DU_AN.md](TOM_TAT_DU_AN.md).
 
 ---
 

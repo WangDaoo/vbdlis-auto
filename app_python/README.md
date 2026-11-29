@@ -92,6 +92,10 @@ Sơ đồ mọi trường hợp thiếu / sai dữ liệu: [../SO_DO_TRUONG_HOP.
 
 ## Đăng nhập một lần cho mỗi luồng
 
+**Tự đăng nhập hàng loạt** (từ v0.2.0): bấm **Tự đăng nhập tất cả (mật khẩu + mã)…**, điền tài khoản / mật khẩu một lần cho mọi luồng, rồi gõ một mã Google Authenticator để gửi chung cho các luồng đang chờ mã; app tích «lưu 24h». Mật khẩu và mã chỉ nằm trong bộ nhớ. Gặp captcha thì luồng dừng và hiện cửa sổ để làm tay. Tóm tắt toàn bộ dự án: [../TOM_TAT_DU_AN.md](../TOM_TAT_DU_AN.md).
+
+Đăng nhập tay từng luồng:
+
 1. Bấm **Đăng nhập / kiểm tra phiên…** rồi bấm **Mở Chrome** ở từng luồng.
    - App mở Chrome *thường*, không có cờ tự động hóa.
    - Mỗi luồng dùng một thư mục hồ sơ riêng `%LOCALAPPDATA%\VbdlisAuto\profiles\wN` và cổng DevTools `9221+N`.
@@ -125,7 +129,7 @@ Bật ở **Cài đặt → Tăng tốc trang VBDLIS**. Có hiệu lực từ l�
 
 ## Chạy nhiều luồng
 
-- Chọn số luồng từ 1 đến 4. Các luồng lấy TB từ một hàng đợi chung, mỗi luồng làm một TB tại một thời điểm.
+- Chọn số luồng từ 1 đến 32. Các luồng lấy TB từ một hàng đợi chung, mỗi luồng làm một TB tại một thời điểm.
 - **Giai đoạn:**
   - A: Tiếp nhận → ○
   - B: Nhập đơn → chuyển Lãnh đạo → ◐
