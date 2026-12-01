@@ -49,6 +49,21 @@ def plan_steps(h: HoSo, stage: str) -> list[tuple[str, str | None]]:
     return []
 
 
+def ordered_scan_files(h: HoSo) -> list[dict]:
+    """Danh sách file ký số của TB theo thứ tự đẩy: DDK trước, TBXN sau (mỗi loại lấy file đầu)."""
+    out, picked = [], set()
+    for kind in ("DDK", "TBXN"):
+        for f in h.files:
+            if f.get("kind") == kind and kind not in picked:
+                out.append(f)
+                picked.add(kind)
+                break
+    for f in h.files:
+        if f.get("kind") not in ("DDK", "TBXN"):
+            out.append(f)
+    return out
+
+
 # ------------------------------------------------------------------ runners
 
 class DemoRunner:
@@ -79,6 +94,12 @@ class DemoRunner:
             cands = [f for f in self.FAULTS if f[1] in self.s.stages]
             if cands:
                 self.fault = r.choice(cands)
+
+    def has_captcha(self) -> bool:
+        return False
+
+    def show_for_captcha(self) -> None:
+        pass
 
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> None:
         time.sleep(random.uniform(0.15, 0.5) * self.s.demo_toc_do)
@@ -126,6 +147,38 @@ class RealRunner:
         if not ok:
             raise StepError(msg.split(" ", 1)[0], msg)
 
+    def has_captcha(self) -> bool:
+        return self.sess.has_captcha()
+
+    def show_for_captcha(self) -> None:
+        self.sess.bring_to_front()
+
+    def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
+        """Đẩy lần lượt từng file DDK rồi TBXN. Nếu phát hiện iframe / phần tử CAPTCHA:
+        đưa Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất
+        hoặc người dùng bấm «Tiếp tục», rồi mới đẩy file tiếp theo."""
+        uploaded: list[str] = []
+        waiter = wait_captcha or getattr(self, "_wait_captcha", None)
+        for f in ordered_scan_files(h):
+            kind = f.get("kind") or "PDF"
+            if self.has_captcha():
+                if waiter is None:
+                    raise StepError("S-CAPTCHA", f"trước khi đẩy {kind}")
+                if not waiter(f"trước khi đẩy {kind}"):
+                    return uploaded
+            while True:
+                try:
+                    upload_fn(f)
+                    uploaded.append(f["path"])
+                    break
+                except StepError as e:
+                    if e.code == "S-CAPTCHA" and waiter is not None:
+                        if not waiter(f"khi đẩy {kind}"):
+                            return uploaded
+                        continue
+                    raise
+        return uploaded
+
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> None:
         raise StepError("K-CHUAPORT", step)
 
@@ -150,6 +203,8 @@ class Engine:
         self._pause.set()
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._captcha_ev: dict[int, threading.Event] = {}   # luồng đang chờ người dùng giải CAPTCHA
+        self.captcha_poll: float = 0.5                      # chu kỳ kiểm tra CAPTCHA biến mất (giây)
         self.threads: list[threading.Thread] = []
         self.alive = 0
         self.seed = int(time.time())
@@ -201,10 +256,68 @@ class Engine:
     def stop(self):
         self._stop.set()
         self._pause.set()
+        self.resume_captcha()
+
+    def resume_captcha(self, n: int | None = None) -> list[int]:
+        """Người dùng bấm «Tiếp tục» sau khi giải CAPTCHA trên Chrome. Trả về các luồng đã mở chờ."""
+        with self._lock:
+            targets = [n] if n is not None else list(self._captcha_ev)
+            resumed = []
+            for k in targets:
+                ev = self._captcha_ev.get(k)
+                if ev is not None:
+                    ev.set()
+                    resumed.append(k)
+        return resumed
+
+    def waiting_captcha(self) -> list[int]:
+        with self._lock:
+            return sorted(self._captcha_ev)
 
     @property
     def paused(self) -> bool:
         return not self._pause.is_set()
+
+    def wait_for_captcha(self, n: int, runner, h: HoSo, step: str = "", detail: str = "") -> bool:
+        """Phát hiện CAPTCHA → đưa cửa sổ Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA»,
+        chờ cho tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục». Trả về False nếu bị Dừng."""
+        show_fn = getattr(runner, "show_for_captcha", None)
+        if callable(show_fn):
+            try:
+                show_fn()
+            except Exception:
+                pass
+        self.events.put(("hidden", n, False))
+        ctx = detail or step
+        msg = f"Vui lòng giải CAPTCHA ({ctx})" if ctx else "Vui lòng giải CAPTCHA"
+        print(f"[L{n} TB {h.tb}] {msg}", flush=True)
+        self._log("⚠", f"L{n} TB {h.tb}: {msg}")
+        self._w(n, "captcha", msg, h.tb)
+        self._set(h, step=f"⚠ {msg}")
+        ev = threading.Event()
+        with self._lock:
+            self._captcha_ev[n] = ev
+        has_fn = getattr(runner, "has_captcha", None)
+        try:
+            while not self._stop.is_set():
+                if ev.wait(timeout=self.captcha_poll):
+                    break
+                if callable(has_fn):
+                    try:
+                        if not has_fn():
+                            break
+                    except Exception:
+                        pass
+        finally:
+            with self._lock:
+                if self._captcha_ev.get(n) is ev:
+                    self._captcha_ev.pop(n, None)
+        if self._stop.is_set():
+            self._set(h, status=self._base_status(h), step=f"Dừng khi chờ CAPTCHA ({ctx})")
+            return False
+        self._log("✓", f"L{n} TB {h.tb}: Đã qua CAPTCHA – tiếp tục {ctx}".strip())
+        self._w(n, "chạy", f"TB {h.tb}", h.tb)
+        return True
 
     # ---- bên trong luồng
     def _emit_tb(self, h: HoSo) -> None:
@@ -324,6 +437,13 @@ class Engine:
                         self.counts["ok"] += 1
                     return "ok"
                 self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
+                runner._wait_captcha = lambda detail="", _n=n, _r=runner, _h=h, _st=step: self.wait_for_captcha(
+                    _n, _r, _h, _st, detail)
+                has_cap = getattr(runner, "has_captcha", None)
+                if callable(has_cap) and has_cap():
+                    if not self.wait_for_captcha(n, runner, h, step):
+                        return "stopped"
+                    self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
                 attempt = 0
                 while True:
                     try:
@@ -332,11 +452,18 @@ class Engine:
                         runner.do(h, stage, step, attempt)
                         if mcode:
                             self.store.mark(h.tb, "xacnhan", step)
+                        if self._stop.is_set():
+                            return "stopped"
                         break
                     except StepError as e:
                         if mcode and e.code[:2] != "M-":
                             e = StepError(mcode, f"{e.code} sau khi bấm «{step}»")
                         act = catalog.action_of(e.code)
+                        if act == "wait_captcha":
+                            if not self.wait_for_captcha(n, runner, h, step, e.detail):
+                                return "stopped"
+                            self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
+                            continue
                         if act == "retry" and attempt < catalog.MAX_RETRY and not self._stop.is_set():
                             attempt += 1
                             self._log("↻", f"L{n} TB {h.tb}: {e.code} – thử lại lần {attempt}")

@@ -10,6 +10,7 @@ APP_NAME = "VbdlisAuto"
 BASE_URL = "https://bgi.mplis.gov.vn/"
 BASE_PORT = 9221            # luồng N dùng cổng 9221+N
 MAX_WORKERS = 32          # cổng 9222…9253; mỗi luồng 1 hồ sơ Chrome riêng, khoảng 300–500 MB RAM/luồng
+LOGIN_MODES = ("manual", "auto")   # manual = Đăng nhập thủ công | auto = Tự động đăng nhập
 # Chế độ nhẹ: mặc định chỉ chặn ảnh, font và đo lượt truy cập – KHÔNG chặn .js/.css/API của VBDLIS.
 NHE_CHAN_MAC_DINH = ("*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.woff *.woff2 *.ttf *.otf *.eot "
                      "*google-analytics.com* *googletagmanager.com*")
@@ -23,8 +24,21 @@ def data_dir() -> str:
     return root
 
 
-def profile_dir(n: int) -> str:
-    return os.path.join(data_dir(), "profiles", f"w{n}")
+def profiles_root(settings: "Settings | None" = None) -> str:
+    """Thư mục gốc chứa các hồ sơ phiên Chrome (w1, w2, …). Trống → <data_dir>/profiles."""
+    custom = str(getattr(settings, "profiles_dir", "") or "").strip() if settings is not None else ""
+    while len(custom) >= 2 and custom[0] == custom[-1] and custom[0] in ("\"", "'"):
+        custom = custom[1:-1].strip()
+    root = os.path.normpath(os.path.abspath(custom)) if custom else os.path.join(data_dir(), "profiles")
+    try:
+        os.makedirs(root, exist_ok=True)
+    except OSError:
+        pass
+    return root
+
+
+def profile_dir(n: int, settings: "Settings | None" = None) -> str:
+    return os.path.join(profiles_root(settings), f"w{n}")
 
 
 def port_of(n: int) -> int:
@@ -36,6 +50,8 @@ class Settings:
     base_url: str = BASE_URL
     chrome_path: str = ""          # trống = tự tìm
     chromedriver_path: str = ""    # trống = Selenium Manager tự tải (cần mạng, hỏi trước)
+    profiles_dir: str = ""         # trống = mặc định <data_dir>/profiles (lưu phiên Chrome w1, w2, …)
+    login_mode: str = "manual"     # manual (Đăng nhập thủ công) | auto (Tự động đăng nhập)
     workers: int = 2
     mode: str = "demo"             # demo | real
     dry_run: bool = True           # Chạy thử: dừng trước mọi nút ⚠ không hoàn tác được
@@ -81,6 +97,9 @@ def load_settings() -> Settings:
         if hasattr(s, k) and k != "stages":
             setattr(s, k, v)
     s.workers = max(1, min(MAX_WORKERS, int(s.workers or 1)))
+    if s.login_mode not in LOGIN_MODES:
+        s.login_mode = "manual"
+    s.profiles_dir = str(s.profiles_dir or "").strip()
     return s
 
 

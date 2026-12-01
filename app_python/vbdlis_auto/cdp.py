@@ -122,6 +122,16 @@ def show(n: int, settings) -> None:
     set_window(n, settings, left=40 + 30 * k, top=40 + 30 * k, front=True)
 
 
+def close_browser(n: int) -> bool:
+    """Đóng cửa sổ Chrome của luồng n qua DevTools (giữ nguyên dữ liệu phiên / hồ sơ trên đĩa)."""
+    try:
+        with browser_conn(n) as b:
+            b.call("Browser.close")
+        return True
+    except Exception:
+        return False
+
+
 MIN_W, MIN_H = 520, 260      # Chrome không cho cửa sổ hẹp hơn ~516 px; thấp quá thì không đọc được
 
 
@@ -177,6 +187,32 @@ def hud(n: int, settings, text: str, color: str = "#1565C0", tag: str = "") -> N
     c, _ = page_conn(n, settings, timeout=3)
     with c:
         c.eval(HUD_JS % (json.dumps(text), json.dumps(color), json.dumps(tag or f"[L{n}]")))
+
+
+# ---------------------------------------------------------------- phát hiện CAPTCHA (không tự giải)
+CAPTCHA_DETECT_JS = r"""
+(() => {
+  const vis = el => { if (!el) return false; const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const RE = /captcha|recaptcha|hcaptcha|geetest|turnstile|g-recaptcha/i;
+  return [...document.querySelectorAll('[id*=captcha i],[class*=captcha i],[data-sitekey],img[src*=captcha i],iframe')]
+    .some(el => {
+      if (el.closest('#vbdlis-auto-hud') || !vis(el)) return false;
+      if (el.tagName !== 'IFRAME') return true;
+      return RE.test([el.src, el.title, el.name, el.id, el.className].join(' '));
+    });
+})()
+"""
+
+
+def has_captcha(n: int, settings, timeout: float = 3) -> bool:
+    """True nếu trang hiện tại của luồng n có iframe / phần tử CAPTCHA đang hiện."""
+    try:
+        c, _ = page_conn(n, settings, timeout=timeout)
+        with c:
+            return bool(c.eval(CAPTCHA_DETECT_JS))
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------- tự đăng nhập

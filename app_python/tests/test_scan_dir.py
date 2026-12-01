@@ -85,6 +85,76 @@ class ScanDirTest(unittest.TestCase):
         self.assertEqual(len(h.files), 1)
         self.assertEqual(h.files[0]["raw"], "x")
 
+    def test_normalize_dir_input(self):
+        self.assertEqual(scan_dir.normalize_dir_input(""), "")
+        self.assertEqual(scan_dir.normalize_dir_input('  "C:\\Temp\\TB 9101"  '), os.path.normpath(r"C:\Temp\TB 9101"))
+        self.assertEqual(scan_dir.normalize_dir_input("'C:\\Temp\\lo 1'"), os.path.normpath(r"C:\Temp\lo 1"))
+        self.assertEqual(scan_dir.normalize_dir_input("file:///C:/Temp/lo%201"), os.path.normpath(r"C:\Temp\lo 1"))
+
+    def test_find_single_tb_dir_and_preview(self):
+        single = os.path.join(self.root, "TB 9101")
+        self.assertEqual(scan_dir.find_tb_dirs(single), {"9101": os.path.abspath(single)})
+        self.assertEqual(scan_dir.find_tb_dirs(os.path.join(self.root, "khong_ton_tai")), {})
+        prev = scan_dir.scan_preview(self.root)
+        self.assertEqual(list(prev.keys()), ["9101", "9102", "9103", "9999"])
+        self.assertEqual(sorted(f["kind"] for f in prev["9101"]), ["DDK", "TBXN"])
+        self.assertEqual([f["kind"] for f in prev["9102"]], ["DDK"])
+
+
+class ScanDirUiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="vbdlis_ui_scan_")
+        self._old_home = os.environ.get("VBDLIS_AUTO_HOME")
+        os.environ["VBDLIS_AUTO_HOME"] = os.path.join(self.tmp, "home")
+        self.scan_root = os.path.join(self.tmp, "ky_so")
+        _touch(os.path.join(self.scan_root, "TB 9101", "KH 2959.07777.12.345.DDK.pdf"))
+        _touch(os.path.join(self.scan_root, "TB 9101", "KH 2959.07777.12.345.TBXN.pdf"))
+        _touch(os.path.join(self.scan_root, "TB 9102", "KH 2959.07777.12.346.DDK.pdf"))
+        from vbdlis_auto import tao_file_mau
+        self.excel = tao_file_mau.write_samples(os.path.join(self.tmp, "excel"))[0]
+        from vbdlis_auto.ui import App
+        self.app = App()
+        self.app.withdraw()
+
+    def tearDown(self):
+        try:
+            self.app.destroy()
+        except Exception:
+            pass
+        if self._old_home is None:
+            os.environ.pop("VBDLIS_AUTO_HOME", None)
+        else:
+            os.environ["VBDLIS_AUTO_HOME"] = self._old_home
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_set_scan_dir_before_and_after_excel_and_clear(self):
+        app = self.app
+        # Dán đường dẫn có ngoặc kép Windows khi chưa nạp Excel → xem trước ở tab Giấy tờ
+        self.assertTrue(app.set_scan_dir(f'"{self.scan_root}"', force=True, warn_invalid=False))
+        self.assertEqual(app.v_dir.get(), os.path.normpath(self.scan_root))
+        self.assertTrue(app.v_stage_c.get())
+        app._fill_gt()
+        gt_rows = [app.t_gt["tv"].item(i, "values") for i in app.t_gt["tv"].get_children()]
+        self.assertEqual(len(gt_rows), 4)  # 2 TB × (DDK + TBXN)
+        self.assertTrue(any(r[0] == "9101" and "DDK" in r[1] and r[2].endswith(".DDK.pdf") for r in gt_rows))
+
+        # Nạp Excel → tự ghép & lọc file theo TB trong Excel
+        app.load_file(self.excel)
+        h9101 = app._hoso("9101")
+        h9102 = app._hoso("9102")
+        self.assertEqual(sorted(f["kind"] for f in h9101.files), ["DDK", "TBXN"])
+        self.assertEqual([f["kind"] for f in h9102.files], ["DDK"])
+
+        # Đường dẫn không tồn tại (warn_invalid=False) → không ghi đè scan_dir đang đúng
+        self.assertFalse(app.set_scan_dir(os.path.join(self.tmp, "khong_co"), warn_invalid=False))
+        self.assertEqual(app.settings.scan_dir, os.path.normpath(self.scan_root))
+
+        # Bỏ thư mục → xóa đường dẫn, tắt giai đoạn C, gỡ file đã gắn từ thư mục
+        app._clear_dir()
+        self.assertEqual(app.v_dir.get(), "")
+        self.assertFalse(app.v_stage_c.get())
+        self.assertEqual(app._hoso("9101").files, [])
+
 
 if __name__ == "__main__":
     unittest.main()

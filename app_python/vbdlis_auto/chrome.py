@@ -209,7 +209,7 @@ def launch(n: int, settings: config.Settings) -> tuple[bool, str]:
     exe = find_chrome_exe(settings.chrome_path)
     if not exe:
         return False, "Không tìm thấy chrome.exe – điền đường dẫn ở tab Cài đặt"
-    prof = config.profile_dir(n)
+    prof = config.profile_dir(n, settings)
     os.makedirs(prof, exist_ok=True)
 
     # R10: Phát hiện Chrome đang dùng hồ sơ này nhưng KHÔNG có cổng gỡ lỗi.
@@ -258,6 +258,44 @@ def quick_status(n: int, settings: config.Settings) -> tuple[str, str]:
     if re.search(r"/(login|dang-nhap|account/login)", vb[0].get("url", ""), re.I):
         return "login", "Đang ở trang đăng nhập"
     return "vbdlis", "Đang ở VBDLIS – bấm Kiểm tra để xác nhận đã đăng nhập"
+
+
+def profile_status(n: int, settings: config.Settings | None = None) -> tuple[str, bool]:
+    """(đường dẫn thư mục hồ sơ Chrome của luồng n, True nếu đã có dữ liệu phiên)."""
+    prof = config.profile_dir(n, settings)
+    has_data = os.path.isdir(os.path.join(prof, "Default"))
+    return prof, has_data
+
+
+def close(n: int, timeout: float = 3.0) -> tuple[bool, str]:
+    """Đóng Chrome của luồng n qua DevTools (giữ nguyên dữ liệu hồ sơ/phiên)."""
+    from . import cdp
+    port = config.port_of(n)
+    if devtools_tabs(port) is None:
+        return True, f"Chrome luồng {n} đã đóng sẵn"
+    if not cdp.close_browser(n):
+        return False, f"Không gửi được lệnh đóng tới Chrome luồng {n} (cổng {port})"
+    deadline = time.time() + max(0.2, timeout)
+    while time.time() < deadline:
+        time.sleep(0.2)
+        if devtools_tabs(port) is None:
+            return True, f"Đã đóng Chrome luồng {n}"
+    return False, f"Chrome luồng {n} chưa đóng hẳn sau {timeout:.0f}s"
+
+
+def reset_profile(n: int, settings: config.Settings) -> tuple[bool, str]:
+    """Xóa sạch dữ liệu phiên Chrome của luồng n (chỉ khi Chrome luồng đó đã đóng)."""
+    port = config.port_of(n)
+    prof = config.profile_dir(n, settings)
+    if devtools_tabs(port) is not None or _profile_in_use(prof):
+        return False, f"Chrome luồng {n} đang mở – hãy đóng cửa sổ Chrome luồng {n} trước khi xóa phiên"
+    if not os.path.isdir(prof):
+        return True, f"Hồ sơ Chrome luồng {n} chưa có dữ liệu"
+    try:
+        shutil.rmtree(prof)
+    except OSError as e:
+        return False, f"Không xóa được hồ sơ luồng {n}: {e}"
+    return True, f"Đã xóa dữ liệu phiên Chrome luồng {n} ({prof})"
 
 
 class Session:
@@ -319,6 +357,24 @@ class Session:
         if self.driver:
             k = (self.n - 1) % 12                      # 20+ luồng: xếp bậc thang, quay vòng 12 nấc cho khỏi tràn màn hình
             self.driver.set_window_position(40 + 30 * k, 40 + 30 * k)
+
+    def bring_to_front(self) -> None:
+        """Đưa cửa sổ Chrome của luồng lên trước (ưu tiên cdp.show(), dự phòng Selenium show)."""
+        from . import cdp
+        try:
+            cdp.show(self.n, self.settings)
+        except Exception:
+            self.show()
+
+    def has_captcha(self) -> bool:
+        """True nếu trang hiện tại có iframe hoặc phần tử CAPTCHA đang hiện (dùng để dừng chờ người dùng giải)."""
+        from . import cdp
+        if self.driver is not None:
+            try:
+                return bool(self.driver.execute_script("return " + cdp.CAPTCHA_DETECT_JS))
+            except Exception:
+                pass
+        return cdp.has_captcha(self.n, self.settings)
 
     def screenshot(self, path: str) -> bool:
         try:

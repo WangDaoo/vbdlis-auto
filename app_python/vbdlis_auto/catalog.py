@@ -30,6 +30,7 @@ RUNTIME = {
     'K-TRANG-LAI': ('any', 'retry', 'Trang VBDLIS tải lại bất ngờ giữa chừng'),
     'K-CUASO-SAI': ('B', 'retry', 'Cửa sổ hiện không phải cửa sổ cần điền (đang mở cửa sổ khác)'),
     'S-DANGXUAT': ('login', 'stop_worker', 'Phiên đăng nhập hết hạn – bị đưa về trang đăng nhập'),
+    'S-CAPTCHA': ('C', 'wait_captcha', 'Vui lòng giải CAPTCHA trên cửa sổ Chrome rồi bấm Tiếp tục'),
     'M-LUUHOSO': ('A', 'lock_M', 'Đã bấm Lưu hồ sơ nhưng chưa xác nhận – cần kiểm tra tay trên VBDLIS'),
     'M-THUCTHI': ('any', 'lock_M', 'Đã bấm Thực thi chuyển bước nhưng chưa xác nhận – cần kiểm tra tay'),
     'M-KETISO': ('C', 'lock_M', 'Đã bấm Thực hiện Kết ISO nhưng chưa thấy xác nhận thành công – cần kiểm tra tay'),
@@ -48,6 +49,7 @@ ACTION_VI = {
     "retry": "Thử lại",
     "stop_worker": "Dừng luồng",
     "lock_M": "Khóa TB – kiểm tra tay",
+    "wait_captcha": "Chờ người dùng giải CAPTCHA",
 }
 
 CIRCUIT_BREAKER = 5   # 5 TB liên tiếp thất bại → dừng luồng (W-5TB-LIEN)
