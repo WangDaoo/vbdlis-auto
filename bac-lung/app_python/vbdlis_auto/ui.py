@@ -1,14 +1,20 @@
-"""Giao diện tkinter – một cửa sổ, bố cục theo bản dựng HTML của người dùng.
+"""Giao diện tkinter – một cửa sổ, đi theo 4 bước cố định: 1 Cài đặt → 2 Dữ liệu → 3 Chạy → 4 Kết quả.
 
-┌ Tệp  Chạy  Xem ─────────────────────────────────────────────────────────────────────────┐
-│ [Tổng quan][Biên nhận][Chủ sử dụng][Thửa đất][Giấy tờ][Cài đặt]   │ Phiên đăng nhập       │
-│  ô đếm · bảng luồng / bảng dữ liệu theo tab · bảng lỗi kiểm tra §5 │ Dữ liệu (.xlsx / CSV) │
-│                                                                   │ Chạy (giai đoạn A/B/C)│
-│                                                                   │ Điều khiển  ▶ ■ ‖     │
+┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────┐
+│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                 │ [1 Cài đặt][2 Dữ liệu]… │
+│  ô đếm · bảng luồng · bảng lỗi kiểm tra §5                        │ Bước tiếp: …            │
+│                                                                   │ 1. Đăng nhập (trạng thái)│
+│                                                                   │ 2. Dữ liệu (file, thư mục│
+│                                                                   │    Thông báo)           │
+│                                                                   │ 3. Chạy (giai đoạn 1/2/3,│
+│                                                                   │    Chạy thử, Ẩn Chrome) │
+│                                                                   │ Điều khiển  ▶ ‖ ■       │
 ├ Bảng dữ liệu Excel  Tìm [   ] [Tất cả][Chưa chạy][Dở dang][Kiểm tay][Lỗi Excel][Lỗi chạy] ┤
 │ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Luồng │ Vấn đề / Lỗi │ Cảnh báo │ Thời điểm │
 ├ Thông báo lỗi ───────────────────────────┬ Nhật ký hoạt động ─────────────────────────────┤
 └ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                          Chế độ: Mô phỏng · Chạy thử ─────┘
+Một việc – một chỗ: Số luồng / Đăng nhập / Thư mục phiên Chrome chỉ ở tab «Luồng & đăng nhập»; Chạy thử / Ẩn Chrome
+và 3 ô giai đoạn chỉ ở hộp «3. Chạy»; thư mục Thông báo chỉ ở hộp «2. Dữ liệu»; còn lại ở tab «Cài đặt».
 Chọn một dòng → các tab phía trên chỉ hiện TB đó. Cột □ chọn dòng để «Chạy (n dòng đã chọn)».
 Chuột phải dòng ⚠ Cần kiểm tra tay để mở khóa. Bấm đúp → ảnh chụp lỗi hoặc cửa sổ chi tiết TB.
 Widget chỉ được đụng trên luồng chính; luồng chạy gửi sự kiện qua queue, đọc bằng after(150).
@@ -550,68 +556,92 @@ class ScrollFrame(ttk.Frame):
 # ====================================================================== cài đặt
 
 class SettingsPanel(ttk.Frame):
-    """Toàn bộ ô cài đặt. Dùng trong tab «Cài đặt» và trong SettingsDialog."""
+    """Cài đặt ít đổi – tab «Cài đặt» (bước 1) và SettingsDialog.
+
+    Một việc – một chỗ (từ v44): Số luồng / Đăng nhập / Thư mục phiên Chrome chỉ ở tab «Luồng & đăng nhập»;
+    Chạy thử / Ẩn Chrome / 3 ô giai đoạn chỉ ở hộp «3. Chạy»; thư mục Thông báo chỉ ở hộp «2. Dữ liệu».
+    Hai ô «Tên giấy tờ lúc Tiếp nhận» và «Loại dòng GIẤY TỜ» bỏ khỏi giao diện – giá trị vẫn giữ trong settings.json."""
 
     def __init__(self, master, app: "App"):
         super().__init__(master, padding=(10, 6))
         self.app = app
         self.sv = {k: tk.StringVar() for k in
-                   ("base_url", "chrome_path", "chromedriver_path", "profiles_dir", "tai_khoan", "phuong_xa",
+                   ("base_url", "chrome_path", "chromedriver_path", "tai_khoan", "phuong_xa",
                     "quy_trinh", "dieu_kien_cap_giay", "noi_cap", "nhe_chan", "nhe_an",
-                    "ten_giay_to_tn", "tk_chuyen_vien", "tk_lanh_dao",
+                    "tk_chuyen_vien", "tk_lanh_dao",
                     "thoi_han_nn", "nguon_goc_nn", "thoi_han_dat_o", "nguon_goc_dat_o",
-                    "loai_hsq_don", "loai_hsq_giay_to", "loai_hsq_thong_bao")}
-        self.iv = {"workers": tk.IntVar(), "demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar()}
+                    "loai_hsq_don", "loai_hsq_thong_bao")}
+        self.iv = {"demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar()}
         self.dv = tk.DoubleVar()
-        self.bv = {k: tk.BooleanVar() for k in
-                   ("dry_run", "dang_ky_lan_dau", "hide_chrome", "che_do_nhe")}
+        self.bv = {k: tk.BooleanVar() for k in ("dang_ky_lan_dau", "tu_ket_iso", "che_do_nhe")}
         self.mode = tk.StringVar()
-        self.login_mode = tk.StringVar()
         self.load()
         body = self
         body.columnconfigure(1, weight=1)
         r = 0
+        self._adv: list = []            # ô thuộc nhóm «Nâng cao» – ẩn/hiện bằng nút ► Nâng cao
+        bucket = None
+
+        def keep(w):
+            if bucket is not None:
+                bucket.append(w)
+            return w
 
         def head(text):
             nonlocal r
-            ttk.Label(body, text=text, font=(F, 10, "bold"), foreground=HEAD).grid(
+            keep(ttk.Label(body, text=text, font=(F, 10, "bold"), foreground=HEAD)).grid(
                 row=r, column=0, columnspan=3, sticky="w", pady=(8, 2))
             r += 1
 
         def row(label, widget, extra=None):
             nonlocal r
-            ttk.Label(body, text=label).grid(row=r, column=0, sticky="w", pady=2)
-            widget.grid(row=r, column=1, sticky="we", padx=6)
+            keep(ttk.Label(body, text=label)).grid(row=r, column=0, sticky="w", pady=2)
+            keep(widget).grid(row=r, column=1, sticky="we", padx=6)
             if extra:
-                extra.grid(row=r, column=2)
+                keep(extra).grid(row=r, column=2)
             r += 1
 
-        head("Chạy")
-        row("Số luồng (Chrome chạy cùng lúc)",
-            ttk.Spinbox(body, from_=1, to=config.MAX_WORKERS, width=5, textvariable=self.iv["workers"]))
+        notes: list = []
+
+        def note(text, pady=(0, 4)):
+            nonlocal r
+            lb = keep(ttk.Label(body, foreground=MUTED, justify="left", wraplength=px(820), text=text))
+            lb.grid(row=r, column=0, columnspan=3, sticky="w", pady=pady)
+            notes.append(lb)
+            r += 1
+
+        def rewrap(e) -> None:          # chú thích xuống dòng theo bề ngang thật của tab (không bị cắt mép phải)
+            w = max(px(300), e.width - px(24))
+            for lb in notes:
+                if str(lb.cget("wraplength")) != str(w):
+                    lb.configure(wraplength=w)
+
+        if isinstance(getattr(master, "master", None), tk.Canvas):   # nằm trong ScrollFrame (tab «Cài đặt»):
+            self.bind("<Configure>", rewrap, add="+")                 # bề ngang do khung cuộn quyết định
+
+        note("Bước 1 – các cài đặt ít đổi (lưu một lần). Không lặp ở đây: Số luồng · Cách đăng nhập · Thư mục phiên "
+             "Chrome → tab «Luồng & đăng nhập»;  Chạy thử · Ẩn Chrome · chọn giai đoạn → hộp «3. Chạy»;  "
+             "thư mục Thông báo → hộp «2. Dữ liệu» (khung bên phải).", pady=(0, 2))
+
+        head("Chế độ chạy")
         m = ttk.Frame(body)
         ttk.Radiobutton(m, text="Mô phỏng (không vào VBDLIS)", value="demo", variable=self.mode).pack(side="left")
         ttk.Radiobutton(m, text="Thật (VBDLIS)", value="real", variable=self.mode).pack(side="left", padx=10)
         row("Chế độ", m)
-        row("", ttk.Checkbutton(body, text="Chạy thử – dừng ngay trước nút Lưu / Thực thi đầu tiên",
-                                variable=self.bv["dry_run"]))
-        row("Công đoạn", ttk.Label(body, foreground=MUTED, text=(
-            "Tự xác định theo trạng thái từng TB (○ chưa làm → Tiếp nhận + Nhập đơn; ◐ đã chuyển LĐ → 5 tác vụ khi đã "
-            "gán thư mục TB). Sửa trạng thái ở ô «Hồ sơ đang chọn» bên phải.")))
+
+        head("Tài khoản chuyển tiếp (tên đăng nhập VBDLIS) – 1 chuyên viên, 1 lãnh đạo")
+        row("Tài khoản đang dùng (đúng chữ ở đầu trang VBDLIS)",
+            ttk.Entry(body, textvariable=self.sv["tai_khoan"], width=60))
+        row("Chuyên viên nhận (bước 2 và 5. Trả kết quả)", ttk.Entry(body, textvariable=self.sv["tk_chuyen_vien"], width=60))
+        row("Lãnh đạo nhận (3. Lãnh đạo UBND xã)", ttk.Entry(body, textvariable=self.sv["tk_lanh_dao"], width=60))
 
         head("Hồ sơ VBDLIS – Xã Bắc Lũng")
-        row("Tài khoản chuyên viên (đúng chữ ở đầu trang VBDLIS)", ttk.Entry(body, textvariable=self.sv["tai_khoan"], width=60))
         row("Phường/Xã (mã hoặc chữ đầu)", ttk.Entry(body, textvariable=self.sv["phuong_xa"], width=60))
         row("Quy trình (mã hoặc chữ đầu)", ttk.Entry(body, textvariable=self.sv["quy_trinh"], width=60))
-        row("Tên giấy tờ lúc Tiếp nhận", ttk.Entry(body, textvariable=self.sv["ten_giay_to_tn"], width=60))
         row("Điều kiện cấp giấy", ttk.Combobox(body, textvariable=self.sv["dieu_kien_cap_giay"], values=DKCG,
                                                 state="readonly", width=58))
-        row("Nơi cấp mặc định", ttk.Entry(body, textvariable=self.sv["noi_cap"], width=60))
         row("", ttk.Checkbutton(body, text="Đăng ký lần đầu", variable=self.bv["dang_ky_lan_dau"]))
-
-        head("Chuyển tiếp cho (tên đăng nhập) – 1 chuyên viên, 1 lãnh đạo")
-        row("Chuyên viên (bước 2 và 5. Trả kết quả)", ttk.Entry(body, textvariable=self.sv["tk_chuyen_vien"], width=60))
-        row("Lãnh đạo (3. Lãnh đạo UBND xã)", ttk.Entry(body, textvariable=self.sv["tk_lanh_dao"], width=60))
+        row("Nơi cấp mặc định", ttk.Entry(body, textvariable=self.sv["noi_cap"], width=60))
 
         head("Thửa đất (áp cho mọi thửa)")
         row("Nông nghiệp – thời hạn", ttk.Entry(body, textvariable=self.sv["thoi_han_nn"], width=60))
@@ -619,55 +649,39 @@ class SettingsPanel(ttk.Frame):
         row("Đất ở (ONT) – thời hạn", ttk.Entry(body, textvariable=self.sv["thoi_han_dat_o"], width=60))
         row("Đất ở (ONT) – nguồn gốc (mã/chữ)", ttk.Entry(body, textvariable=self.sv["nguon_goc_dat_o"], width=60))
 
-        head("Lưu kho hồ sơ quét – Loại")
-        row("ĐƠN ĐĂNG KÝ", ttk.Entry(body, textvariable=self.sv["loai_hsq_don"], width=60))
-        row("GIẤY TỜ", ttk.Entry(body, textvariable=self.sv["loai_hsq_giay_to"], width=60))
-        row("THÔNG BÁO THỬA …", ttk.Entry(body, textvariable=self.sv["loai_hsq_thong_bao"], width=60))
+        head("Lưu kho hồ sơ quét & Hoàn tất (giai đoạn 3)")
+        row("Loại của dòng ĐƠN ĐĂNG KÝ", ttk.Entry(body, textvariable=self.sv["loai_hsq_don"], width=60))
+        row("Loại của dòng THÔNG BÁO THỬA …", ttk.Entry(body, textvariable=self.sv["loai_hsq_thong_bao"], width=60))
+        self.cb_ket_iso = ttk.Checkbutton(body, text="Tự Kết ISO", variable=self.bv["tu_ket_iso"])
+        row("", self.cb_ket_iso)
+        note("Bỏ tích = app dừng trước Kết ISO để bạn làm tay (rồi tự Trả hồ sơ).")
+
+        self.b_adv = ttk.Button(body, text="► Nâng cao (độ trễ, Chrome, chế độ nhẹ, mô phỏng)", command=self._toggle_adv)
+        self.b_adv.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 2))
+        r += 1
+        bucket = self._adv
         row("Nghỉ giữa thao tác (ms)",
             ttk.Spinbox(body, from_=0, to=10000, increment=250, width=7, textvariable=self.iv["tre_thao_tac_ms"]))
-
-        head("Chrome")
         row("Địa chỉ VBDLIS", ttk.Entry(body, textvariable=self.sv["base_url"], width=60))
-        lm = ttk.Frame(body)
-        ttk.Radiobutton(lm, text="Đăng nhập thủ công (tự gõ trong Chrome)", value="manual",
-                        variable=self.login_mode).pack(side="left")
-        ttk.Radiobutton(lm, text="Tự động đăng nhập (điền TK + MK + OTP)", value="auto",
-                        variable=self.login_mode).pack(side="left", padx=10)
-        row("Chế độ đăng nhập", lm)
-        pb = ttk.Frame(body)
-        ttk.Button(pb, text="Chọn…", command=self._pick_profiles).pack(side="left")
-        ttk.Button(pb, text="Mở TM", command=lambda: self.app.open_profiles_dir()).pack(side="left", padx=(4, 0))
-        row("Thư mục phiên Chrome (trống = mặc định)", ttk.Entry(body, textvariable=self.sv["profiles_dir"], width=60), pb)
-        ttk.Label(body, foreground=MUTED, justify="left",
-                  text=f"Mặc định: {os.path.join(config.data_dir(), 'profiles')} (mỗi luồng lưu riêng ở w1, w2, …). "
-                       "Đổi thư mục sẽ áp dụng cho lần mở Chrome tiếp theo.").grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        r += 1
         row("Chrome (trống = tự tìm)", ttk.Entry(body, textvariable=self.sv["chrome_path"], width=60),
             ttk.Button(body, text="Chọn…", command=lambda: self._pick("chrome_path")))
         row("chromedriver (trống = tự tải)", ttk.Entry(body, textvariable=self.sv["chromedriver_path"], width=60),
             ttk.Button(body, text="Chọn…", command=lambda: self._pick("chromedriver_path")))
-        row("", ttk.Checkbutton(body, text="Ẩn cửa sổ Chrome khi chạy (đưa ra ngoài màn hình, không tắt)",
-                                variable=self.bv["hide_chrome"]))
-
-        head("Tăng tốc trang VBDLIS")
         row("", ttk.Checkbutton(body, text="Chế độ nhẹ – không tải ảnh/font, ẩn khối nặng, không chờ trang tải hết",
                                 variable=self.bv["che_do_nhe"]))
         row("Không tải (mẫu địa chỉ)", ttk.Entry(body, textvariable=self.sv["nhe_chan"], width=60))
         row("Ẩn khối (bộ chọn CSS)", ttk.Entry(body, textvariable=self.sv["nhe_an"], width=60))
-        ttk.Label(body, foreground=MUTED, justify="left", text=(
-            "Chỉ ẨN khối (không xóa), nút nhập liệu vẫn nguyên. Không bao giờ chặn .js / .css / API – app tự bỏ mẫu nguy hiểm.\n"
-            "Mẫu cách nhau bởi dấu cách (vd *.png *tile*), bộ chọn cách nhau bởi dấu phẩy (vd #map, .footer).\n"
-            "Có hiệu lực từ lần mở Chrome / chạy tiếp theo. Lỗi giao diện thì tắt ô này.")).grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=(0, 2))
-        r += 1
-
-        head("Mô phỏng")
+        note("Chế độ nhẹ chỉ ẨN khối (không xóa), nút nhập liệu vẫn nguyên; không bao giờ chặn .js / .css / API. "
+             "Mẫu cách nhau bởi dấu cách (vd *.png *tile*), bộ chọn cách nhau bởi dấu phẩy (vd #map, .footer). "
+             "Có hiệu lực từ lần mở Chrome / chạy tiếp theo. Lỗi giao diện thì tắt ô này.", pady=(0, 2))
         d = ttk.Frame(body)
         ttk.Spinbox(d, from_=0, to=100, width=5, textvariable=self.iv["demo_loi_pct"]).pack(side="left")
         ttk.Label(d, text="% TB gặp lỗi giả     hệ số thời gian").pack(side="left", padx=4)
         ttk.Spinbox(d, from_=0.1, to=5, increment=0.1, width=5, textvariable=self.dv).pack(side="left")
-        row("Lỗi giả", d)
+        row("Mô phỏng – lỗi giả", d)
+        bucket = None
+        for w in self._adv:
+            w.grid_remove()
         ttk.Label(body, foreground=MUTED, text=f"Dữ liệu app: {config.data_dir()}  ·  Không lưu mật khẩu / mã OTP.").grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0))
         r += 1
@@ -678,18 +692,26 @@ class SettingsPanel(ttk.Frame):
         self.l_run = ttk.Label(self.bot, text="", foreground=RED)
         self.l_run.pack(side="left")
 
+    def _toggle_adv(self):
+        """Ẩn/hiện nhóm «Nâng cao» (mặc định ẩn – như nút Advanced của trình cài đặt Windows)."""
+        self._adv_on = show = not getattr(self, "_adv_on", False)
+        for w in self._adv:
+            if show:
+                w.grid()
+            else:
+                w.grid_remove()
+        self.b_adv.configure(text=("▼ Nâng cao" if show else "► Nâng cao") + " (độ trễ, Chrome, chế độ nhẹ, mô phỏng)")
+
     def load(self):
         s = self.app.settings
         for k, v in self.sv.items():
             v.set(getattr(s, k))
         for k, v in self.bv.items():
             v.set(getattr(s, k))
-        self.iv["workers"].set(s.workers)
         self.iv["demo_loi_pct"].set(s.demo_loi_pct)
         self.iv["tre_thao_tac_ms"].set(s.tre_thao_tac_ms)
         self.dv.set(s.demo_toc_do)
         self.mode.set(s.mode)
-        self.login_mode.set(s.login_mode)
 
     def set_running(self, running: bool):
         self.b_save.state(["disabled"] if running else ["!disabled"])
@@ -701,33 +723,33 @@ class SettingsPanel(ttk.Frame):
             self.sv[key].set(p)
 
     def _pick_profiles(self):
+        """Không dùng từ v44 – giữ lại (thư mục phiên Chrome chỉ đổi ở tab «Luồng & đăng nhập»)."""
         cur = config.profiles_root(self.app.settings)
         d = filedialog.askdirectory(parent=self, title="Chọn thư mục lưu dữ liệu phiên Chrome (profiles)",
                                     initialdir=cur if os.path.isdir(cur) else None)
-        if d:
+        if d and "profiles_dir" in self.sv:
             self.sv["profiles_dir"].set(d)
 
     def _save(self) -> bool:
+        """Lưu các ô của tab này. Không đụng Số luồng / Đăng nhập / Thư mục phiên Chrome / Chạy thử / Ẩn Chrome
+        (mỗi thứ có chỗ riêng, lưu ngay khi đổi)."""
         if self.app._running():
             return False
         s = self.app.settings
         try:
-            workers = max(1, min(config.MAX_WORKERS, int(self.iv["workers"].get())))
             loi = max(0, min(100, int(self.iv["demo_loi_pct"].get())))
             toc = max(0.1, min(5.0, float(self.dv.get())))
             tre = max(0, min(10000, int(self.iv["tre_thao_tac_ms"].get())))
         except (tk.TclError, ValueError):
-            messagebox.showerror("Sai số", "Số luồng / % lỗi / hệ số thời gian / nghỉ giữa thao tác phải là số.",
+            messagebox.showerror("Sai số", "% lỗi / hệ số thời gian / nghỉ giữa thao tác (mục Nâng cao) phải là số.",
                                  parent=self)
             return False
         for k, v in self.sv.items():
             setattr(s, k, v.get().strip())
         for k, v in self.bv.items():
             setattr(s, k, v.get())
-        s.workers, s.demo_loi_pct, s.demo_toc_do, s.tre_thao_tac_ms = workers, loi, toc, tre
+        s.demo_loi_pct, s.demo_toc_do, s.tre_thao_tac_ms = loi, toc, tre
         s.mode = self.mode.get()
-        lm = self.login_mode.get()
-        s.login_mode = lm if lm in config.LOGIN_MODES else "manual"
         self.app.settings_changed()
         return True
 
@@ -758,8 +780,10 @@ class SettingsDialog(tk.Toplevel):
 # ====================================================================== cửa sổ đăng nhập
 
 class LoginDialog(tk.Toplevel):
-    """Mỗi luồng 1 Chrome riêng. Hỗ trợ chuyển đổi giữa Đăng nhập thủ công và Tự động đăng nhập
-    (mật khẩu + 1 mã Google Authenticator dùng chung), thêm/bớt luồng và mở thư mục lưu phiên Chrome."""
+    """Bảng đăng nhập (mở từ nút «Đăng nhập…» ở hộp «1. Đăng nhập» hoặc tab «Luồng & đăng nhập»).
+    Mỗi luồng 1 Chrome riêng; hiện khung Thủ công hoặc Tự động (mật khẩu + 1 mã Google Authenticator dùng chung)
+    theo cách đăng nhập đã chọn. Số luồng / cách đăng nhập / thư mục phiên Chrome chỉ hiện ở đây (chỉ đọc) –
+    đổi ở tab «Luồng & đăng nhập» (từ v44)."""
 
     def __init__(self, app: "App", target_ns: list[int] | None = None):
         super().__init__(app, bg=BG)
@@ -769,35 +793,16 @@ class LoginDialog(tk.Toplevel):
         self.transient(app)
         self.resizable(True, True)
 
-        # Hàng trên cùng: số luồng (+ / -) và chế độ đăng nhập (Thủ công / Tự động)
+        # Hàng trên cùng – CHỈ HIỆN (từ v44): Số luồng / Cách đăng nhập / Thư mục phiên Chrome chỉ đổi ở
+        # tab «Luồng & đăng nhập» (một việc – một chỗ); bảng này đi theo các thiết lập đó.
         top = ttk.Frame(self, padding=(8, 8, 8, 4))
         top.pack(fill="x")
-        ttk.Label(top, text=f"Số luồng (1–{config.MAX_WORKERS}):").pack(side="left")
-        self.sp_w = ttk.Spinbox(top, from_=1, to=config.MAX_WORKERS, width=4, textvariable=app.v_workers,
-                                command=app._workers_from_var)
-        self.sp_w.pack(side="left", padx=(4, 4))
-        self.sp_w.bind("<Return>", lambda e: app._workers_from_var())
-        self.sp_w.bind("<FocusOut>", lambda e: app._workers_from_var())
-        self.b_add = ttk.Button(top, text="+ Thêm luồng", command=lambda: app.change_workers(+1))
-        self.b_add.pack(side="left", padx=(0, 3))
-        self.b_sub = ttk.Button(top, text="− Bớt luồng", command=lambda: app.change_workers(-1))
-        self.b_sub.pack(side="left", padx=(0, 10))
-        ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=(0, 10))
-        ttk.Label(top, text="Chế độ đăng nhập:").pack(side="left")
-        ttk.Radiobutton(top, text="Thủ công", value="manual", variable=app.v_login_mode,
-                        command=lambda: app.set_login_mode("manual")).pack(side="left", padx=(6, 4))
-        ttk.Radiobutton(top, text="Tự động (TK + MK + OTP)", value="auto", variable=app.v_login_mode,
-                        command=lambda: app.set_login_mode("auto")).pack(side="left", padx=(2, 0))
-
-        # Hàng thư mục lưu phiên Chrome
-        pbar = ttk.Frame(self, padding=(8, 0, 8, 6))
-        pbar.pack(fill="x")
-        ttk.Label(pbar, text="Dữ liệu phiên Chrome:").pack(side="left")
-        e_prof = ttk.Entry(pbar, textvariable=app.v_profiles_show, state="readonly")
-        e_prof.pack(side="left", fill="x", expand=True, padx=(6, 4))
-        self.b_pdir = ttk.Button(pbar, text="Chọn thư mục…", command=app._pick_profiles_dir)
-        self.b_pdir.pack(side="left", padx=(0, 4))
-        ttk.Button(pbar, text="Mở thư mục", command=lambda: app.open_profiles_dir()).pack(side="left")
+        self.l_info = ttk.Label(top, text="", foreground=MUTED)
+        self.l_info.pack(side="left", fill="x", expand=True)
+        b_tab = ttk.Button(top, text="Đổi ở tab «Luồng & đăng nhập»…", command=self._goto_tab)
+        b_tab.pack(side="right")
+        _Tip.set(b_tab, "Số luồng, cách đăng nhập (Thủ công / Tự động) và thư mục phiên Chrome chỉ đổi ở tab "
+                        "«Luồng & đăng nhập» của cửa sổ chính – bảng này tự cập nhật theo.")
 
         # Khung chuyển đổi giữa Tự động và Thủ công
         self.mode_host = ttk.Frame(self)
@@ -810,12 +815,9 @@ class LoginDialog(tk.Toplevel):
         bot.pack(side="bottom", fill="x")
         ttk.Button(bot, text="Mở tất cả", command=self.open_all).pack(side="left")
         ttk.Button(bot, text="Kiểm tra tất cả", command=self.check_all).pack(side="left", padx=4)
-        ttk.Button(bot, text="Đóng tất cả Chrome", command=lambda: app.close_chrome_many(list(self.labels))).pack(
-            side="left", padx=4)
-        ttk.Button(bot, text="Ẩn tất cả", command=lambda: app.hide_show_many(list(self.labels), True)).pack(
-            side="left", padx=4)
-        ttk.Button(bot, text="Hiện tất cả", command=lambda: app.hide_show_many(list(self.labels), False)).pack(
-            side="left", padx=4)
+        # Ẩn / Hiện / Đóng Chrome, mở thư mục wN, xếp cửa sổ: chỉ ở tab «Luồng & đăng nhập» (từ v44)
+        ttk.Label(bot, text="Ẩn / hiện / đóng Chrome, xếp cửa sổ: tab «Luồng & đăng nhập»",
+                  foreground=MUTED).pack(side="left", padx=(10, 0))
         ttk.Button(bot, text="Đóng bảng", command=self.destroy).pack(side="right")
 
         # Danh sách luồng (tự dựng lại khi + Thêm / − Bớt luồng)
@@ -883,17 +885,32 @@ class LoginDialog(tk.Toplevel):
             self._paint_counts()
         else:
             self.manual_frame.pack(fill="x")
+        self._paint_info()
+
+    def _paint_info(self) -> None:
+        """Dòng chỉ đọc «Số luồng · Đăng nhập · Phiên Chrome» (đổi ở tab «Luồng & đăng nhập»)."""
+        if not self.winfo_exists() or not hasattr(self, "l_info"):
+            return
+        s = self.app.settings
+        how = "Tự động (TK + MK + OTP)" if s.login_mode == "auto" else "Thủ công (tự gõ trong Chrome)"
+        self.l_info.configure(text=f"Số luồng: {s.workers}   ·   Đăng nhập: {how}   ·   "
+                                   f"Phiên Chrome: {_short(config.profiles_root(s), 38)}")
+
+    def _goto_tab(self) -> None:
+        """Đưa cửa sổ chính về tab «Luồng & đăng nhập» – nơi duy nhất đổi số luồng / cách đăng nhập / thư mục phiên."""
+        app = self.app
+        tab = getattr(app, "tab_workers", None)
+        if tab is not None:
+            app.nb.select(tab)
+        app.lift()
+        app.focus_force()
 
     def rebuild_rows(self) -> None:
         if not self.winfo_exists():
             return
         app = self.app
         nw = app.settings.workers
-        running = app._running()
-        self.sp_w.state(["disabled"] if running else ["!disabled"])
-        self.b_add.state(["disabled"] if running or nw >= config.MAX_WORKERS else ["!disabled"])
-        self.b_sub.state(["disabled"] if running or nw <= 1 else ["!disabled"])
-        self.b_pdir.state(["disabled"] if running else ["!disabled"])
+        self._paint_info()
         if self.target_ns:
             self.target_ns = [n for n in self.target_ns if 1 <= n <= nw] or None
             scope = f" ({len(self.target_ns)} luồng đã chọn)" if self.target_ns else " – mọi luồng"
@@ -924,9 +941,6 @@ class LoginDialog(tk.Toplevel):
             b.grid(row=n, column=4)
             ttk.Button(b, text="Mở Chrome", command=lambda n=n: self.open(n)).pack(side="left", padx=2)
             ttk.Button(b, text="Kiểm tra", command=lambda n=n: self.check(n)).pack(side="left", padx=2)
-            ttk.Button(b, text="Ẩn", width=5, command=lambda n=n: self.app.hide_show(n, True)).pack(side="left", padx=2)
-            ttk.Button(b, text="Hiện", width=5, command=lambda n=n: self.app.hide_show(n, False)).pack(side="left", padx=2)
-            ttk.Button(b, text="TM", width=4, command=lambda n=n: self.app.open_profiles_dir(n)).pack(side="left", padx=2)
         self._paint_counts()
 
     def step1(self) -> None:
@@ -1550,6 +1564,26 @@ def _strip_tb(text: str) -> str:
     return _TB_PREFIX.sub("", text or "")
 
 
+def _files_missing(h: HoSo) -> list[str]:
+    """Nhãn file còn thiếu của TB theo đúng luật Bắc Lũng mà app dùng khi chạy (parsing.chon_file: Đơn đăng ký +
+    Thông báo từng thửa; Giấy tờ không bắt buộc) – v44 thay cho kiểu Việt Yên «đủ DDK + TBXN»."""
+    try:
+        return list(P.chon_file(h.files, h.thua).get("thieu") or [])
+    except Exception:                       # dữ liệu dở (thửa thiếu khoá…) – coi như chưa đủ
+        return ["?"]
+
+
+def _files_ok(h: HoSo) -> bool:
+    """TB đủ file và không có lỗi file chặn (P…: đường dẫn dài, không thấy file, nhầm số biên nhận…)."""
+    return not _files_missing(h) and not any(i.code.startswith("P") and i.level == BLOCK for i in h.issues)
+
+
+def _preview_full(files: list[dict]) -> bool:
+    """Xem trước thư mục khi chưa nạp Excel (chưa biết thửa): có Đơn đăng ký và ít nhất 1 Thông báo (TBT / TBXN)."""
+    kinds = {f.get("kind") for f in files}
+    return "DDK" in kinds and bool(kinds & {"TBT", "TBXN"})
+
+
 # Ô «Trạng thái» của TB (như tiện ích): app tự ghi khi chạy, người dùng sửa khi đã làm tay trên VBDLIS
 STATUS_OPTS = [("chua", "○ Chưa làm"), ("tn", "○ Đã tiếp nhận (còn Nhập đơn)"),
                ("ld", "◐ Đã chuyển LĐ (còn 5 tác vụ)"), ("xong", "✓ Xong (đã trả kết quả)"),
@@ -1584,7 +1618,7 @@ class App(tk.Tk):
         super().__init__()
         self.logfile = _setup_logging()
         self.settings = config.load_settings()
-        self.title("VBDLIS Tự Động – nhập hồ sơ đất từ Excel")
+        self.title("VBDLIS Tự Động – Bắc Lũng")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         w, h = min(1600, sw - 40), min(950, sh - 90)
         self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
@@ -1676,6 +1710,9 @@ class App(tk.Tk):
             ("Box.indicator", {"side": "left", "sticky": ""}),
             ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
                 ("Checkbutton.label", {"sticky": "nswe"})]})]})])
+        st.configure("Dim.TCheckbutton", foreground="#8a8a8a")   # v44: ô «3.» mờ khi chưa gán thư mục Thông báo
+        st.configure("Flash.TLabelframe", background=BG, bordercolor=BLUE)   # v44: bấm 1 bước → nháy hộp tương ứng
+        st.configure("Flash.TLabelframe.Label", background=BG, foreground=BLUE, font=(F, 9, "bold"))
         st.layout("Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
             ("Treeitem.image", {"side": "left", "sticky": ""}),
             ("Treeitem.focus", {"side": "left", "sticky": "", "children": [
@@ -1684,14 +1721,20 @@ class App(tk.Tk):
     def _build(self):
         self._build_menu()
         self._build_status()
+        # v44: thanh 4 bước «1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả» + «Tiếp theo» nằm ngang đầu cửa sổ
+        # (kiểu trình cài đặt Windows) – luôn thấy, không chiếm chỗ của khung bên phải
+        head = ttk.Frame(self)
+        head.pack(fill="x", padx=6, pady=(6, 0))
+        self._build_stepper(head)
         self.pw = ttk.PanedWindow(self, orient="vertical")
-        self.pw.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        self.pw.pack(fill="both", expand=True, padx=6, pady=(4, 0))
         self.top, self.mid, self.bot = ttk.Frame(self.pw), ttk.Frame(self.pw), ttk.Frame(self.pw)
         self.pw.add(self.top, weight=5)
         self.pw.add(self.mid, weight=3)
         self.pw.add(self.bot, weight=2)
         self._build_top(self.top)
         self._build_mid(self.mid)
+        self.b_collapse.pack_forget()   # v44: bỏ nút «▲ Thu gọn trên» (kéo thanh chia để thu gọn) – giữ nút & hàm
         self._build_bot(self.bot)
 
     def _init_sashes(self):
@@ -1703,6 +1746,7 @@ class App(tk.Tk):
         self.pw.sashpos(1, int(h * 0.79))
 
     def _toggle_top(self):
+        """Không dùng từ v44 (nút «▲ Thu gọn trên» đã ẩn khỏi giao diện) – giữ lại."""
         if self._top_sash is None:
             self._top_sash = self.pw.sashpos(0)
             self.pw.sashpos(0, 0)
@@ -1731,7 +1775,7 @@ class App(tk.Tk):
         m = tk.Menu(self)
         f = tk.Menu(m, tearoff=0)
         f.add_command(label="Chọn file Excel…", accelerator="Ctrl+O", command=self._load)
-        f.add_command(label="Chọn thư mục TB (file ký số)…", command=self._pick_dir)
+        f.add_command(label="Chọn thư mục Thông báo (file ký số)…", command=self._pick_dir)
         f.add_command(label="Kiểm tra / Nạp lại", command=self._reload)
         f.add_separator()
         f.add_command(label="Sửa dữ liệu (thêm / sửa / xoá, nạp thêm CSV)…", accelerator="Ctrl+E",
@@ -1761,10 +1805,16 @@ class App(tk.Tk):
         v = tk.Menu(m, tearoff=0)
         v.add_command(label="Nhật ký chạy", command=self._open_log)
         v.add_command(label="Chi tiết TB…", accelerator="Enter", command=self._open_detail)
-        v.add_command(label="Đăng nhập từng luồng…", command=self._open_login)
+        v.add_command(label="Đăng nhập…", command=self._open_login)
+        v.add_command(label="Luồng & đăng nhập", command=lambda: self.nb.select(self.tab_workers))
         v.add_separator()
         v.add_command(label="Cài đặt", command=self._open_settings)
         m.add_cascade(label="Xem", menu=v)
+        # Nâng cao: việc hiếm dùng – để khỏi rối các bước chính ① Cài đặt → ② Dữ liệu → ③ Chạy → ④ Kết quả
+        a = tk.Menu(m, tearoff=0)
+        a.add_command(label="Dùng hồ sơ Chrome có sẵn cho 1 luồng…", command=self.import_profile_ui)
+        a.add_command(label="Cầu dao lỗi liên tiếp (W-5TB-LIEN)…", command=self._show_breaker)
+        m.add_cascade(label="Nâng cao", menu=a)
         self.configure(menu=m)
         self.bind_all("<Control-o>", lambda e: self._load())
         self.bind_all("<Control-e>", lambda e: self.open_editor())
@@ -1787,12 +1837,34 @@ class App(tk.Tk):
         wrap.pack(side="right", fill="y", padx=(6, 0))
         self.side_fixed = ttk.Frame(wrap)
         self.side_fixed.pack(side="bottom", fill="x")
+        # thanh 4 bước (1. Cài đặt → 2. Dữ liệu → 3. Chạy → 4. Kết quả) dựng ở _build, ngang đầu cửa sổ
         self.side = ScrollFrame(wrap, width=px(292))
         self.side.pack(side="top", fill="both", expand=True)
         self.nb = ttk.Notebook(p)
         self.nb.pack(side="left", fill="both", expand=True)
         self._build_tab_overview()
         self._build_tab_workers()
+        # v44: bỏ 3 tab Biên nhận / Chủ sử dụng / Thửa đất khỏi Notebook (cùng nội dung đã có ở «Chi tiết TB…» và
+        # «Sửa dữ liệu») – giữ hàm dựng _data_tab / _fill_bn / _fill_chu / _fill_thua, chỉ ngừng gọi
+        self.t_bn = self.t_chu = self.t_thua = None
+        self.t_gt = self._data_tab(
+            "Giấy tờ",
+            ["TB đủ Đơn + Thông báo", "TB thiếu file", "Đường dẫn dài (P03)", "Lỗi file"],
+            [("Số TB", 70), ("Loại hồ sơ quét", 160), ("Đường dẫn", 520), ("Kiểm tra", 200)], ("Đường dẫn",),
+            ["Giai đoạn 3 (Hoàn tất)", "Đã trả hồ sơ (✓)", "Cần kiểm tra tay (⚠)"], None, None,
+            top_builder=self._build_gt_dir_info)
+        self.t_gt["tv"].bind("<Double-1>", self._gt_double)
+        _Tip.set(self.t_gt["tv"], "Bấm đúp một dòng có đường dẫn hợp lệ để mở file PDF")
+        sf = ScrollFrame(self.nb)
+        self.settings_panel = SettingsPanel(sf.inner, self)
+        self.settings_panel.pack(fill="both", expand=True)
+        self.nb.add(sf, text="Cài đặt")
+        self.tab_settings = sf
+        self.nb.bind("<<NotebookTabChanged>>", lambda e: self._fill_tab())
+        self._build_side(self.side.inner)
+
+    def _build_top_v43_tabs(self):
+        """Không dùng từ v44 – giữ lại: 3 tab dữ liệu Biên nhận / Chủ sử dụng / Thửa đất của bản trước."""
         self.t_bn = self._data_tab(
             "Biên nhận",
             ["Quy trình", "Hợp lệ SBN", "Trùng SBN (T06)", "Đã tiếp nhận (○)"],
@@ -1813,21 +1885,46 @@ class App(tk.Tk):
             [("Số TB", 70), ("Tờ.Thửa", 90), ("Diện tích", 90), ("MĐSD gốc", 100), ("MĐSD điền", 100),
              ("Thời hạn", 100), ("Nguồn gốc", 380)], ("Nguồn gốc",),
             ["Cảnh báo", "Tự chuẩn hóa", "Lỗi cứng"], None, None)
-        self.t_gt = self._data_tab(
-            "Giấy tờ",
-            ["TB đủ DDK + TBXN", "Thiếu DDK / TBXN", "Đường dẫn dài (P03)", "Lỗi file"],
-            [("Số TB", 70), ("Loại hồ sơ quét", 160), ("Đường dẫn", 520), ("Kiểm tra", 200)], ("Đường dẫn",),
-            ["Giai đoạn C (Hoàn tất)", "Đã trả hồ sơ (✓)", "Cần kiểm tra tay (⚠)"], None, None,
-            top_builder=self._build_gt_dir_bar)
-        self.t_gt["tv"].bind("<Double-1>", self._gt_double)
-        _Tip.set(self.t_gt["tv"], "Bấm đúp một dòng có đường dẫn hợp lệ để mở file PDF")
-        sf = ScrollFrame(self.nb)
-        self.settings_panel = SettingsPanel(sf.inner, self)
-        self.settings_panel.pack(fill="both", expand=True)
-        self.nb.add(sf, text="Cài đặt")
-        self.tab_settings = sf
-        self.nb.bind("<<NotebookTabChanged>>", lambda e: self._fill_tab())
-        self._build_side(self.side.inner)
+
+    # 4 bước cố định (kiểu trình cài đặt Windows): khoá, nhãn, nơi làm bước đó
+    STEPPER = (("cai", "1. Cài đặt"), ("du", "2. Dữ liệu"), ("chay", "3. Chạy"), ("kq", "4. Kết quả"))
+
+    def _build_stepper(self, parent) -> None:
+        """Thanh bước «1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả» ngang đầu cửa sổ: tô màu theo trạng thái
+        thật (xanh = xong, cam = cần xem, đỏ = chặn, xanh dương = việc tiếp theo, xám = chưa tới); bấm 1 bước để tới
+        đúng chỗ làm bước đó. Dòng bên phải nói việc nên làm tiếp."""
+        bar = tk.Frame(parent, bg=BG)
+        bar.pack(side="left")
+        self.steps_lbl: dict[str, tk.Label] = {}
+        tips = {"cai": "Bước 1 – tab «Cài đặt» (ít đổi) và tab «Luồng & đăng nhập» (số luồng, đăng nhập Chrome)",
+                "du": "Bước 2 – hộp «2. Dữ liệu»: chọn file Excel, thư mục Thông báo (file ký số)",
+                "chay": "Bước 3 – hộp «3. Chạy»: chọn giai đoạn, Chạy thử / Ẩn Chrome rồi bấm ▶ Chạy (F5)",
+                "kq": "Bước 4 – hộp «4. Kết quả»: xuất file …_ketqua.xlsx, xem ảnh lỗi"}
+        for i, (key, text) in enumerate(self.STEPPER):
+            if i:
+                tk.Label(bar, text="›", font=(F, 11), bg=BG, fg=GRAY).pack(side="left", padx=px(3))
+            lb = tk.Label(bar, text=text, font=(F, 9), bg=SOFT[GRAY], fg=GRAY, width=12, padx=px(4), pady=px(3),
+                          cursor="hand2", highlightthickness=1, highlightbackground=LINE)
+            lb.pack(side="left")
+            lb.bind("<Button-1>", lambda _e, k=key: self._goto_step(k))
+            _Tip.set(lb, tips[key])
+            self.steps_lbl[key] = lb
+        self.l_step_next = tk.Label(parent, text="", font=(F, 9), bg=BG, fg=INK, anchor="w", justify="left",
+                                    wraplength=px(640), cursor="hand2")
+        self.l_step_next.pack(side="left", fill="x", expand=True, padx=(px(12), 0))
+        self.l_step_next.bind("<Button-1>", lambda _e: self._goto_next_step())
+        _Tip.set(self.l_step_next, "Bấm để tới đúng chỗ làm việc này (như nút «Tiếp theo» của trình cài đặt)")
+        self._stepper_cur = None
+        wrap_w = [px(640)]
+
+        def rewrap(e) -> None:              # xuống dòng theo bề ngang còn lại (câu dài không đẩy cửa sổ rộng ra)
+            w = e.width - px(4)
+            if w > px(120) and abs(w - wrap_w[0]) > 2:
+                wrap_w[0] = w
+                self.l_step_next.configure(wraplength=w)
+
+        self.l_step_next.bind("<Configure>", rewrap)
+        self._stepper_key = None
 
     def _cards(self, parent, titles):
         row = ttk.Frame(parent)
@@ -1902,10 +1999,27 @@ class App(tk.Tk):
             lambda: entry.winfo_exists() and entry.xview_moveto(1))))
         self.after_idle(_sync)
         _Tip.set(entry, "Đường dẫn thư mục gốc chứa các thư mục con «TB <số>» (sâu tối đa 3 tầng). "
-                        "Dán đường dẫn rồi bấm Enter hoặc «Tự lọc» để ghép file ký số DDK / TBXN.")
+                        "Dán đường dẫn rồi bấm Enter hoặc «Tự lọc» để ghép file ký số (Đơn đăng ký + Thông báo thửa).")
+
+    def _build_gt_dir_info(self, parent: ttk.Frame) -> None:
+        """Đầu tab «Giấy tờ»: chỉ HIỆN thư mục Thông báo đang dùng (một việc – một chỗ: chọn / đổi / bỏ thư mục ở
+        hộp «2. Dữ liệu» bên phải)."""
+        bar = ttk.Frame(parent)
+        bar.pack(fill="x", pady=(0, 4))
+        lb = ttk.Label(bar, textvariable=self.v_dir_hint, foreground=MUTED)
+        lb.pack(side="left")
+        self._dir_hint_labels.append(lb)
+        b_open = ttk.Button(bar, text="Mở thư mục", command=self._open_scan_dir)
+        b_open.pack(side="right")
+        _Tip.set(b_open, "Mở thư mục Thông báo đang dùng trong Windows Explorer")
+        self._dir_open_btns.append(b_open)
+        go = ttk.Label(bar, text="Chọn / đổi ở hộp «2. Dữ liệu» bên phải", foreground=BLUE, cursor="hand2")
+        go.pack(side="right", padx=(0, 8))
+        go.bind("<Button-1>", lambda _e: self._goto_step("du"))
 
     def _build_gt_dir_bar(self, parent: ttk.Frame) -> None:
-        """Thanh chọn / dán đường dẫn thư mục TB ở đầu tab «Giấy tờ» để tự lọc file ký số."""
+        """Không dùng từ v44 (thư mục Thông báo chỉ chọn ở hộp «2. Dữ liệu») – giữ lại.
+        Thanh chọn / dán đường dẫn thư mục TB ở đầu tab «Giấy tờ» để tự lọc file ký số."""
         wrap = ttk.Frame(parent)
         wrap.pack(fill="x", pady=(0, 4))
         bar = ttk.Frame(wrap)
@@ -1944,6 +2058,7 @@ class App(tk.Tk):
 
     def _build_tab_overview(self):
         t = self._tab("Tổng quan")
+        self.tab_ov = t
         self.c_ov = self._cards(t, ["Tổng số TB", "Đạt chuẩn (chạy được)", "Bỏ qua (lỗi Excel)", "Đã xong (✓)"])
         tv = self._table(t, [("Luồng", 60), ("Cổng debug", 90), ("Tài khoản VBDLIS", 170), ("Số tab", 60),
                              ("TB đang làm", 90), ("Trạng thái luồng", 420)], ("Trạng thái luồng",), height=3)
@@ -1957,20 +2072,25 @@ class App(tk.Tk):
                                      "Cầu dao lỗi liên tiếp"])
         _Tip.set(self.c_ov2[3].master, f"Số TB lỗi liền nhau nhiều nhất trong các luồng lượt này – "
                                        f"tới {catalog.CIRCUIT_BREAKER} thì luồng đó tự dừng (W-5TB-LIEN)")
+        lf = self.c_ov2[3].master        # v44: ô «Cầu dao lỗi liên tiếp» chuyển vào menu Nâng cao (vẫn tính, chỉ ẩn)
+        lf.grid_remove()
+        lf.master.columnconfigure(3, weight=0, uniform="")
         self.tv_ov = self._table(t, [("Mã", 60), ("Mức", 110), ("Số TB", 70), ("Vị trí", 110),
                                      ("Nội dung kiểm tra dữ liệu (§5)", 520)], ("Nội dung kiểm tra dữ liệu (§5)",),
                                  height=4)
         _Tip.set(tv, "Bấm đúp một luồng để ẩn/hiện cửa sổ Chrome · chuột phải: mở Chrome, kiểm phiên · "
-                     "xem đủ mọi luồng ở tab «Luồng»")
+                     "xem đủ mọi luồng ở tab «Luồng & đăng nhập»")
 
     W_COLS = [("Luồng", 50), ("Cổng", 52), ("Hồ sơ Chrome", 104), ("Tài khoản", 120), ("Cửa sổ", 64),
               ("Số tab", 50), ("TB đang làm", 84), ("Bước đang làm", 230), ("Bắt đầu TB", 72), ("Đã làm", 52),
               ("Lỗi", 40), ("Ghi chú", 240)]
 
     def _build_tab_workers(self):
-        """Tab «Luồng»: thêm/bớt luồng, chọn chế độ đăng nhập (Thủ công / Tự động), xem/đổi nơi lưu
-        dữ liệu phiên Chrome và theo dõi từng luồng trực tiếp."""
-        t = self._tab("Luồng")
+        """Tab «Luồng & đăng nhập» (bước 1): NƠI DUY NHẤT đổi số luồng, cách đăng nhập (Thủ công / Tự động) và
+        thư mục lưu phiên Chrome; mở / kiểm / ẩn / hiện / đóng / xếp cửa sổ Chrome và theo dõi từng luồng trực tiếp.
+        Các nút hàng 2 áp cho luồng đang chọn trong bảng (chưa chọn dòng nào = mọi luồng)."""
+        t = self._tab("Luồng & đăng nhập")
+        self.tab_workers = t
 
         # Hàng 1: số luồng (+ / -) + chế độ đăng nhập (Thủ công / Tự động)
         bar0 = ttk.Frame(t)
@@ -2001,18 +2121,24 @@ class App(tk.Tk):
         _Tip.set(r_aut, "Tự động đăng nhập: gõ tài khoản, mật khẩu và mã OTP 1 lần – app tự điền cho các luồng")
         self.b_w_login = ttk.Button(bar0, text="Mở Chrome đăng nhập", style="Run.TButton", command=self._w_primary_login)
         self.b_w_login.pack(side="left", padx=(0, 4))
-        ttk.Button(bar0, text="Bảng đăng nhập…", command=self._open_login).pack(side="left", padx=(0, 4))
+        # v44: bỏ nút «Bảng đăng nhập…» ở đây – trùng nút «Đăng nhập…» ở hộp «1. Đăng nhập» (khung bên phải)
 
-        # Hàng 2: điều khiển Chrome & xếp cửa sổ
+        # Hàng 2: điều khiển Chrome & xếp cửa sổ – áp cho luồng đang chọn, chưa chọn = mọi luồng
+        # (v44: gộp 6 nút «Mở tất cả / Mở đã chọn / Đóng đã chọn / Kiểm phiên tất cả / Ẩn tất cả / Hiện tất cả»;
+        #  mở Chrome = nút «Mở Chrome đăng nhập» ở hàng 1)
         bar = ttk.Frame(t)
         bar.pack(fill="x", pady=(0, 4))
-        for text, cmd in (("Mở tất cả Chrome", self._open_all_chrome),
-                          ("Mở đã chọn", lambda: self.open_chrome_many(self._sel_w())),
-                          ("Đóng đã chọn", lambda: self.close_chrome_many(self._sel_w())),
-                          ("Kiểm phiên tất cả", self._check_all),
-                          ("Ẩn tất cả", lambda: self.hide_show_many(self._all_w(), True)),
-                          ("Hiện tất cả", lambda: self.hide_show_many(self._all_w(), False))):
-            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
+        ttk.Label(bar, text="Luồng đang chọn (trống = tất cả):").pack(side="left", padx=(0, 4))
+        for text, cmd, tip in (
+                ("Kiểm phiên", self._check_sel, "Đọc tên tài khoản đang đăng nhập trên Chrome của từng luồng"),
+                ("Ẩn", lambda: self.hide_show_many(self._sel_or_all(), True), "Đưa cửa sổ Chrome ra ngoài màn hình"),
+                ("Hiện", lambda: self.hide_show_many(self._sel_or_all(), False), "Đưa cửa sổ Chrome về màn hình"),
+                ("Đóng Chrome", self._close_chrome_ui, "Đóng Chrome (phiên đăng nhập vẫn lưu trong hồ sơ wN)")):
+            b = ttk.Button(bar, text=text, command=cmd)
+            if len(text) <= 4:          # «Ẩn» / «Hiện»: nút gọn để cả hàng (kể cả ô «Hiện tiến độ…») vừa cửa sổ mặc định
+                b.configure(width=5)
+            b.pack(side="left", padx=(0, 4))
+            _Tip.set(b, tip + " – áp cho luồng đang chọn trong bảng (không chọn dòng nào = mọi luồng)")
         mb = ttk.Menubutton(bar, text="Xếp cửa sổ ▾")
         m = tk.Menu(mb, tearoff=0)
         m.add_command(label="Lưới kín màn hình", command=lambda: self.arrange("grid"))
@@ -2046,7 +2172,7 @@ class App(tk.Tk):
         self.b_prof_default.pack(side="left", padx=(0, 4))
         ttk.Button(pbar, text="Mở thư mục", command=lambda: self.open_profiles_dir()).pack(side="left")
         b_imp = ttk.Button(pbar, text="Dùng hồ sơ Chrome có sẵn…", command=self.import_profile_ui)
-        b_imp.pack(side="left", padx=(4, 0))
+        # v44: việc hiếm dùng → menu «Nâng cao ▸ Dùng hồ sơ Chrome có sẵn…» (nút giữ lại nhưng không hiện)
         _Tip.set(b_imp, "Chép 1 hồ sơ Chrome bạn đang dùng (vd «VBDLIS 2») sang hồ sơ của 1 luồng – chỉ đọc bản gốc")
         self._worker_ctrls.append(b_pdir)
         self._worker_ctrls.append(b_imp)
@@ -2078,6 +2204,27 @@ class App(tk.Tk):
                                 parent=self)
         return out
 
+    def _sel_or_all(self) -> list[int]:
+        """Luồng đang chọn ở bảng tab «Luồng & đăng nhập»; chưa chọn dòng nào = mọi luồng."""
+        sel = [int(i[1:]) for i in self.tv_wl.selection() if i.startswith("w") and i[1:].isdigit()]
+        return sel or self._all_w()
+
+    def _check_sel(self) -> None:
+        for n in self._sel_or_all():
+            self._paint_session(n, "other", "Đang kiểm…")
+            self.check_session(n)
+
+    def _close_chrome_ui(self) -> None:
+        sel = [int(i[1:]) for i in self.tv_wl.selection() if i.startswith("w") and i[1:].isdigit()]
+        if not sel:
+            if not messagebox.askyesno("Đóng Chrome", f"Chưa chọn luồng nào – đóng Chrome của cả "
+                                                      f"{self.settings.workers} luồng?\n\n(Dữ liệu phiên đăng nhập "
+                                                      "vẫn lưu trong hồ sơ Chrome của từng luồng.)",
+                                       parent=self):
+                return
+            sel = self._all_w()
+        self.close_chrome_many(sel)
+
     # ---- thanh bên
     def _side_box(self, parent, title):
         lf = ttk.LabelFrame(parent, text=title, padding=(6, 2, 6, 6))
@@ -2095,27 +2242,37 @@ class App(tk.Tk):
         return b1, b2
 
     def _build_side(self, p):
-        # Phiên đăng nhập
-        box = self._side_box(p, "Phiên đăng nhập")
+        """Khung bên phải đi theo 4 bước cố định (v44 – «một việc, một chỗ»):
+        1. Phiên đăng nhập: chỉ HIỆN trạng thái từng luồng + 1 nút «Đăng nhập…»; số luồng, cách đăng nhập, thư mục
+           phiên Chrome, Mở Chrome / Kiểm phiên chỉ ở tab «Luồng & đăng nhập» (bấm dòng chữ xanh để tới);
+        2. Dữ liệu: file Excel + thư mục Thông báo (file ký số) – nơi DUY NHẤT chọn thư mục này;
+        3. Chạy: 3 ô giai đoạn, Chạy thử, Ẩn Chrome, Chỉ chạy luồng – nơi DUY NHẤT có các ô này;
+        4. Kết quả: xuất …_ketqua.xlsx, ảnh lỗi. Nút ▶ Chạy / Tạm dừng / Dừng an toàn luôn hiện ở đáy khung.
+        Sau 4 hộp: «Hồ sơ đang chọn» (đi theo dòng đang chọn trong bảng, không phải 1 bước)."""
+        s = self.settings
+        # 1. Cài đặt · Phiên đăng nhập – chỉ trạng thái + 1 nút (không còn ô chọn / nút trùng tab «Luồng & đăng nhập»)
+        box = self.box_login = self._side_box(p, "1. Cài đặt · Phiên đăng nhập")
         self.sess_box = ttk.Frame(box)
         self.sess_box.pack(fill="x")
-        lm_row = ttk.Frame(box)
-        lm_row.pack(fill="x", pady=(4, 0))
-        ttk.Label(lm_row, text="Đăng nhập:").pack(side="left")
-        ttk.Radiobutton(lm_row, text="Thủ công", value="manual", variable=self.v_login_mode,
-                        command=lambda: self.set_login_mode("manual")).pack(side="left", padx=(4, 2))
-        ttk.Radiobutton(lm_row, text="Tự động", value="auto", variable=self.v_login_mode,
-                        command=lambda: self.set_login_mode("auto")).pack(side="left", padx=(4, 0))
-        self._two_buttons(box, ("Mở Chrome ĐN", self._open_all_chrome), ("Kiểm phiên", self._check_all))
-        self.b_side_login = ttk.Button(box, text="Mở bảng đăng nhập từng luồng…", command=self._open_login)
+        self.b_side_login = ttk.Button(box, text="Đăng nhập…", command=self._open_login)
         self.b_side_login.pack(fill="x", pady=(4, 0))
-        self.b_side_prof = ttk.Button(box, text="Mở thư mục phiên Chrome", command=lambda: self.open_profiles_dir())
-        self.b_side_prof.pack(fill="x", pady=(4, 0))
+        self.l_login_info = ttk.Label(box, text="", foreground=BLUE, cursor="hand2", wraplength=px(262),
+                                      justify="left")
+        self.l_login_info.pack(fill="x", pady=(3, 0))
+        self.l_login_info.bind("<Button-1>", lambda e: self.nb.select(self.tab_workers))
+        _Tip.set(self.l_login_info, "Số luồng, cách đăng nhập (Thủ công / Tự động), thư mục lưu phiên Chrome, "
+                                    "Mở Chrome, Kiểm phiên, Ẩn / Hiện, Xếp cửa sổ: chỉ ở tab «Luồng & đăng nhập» – "
+                                    "bấm để mở tab đó")
+        l_set = ttk.Label(box, text="Tài khoản, quy trình, Tự Kết ISO… → tab «Cài đặt»", foreground=BLUE,
+                          cursor="hand2", wraplength=px(262), justify="left")
+        l_set.pack(fill="x")
+        l_set.bind("<Button-1>", lambda e: self._open_settings())
+        _Tip.set(l_set, "Cài đặt ít đổi (tài khoản chuyên viên / lãnh đạo, quy trình, Tự Kết ISO, chế độ Mô phỏng / Thật…)")
         self._sync_login_mode_ui()
         self._build_session_labels()
 
-        # Dữ liệu
-        box = self._side_box(p, "Dữ liệu (.xlsx / CSV UTF-8)")
+        # 2. Dữ liệu – file Excel + thư mục Thông báo (nơi duy nhất chọn thư mục này)
+        box = self.box_data = self._side_box(p, "2. Dữ liệu (.xlsx / CSV UTF-8)")
         self.v_excel = tk.StringVar(value="(chưa chọn file)")
         e = ttk.Entry(box, textvariable=self.v_excel, state="readonly")
         e.pack(fill="x")
@@ -2132,10 +2289,12 @@ class App(tk.Tk):
         self.l_excel_hint = ttk.Label(box, textvariable=self.v_excel_hint, wraplength=px(262), justify="left")
         self.l_excel_hint.pack(fill="x", pady=(2, 0))
         ttk.Separator(box).pack(fill="x", pady=(6, 4))
-        ttk.Label(box, text="Thư mục TB (file ký số DDK / TBXN):").pack(anchor="w")
+        self.l_dir_title = ttk.Label(box, text="Thư mục Thông báo (file PDF / ký số từng TB) – cần cho Tiếp nhận TB "
+                                               "mới và giai đoạn 3:", wraplength=px(262), justify="left")
+        self.l_dir_title.pack(anchor="w")
         e_dir = ttk.Entry(box, textvariable=self.v_dir)
         e_dir.pack(fill="x", pady=(2, 0))
-        self._bind_dir_entry(e_dir, "Dán đường dẫn thư mục TB…")
+        self._bind_dir_entry(e_dir, "Dán đường dẫn thư mục Thông báo…")
         self.side_ctrls.append(e_dir)
         db = ttk.Frame(box)
         db.pack(fill="x", pady=(4, 0))
@@ -2146,9 +2305,10 @@ class App(tk.Tk):
         b_df.grid(row=0, column=1, sticky="we", padx=(4, 0))
         b_dc = ttk.Button(db, text="Bỏ", command=self._clear_dir)
         b_dc.grid(row=0, column=2, sticky="we", padx=(4, 0))
-        _Tip.set(b_dp, "Chọn thư mục chứa các thư mục «TB <số>» có file ký số DDK / TBXN")
-        _Tip.set(b_df, "Quét lại thư mục TB và tự lọc ghép file DDK + TBXN vào từng TB")
-        _Tip.set(b_dc, "Bỏ gán thư mục TB (tắt giai đoạn C)")
+        _Tip.set(b_dp, "Chọn thư mục chứa các thư mục «TB <số>» có file ký số (Đơn đăng ký + Thông báo thửa) – "
+                       "chọn xong, ô «3. Hoàn tất & trả hồ sơ» ở hộp «3. Chạy» tự bật")
+        _Tip.set(b_df, "Quét lại thư mục và tự lọc ghép file Đơn đăng ký + Thông báo thửa vào từng TB")
+        _Tip.set(b_dc, "Bỏ gán thư mục Thông báo (tắt giai đoạn 3)")
         self.side_ctrls += [b_dp, b_df]
         self._dir_clear_btns.append(b_dc)
         self.l_side_dir_hint = ttk.Label(box, textvariable=self.v_dir_hint, wraplength=px(262), justify="left")
@@ -2159,7 +2319,81 @@ class App(tk.Tk):
         _Tip.set(b1, "Tạo file Excel mẫu (dữ liệu giả) đúng các cột app đọc")
         _Tip.set(self.b_exp_iss, "Xuất toàn bộ lỗi / cảnh báo kiểm tra dữ liệu ra file …_loi_<giờ>.xlsx để sửa Excel")
 
-        # Hồ sơ đang chọn – trạng thái từng TB như tiện ích (app tự xác định công đoạn theo trạng thái này)
+        # 3. Chạy – nơi DUY NHẤT chọn giai đoạn, Chạy thử, Ẩn Chrome, Chỉ chạy luồng
+        box = self.box_run = self._side_box(p, "3. Chạy")
+        self.side_bv = {k: tk.BooleanVar(value=getattr(s, k)) for k in ("dry_run", "hide_chrome")}
+        self.v_stage_a = tk.BooleanVar(value=bool(s.stage_a))     # người dùng chọn, lưu vào cài đặt (mặc định bật)
+        self.v_stage_b = tk.BooleanVar(value=bool(s.stage_b))
+        self.v_stage_c = tk.BooleanVar(value=bool(s.scan_dir))    # ô 3 bật ⇔ đã gán thư mục Thông báo
+        ttk.Label(box, text="Giai đoạn sẽ làm (TB nào xong phần nào thì tự bỏ phần đó):", wraplength=px(262),
+                  justify="left").pack(anchor="w")
+        self.cb_stage_a = ttk.Checkbutton(box, text="1. Tiếp nhận", variable=self.v_stage_a,
+                                          command=self._stage_changed)
+        self.cb_stage_b = ttk.Checkbutton(box, text="2. Nhập đơn", variable=self.v_stage_b,
+                                          command=self._stage_changed)
+        self.cb_stage_c = ttk.Checkbutton(box, text="3. Hoàn tất & trả hồ sơ", variable=self.v_stage_c,
+                                          command=self._toggle_c)
+        for cb in (self.cb_stage_a, self.cb_stage_b, self.cb_stage_c):
+            cb.pack(anchor="w", padx=(px(6), 0), pady=(2, 0))
+        _Tip.set(self.cb_stage_a, "Tiếp nhận hồ sơ trên VBDLIS (cấp số biên nhận). TB đã tiếp nhận (○ / có số biên "
+                                  "nhận) thì tự bỏ qua bước này.")
+        _Tip.set(self.cb_stage_b, "Nhập đơn đăng ký (chủ, thửa) rồi chuyển Lãnh đạo – TB dừng ở ◐ chờ ký, lượt chạy "
+                                  "sau mới làm giai đoạn 3.")
+        _Tip.set(self.cb_stage_c, "5 tác vụ → Kết ISO → Trả kết quả cho TB ◐ (đã chuyển Lãnh đạo). Cần thư mục "
+                                  "Thông báo (Đơn đăng ký + Thông báo thửa ký số): chưa có thì bấm ô này để chọn; bỏ tích = bỏ gán "
+                                  "thư mục.")
+        self.side_ctrls += [self.cb_stage_a, self.cb_stage_b, self.cb_stage_c]
+        self.l_stage_hint = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_stage_hint.pack(fill="x", pady=(1, 0))
+        ttk.Separator(box).pack(fill="x", pady=(5, 4))
+        ck = ttk.Frame(box)
+        ck.pack(fill="x")
+        w_dry = ttk.Checkbutton(ck, text="Chạy thử", variable=self.side_bv["dry_run"], command=self._side_changed)
+        w_dry.pack(side="left")
+        w_hide = ttk.Checkbutton(ck, text="Ẩn Chrome", variable=self.side_bv["hide_chrome"],
+                                 command=self._side_changed)
+        w_hide.pack(side="left", padx=(12, 0))
+        _Tip.set(w_dry, "Dừng ngay trước nút ⚠ đầu tiên (Lưu / Thực thi) – không bấm thật. "
+                        "Bỏ tích = chạy thật (app hỏi lại trước khi chạy).")
+        _Tip.set(w_hide, "Đưa cửa sổ Chrome ra ngoài màn hình khi chạy")
+        self.side_ctrls += [w_dry, w_hide]
+        wr = ttk.Frame(box)
+        wr.pack(fill="x", pady=(4, 0))
+        ttk.Label(wr, text="Chỉ chạy luồng").pack(side="left")
+        en = ttk.Entry(wr, width=8, textvariable=self.v_chi_luong)
+        en.pack(side="left", padx=(4, 0))
+        ttk.Label(wr, text="(trống = mọi luồng)", foreground=MUTED).pack(side="left", padx=(4, 0))
+        en.bind("<Return>", lambda e: self._side_changed())
+        en.bind("<FocusOut>", lambda e: self._side_changed())
+        self.side_ctrls.append(en)
+        _Tip.set(en, "Ghi số luồng sẽ chạy, vd 2 (chỉ L2), 2,3 hoặc 2-4. Để trống = chạy mọi luồng "
+                     "(số luồng đổi ở tab «Luồng & đăng nhập»).")
+        self.l_auto = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_auto.pack(fill="x", pady=(4, 0))
+        _Tip.set(self.l_auto, "Kế hoạch lượt chạy tới theo các ô giai đoạn đã tích và trạng thái từng TB "
+                              "(○ chưa làm → Tiếp nhận → Nhập đơn → chuyển LĐ; ◐ → giai đoạn 3 → Trả kết quả). "
+                              "Vừa chuyển LĐ thì dừng ở ◐ chờ ký, lượt sau mới làm giai đoạn 3.")
+
+        # Điều khiển – luôn hiện ở đáy khung bên phải
+        box = self._side_box(self.side_fixed, "Điều khiển")
+        box.pack_configure(pady=(4, 0))
+        self.b_run = ttk.Button(box, text="▶ Chạy", style="Run.TButton", command=self._run_click)
+        self.b_run.pack(fill="x")
+        self.b_pause, self.b_stop = self._two_buttons(box, ("‖ Tạm dừng", self._pause), ("■ Dừng an toàn", self._stop))
+        self.pb = ttk.Progressbar(box, mode="determinate")
+        self.pb.pack(fill="x", pady=(6, 0))
+        self.l_prog = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_prog.pack(fill="x", pady=(2, 0))
+
+        # 4. Kết quả
+        box = self.box_result = self._side_box(p, "4. Kết quả")
+        self.b_export, b_shot = self._two_buttons(box, ("Xuất …_ketqua", self._export), ("Ảnh lỗi", self._open_shots))
+        self.b_export.master.pack_configure(pady=0)
+        _Tip.set(self.b_export, "Xuất file …_ketqua.xlsx (trạng thái, số biên nhận, lỗi từng TB)")
+        _Tip.set(b_shot, "Mở thư mục ảnh chụp lỗi")
+
+        # Hồ sơ đang chọn – trạng thái từng TB như tiện ích (mỗi TB tự bỏ phần đã xong theo trạng thái này).
+        # v44: đặt sau hộp 4 để 4 bước 1 → 2 → 3 → 4 liền nhau; hộp này đi theo dòng đang chọn trong bảng.
         box = self._side_box(p, "Hồ sơ đang chọn")
         nav = ttk.Frame(box)
         nav.pack(fill="x")
@@ -2184,69 +2418,12 @@ class App(tk.Tk):
         b_todo, b_det = self._two_buttons(box, ("→ TB chưa xong", self._goto_todo), ("Chi tiết…", self._open_detail))
         _Tip.set(b_todo, "Nhảy tới TB kế tiếp còn việc (chưa chạy / dở dang) trong bảng đang lọc")
 
-        # Chạy – không còn ô chọn giai đoạn: app tự xác định công đoạn theo trạng thái từng TB
-        box = self._side_box(p, "Chạy")
-        s = self.settings
-        self.side_bv = {k: tk.BooleanVar(value=getattr(s, k)) for k in ("dry_run", "hide_chrome")}
-        self.v_stage_c = tk.BooleanVar(value=bool(s.scan_dir))   # 5 tác vụ bật khi đã gán thư mục TB (chỉ để hiện)
-        ck = ttk.Frame(box)
-        ck.pack(fill="x")
-        w_dry = ttk.Checkbutton(ck, text="Chạy thử", variable=self.side_bv["dry_run"], command=self._side_changed)
-        w_dry.pack(side="left")
-        w_hide = ttk.Checkbutton(ck, text="Chạy ẩn", variable=self.side_bv["hide_chrome"], command=self._side_changed)
-        w_hide.pack(side="left", padx=(12, 0))
-        _Tip.set(w_dry, "Dừng ngay trước nút ⚠ đầu tiên (Lưu / Thực thi) – không bấm thật")
-        _Tip.set(w_hide, "Đưa cửa sổ Chrome ra ngoài màn hình khi chạy")
-        self.side_ctrls += [w_dry, w_hide]
-        wr = ttk.Frame(box)
-        wr.pack(fill="x", pady=(4, 0))
-        ttk.Label(wr, text="Số luồng").pack(side="left")
-        sp = ttk.Spinbox(wr, from_=1, to=config.MAX_WORKERS, width=4, textvariable=self.v_workers,
-                         command=self._side_changed)
-        sp.pack(side="left", padx=(4, 0))
-        sp.bind("<Return>", lambda e: self._side_changed())
-        sp.bind("<FocusOut>", lambda e: self._side_changed())
-        self.side_ctrls.append(sp)
-        cl = wr
-        en = ttk.Entry(cl, width=8, textvariable=self.v_chi_luong)
-        en.pack(side="right")
-        ttk.Label(cl, text="Chỉ luồng").pack(side="right", padx=(0, 4))
-        en.bind("<Return>", lambda e: self._side_changed())
-        en.bind("<FocusOut>", lambda e: self._side_changed())
-        self.side_ctrls.append(en)
-        _Tip.set(en, "Ghi số luồng sẽ chạy, vd 2 (chỉ L2), 2,3 hoặc 2-4. Để trống = chạy mọi luồng từ L1 tới Số luồng.")
-        _Tip.set(sp, f"Tối đa {config.MAX_WORKERS} luồng. Mỗi luồng = 1 Chrome riêng (khoảng 300–500 MB RAM), "
-                     "đăng nhập một lần cho từng luồng – dùng «Tự đăng nhập tất cả» để điền hộ hàng loạt.")
-        self.l_auto = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
-        self.l_auto.pack(fill="x", pady=(4, 0))
-        _Tip.set(self.l_auto, "Không còn ô chọn giai đoạn: mỗi TB chạy tiếp đúng phần còn lại theo trạng thái "
-                              "(○ chưa làm → Tiếp nhận + Nhập đơn → chuyển LĐ; ◐ → 5 tác vụ → Trả kết quả). "
-                              "Vừa chuyển LĐ thì dừng ở ◐ chờ ký, lượt sau làm 5 tác vụ.")
-
-        # Điều khiển
-        box = self._side_box(self.side_fixed, "Điều khiển")
-        box.pack_configure(pady=(4, 0))
-        self.b_run = ttk.Button(box, text="▶ Chạy", style="Run.TButton", command=self._run_click)
-        self.b_run.pack(fill="x")
-        self.b_pause, self.b_stop = self._two_buttons(box, ("‖ Tạm dừng", self._pause), ("■ Dừng an toàn", self._stop))
-        self.pb = ttk.Progressbar(box, mode="determinate")
-        self.pb.pack(fill="x", pady=(6, 0))
-        self.l_prog = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
-        self.l_prog.pack(fill="x", pady=(2, 0))
-
-        # Xuất kết quả
-        box = self._side_box(p, "Xuất kết quả")
-        self.b_export, b_shot = self._two_buttons(box, ("Xuất …_ketqua", self._export), ("Ảnh lỗi", self._open_shots))
-        self.b_export.master.pack_configure(pady=0)
-        _Tip.set(self.b_export, "Xuất file …_ketqua.xlsx (trạng thái, số biên nhận, lỗi từng TB)")
-        _Tip.set(b_shot, "Mở thư mục ảnh chụp lỗi")
-
     def _build_session_labels(self):
         for w in self.sess_box.winfo_children():
             w.destroy()
         self.sess_lbl: dict[int, ttk.Label] = {}
         self.sess_sum = None
-        if self.settings.workers > 6:          # 20+ luồng: 1 dòng tóm tắt + các luồng có vấn đề, chi tiết ở tab «Luồng»
+        if self.settings.workers > 6:          # nhiều luồng: 1 dòng tóm tắt + các luồng có vấn đề, chi tiết ở tab «Luồng & đăng nhập»
             self.sess_sum = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left")
             self.sess_sum.pack(anchor="w")
             self.sess_bad = ttk.Label(self.sess_box, text="", cursor="hand2", wraplength=px(262), justify="left",
@@ -2254,7 +2431,7 @@ class App(tk.Tk):
             self.sess_bad.pack(anchor="w")
             for lb in (self.sess_sum, self.sess_bad):
                 lb.bind("<Button-1>", lambda e: self._open_login())
-            _Tip.set(self.sess_sum, "Bấm để mở bảng đăng nhập từng luồng · xem từng luồng ở tab «Luồng»")
+            _Tip.set(self.sess_sum, "Bấm để mở bảng đăng nhập từng luồng · xem từng luồng ở tab «Luồng & đăng nhập»")
             self._paint_sess_summary()
             return
         for n in range(1, self.settings.workers + 1):
@@ -2428,6 +2605,8 @@ class App(tk.Tk):
                                        filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("Tất cả", "*.*")])
         if p:
             self.load_file(p)
+            if self.ds:                   # v44: cuộn khung bên phải tới bước tiếp (thường là hộp «3. Chạy»)
+                self._goto_next_step(side_only=True)
 
     def _reload(self):
         if self.ds and not self._running():
@@ -2477,7 +2656,10 @@ class App(tk.Tk):
         d = filedialog.askdirectory(title="Chọn thư mục TB chứa file ký số (các thư mục con «TB <số>»)",
                                     initialdir=cur if cur and os.path.isdir(cur) else None)
         if d:
-            return self.set_scan_dir(d, force=True, warn_invalid=True)
+            ok = self.set_scan_dir(d, force=True, warn_invalid=True)
+            if ok:                        # v44: gán xong → cuộn khung bên phải tới bước tiếp
+                self._goto_next_step(side_only=True)
+            return ok
         return False
 
     def _clear_dir(self):
@@ -2507,6 +2689,7 @@ class App(tk.Tk):
         s = self.settings
         self.v_dir.set(s.scan_dir or "")
         self.v_stage_c.set(bool(s.scan_dir))
+        self._auto_stages()               # v44: stage_c theo thư mục ngay (kể cả khi chưa nạp Excel) rồi mới lưu
         try:
             config.save_settings(s)
         except OSError:
@@ -2518,13 +2701,13 @@ class App(tk.Tk):
                                    f"{self.scan_info.get('dirs', 0)} thư mục TB, "
                                    f"khớp {self.scan_info.get('matched', 0)}/{len(self.ds.hoso)} TB")
             elif not s.scan_dir:
-                self.log_line("ℹ", "Đã bỏ gán thư mục TB (tắt giai đoạn C)")
+                self.log_line("ℹ", "Đã bỏ gán thư mục Thông báo (tắt giai đoạn 3)")
         else:
             prev = self._dir_preview(s.scan_dir, refresh=True)
             if s.scan_dir:
-                nfull = sum(1 for fs in prev.values() if {"DDK", "TBXN"} <= {f["kind"] for f in fs})
+                nfull = sum(1 for fs in prev.values() if _preview_full(fs))
                 self.log_line("ℹ", f"Tự lọc thư mục TB ({_short(s.scan_dir, 40)}): "
-                                   f"{len(prev)} thư mục TB ({nfull} đủ DDK + TBXN) – nạp Excel để ghép")
+                                   f"{len(prev)} thư mục TB ({nfull} có Đơn + Thông báo) – nạp Excel để ghép")
             else:
                 self.log_line("ℹ", "Đã bỏ gán thư mục TB")
             self._refresh()
@@ -2598,7 +2781,13 @@ class App(tk.Tk):
             step = "Kiểm tra §5"
         else:
             step = "—"
-        probs = list(h.errors) + [f"{i.code} – {_strip_tb(i.message)}" for i in h.issues if i.level == BLOCK]
+        # v44: mã lỗi luôn kèm câu ngắn – lỗi chạy chỉ ghi mã (bản cũ lưu trong StateStore) → catalog.describe;
+        # TB chưa có lỗi thì cột «Vấn đề / Lỗi» nói cảnh báo đầu tiên bằng lời (cột «Cảnh báo» vẫn liệt kê các mã)
+        probs = [catalog.describe(str(e).strip()) if str(e).strip() in catalog.RUNTIME else e for e in h.errors] + \
+                [f"{i.code} – {_strip_tb(i.message)}" for i in h.issues if i.level == BLOCK]
+        if not probs:
+            probs = [f"⚠ {i.code} – {_strip_tb(i.message) or catalog.RUNTIME.get(i.code, ('', '', ''))[2]}"
+                     for i in h.issues if i.level == WARN]
         prob = (probs[0] + (f"  (+{len(probs) - 1})" if len(probs) > 1 else "")) if probs else ""
         warn = "; ".join(sorted({i.code for i in h.issues if i.level in (WARN, FIX)}))
         return (h.tb, h.so_bien_nhan, st, step, h.worker or "—", prob, warn, h.finished_at or "")
@@ -2907,16 +3096,20 @@ class App(tk.Tk):
         return rows, [tag.get(i.level, "") for i in issues]
 
     def _fill_tab(self):
+        """Vẽ tab đang mở. Tra theo khung tab (không theo thứ tự) – v44 đã bỏ 3 tab Biên nhận / Chủ / Thửa."""
         self._tab_dirty = False
         try:
-            idx = self.nb.index("current")
+            cur = self.nb.select()
         except tk.TclError:
             return
-        fill = [self._fill_overview, self._paint_workers, self._fill_bn, self._fill_chu, self._fill_thua,
-                self._fill_gt]
-        if idx < len(fill):
+        fill = {str(self.tab_ov): self._fill_overview, str(self.tab_workers): self._paint_workers,
+                str(self.t_gt["frame"]): self._fill_gt}
+        for d, fn in ((self.t_bn, self._fill_bn), (self.t_chu, self._fill_chu), (self.t_thua, self._fill_thua)):
+            if d:                                   # chỉ khi ai đó dựng lại các tab cũ (_build_top_v43_tabs)
+                fill[str(d["frame"])] = fn
+        if str(cur) in fill:
             try:
-                fill[idx]()
+                fill[str(cur)]()
             except Exception:
                 log.exception("Lỗi vẽ tab")
 
@@ -2936,6 +3129,7 @@ class App(tk.Tk):
                                    _strip_tb(i.message)) for i in iss], [tag.get(i.level, "") for i in iss])
 
     def _fill_bn(self):
+        """Không dùng từ v44 (tab «Biên nhận» đã bỏ khỏi Notebook) – giữ lại."""
         d, hs, shown = self.t_bn, (self.ds.hoso if self.ds else []), self._shown()
         tbad = {i.tb for h in hs for i in h.issues if i.code.startswith("T") and i.level == BLOCK}
         q = self.settings.quy_trinh or "—"
@@ -2975,6 +3169,7 @@ class App(tk.Tk):
                                  sum(1 for i in issues if i.level == BLOCK)])
 
     def _fill_chu(self):
+        """Không dùng từ v44 (tab «Chủ sử dụng» đã bỏ khỏi Notebook) – giữ lại."""
         d, hs, shown = self.t_chu, (self.ds.hoso if self.ds else []), self._shown()
         all_c = [i for h in hs for i in h.issues if i.code.startswith("C")]
         chu = [p for h in hs for p in h.chu]
@@ -2992,6 +3187,7 @@ class App(tk.Tk):
         self._refill(d["iss"], *self._iss_rows(self._issues("C", shown)))
 
     def _fill_thua(self):
+        """Không dùng từ v44 (tab «Thửa đất» đã bỏ khỏi Notebook) – giữ lại."""
         d, hs, shown = self.t_thua, (self.ds.hoso if self.ds else []), self._shown()
         all_d = [i for h in hs for i in h.issues if i.code.startswith("D")]
         self._set_cards(d["c1"], [sum(len(h.thua) for h in hs)] +
@@ -3012,34 +3208,40 @@ class App(tk.Tk):
     def _fill_gt(self):
         d, hs, shown = self.t_gt, (self.ds.hoso if self.ds else []), self._shown()
         s = self.settings
+        # v44 – luật Bắc Lũng (như khi chạy, parsing.chon_file): Đơn đăng ký + Thông báo từng thửa (TBT tờ_thửa;
+        # không có TBT thì TBXN); Giấy tờ có thì liệt kê, không bắt buộc. Trước đây đếm kiểu Việt Yên «DDK + TBXN».
+        def label_of(f: dict) -> str:
+            k = f.get("kind") or ""
+            return (FILE_KIND_LABEL.get(k, "File khác") + (f" {f.get('to')}_{f.get('thua')}" if k == "TBT" else "")
+                    + (f" ({k})" if k else ""))
+
+        groups = ((("DDK",), "Đơn đăng ký (DDK)"), (("GT",), ""), (("TBT", "TBXN"), "Thông báo (TBT tờ_thửa / TBXN)"))
         if not self.ds and s.scan_dir and os.path.isdir(s.scan_dir):
             prev = self._dir_preview(s.scan_dir)
-            nfull = sum(1 for fs in prev.values() if {"DDK", "TBXN"} <= {f["kind"] for f in fs})
+            nfull = sum(1 for fs in prev.values() if _preview_full(fs))
             nlong = sum(1 for fs in prev.values() for f in fs if len(f["path"]) >= 260)
             self._set_cards(d["c1"], [f"{nfull} / {len(prev)}", len(prev) - nfull, nlong, 0])
             self._set_cards(d["c2"], ["Bật (chờ nạp Excel)", 0, 0])
             d["c2"][0].configure(style="ValSm.TLabel")
             rows, tags = [], []
             for tb, tb_files in prev.items():
-                for kind, label in (("DDK", "Đơn đăng ký (DDK)"), ("TBXN", "Thông báo xác nhận (TBXN)")):
-                    fs = [f for f in tb_files if f["kind"] == kind]
+                for kinds, need in groups:
+                    fs = [f for f in tb_files if f["kind"] in kinds]
                     if not fs:
-                        rows.append((tb, label, "(thiếu)", "✗ Thiếu file"))
-                        tags.append("block")
+                        if need:                     # Giấy tờ không bắt buộc → không báo thiếu
+                            rows.append((tb, need, "(thiếu)", "✗ Thiếu file"))
+                            tags.append("block")
                         continue
                     for f in fs:
                         long_ = len(f["path"]) >= 260
                         chk = (f"⚠ Đường dẫn dài {len(f['path'])} ký tự") if long_ else "✓ Có (chờ nạp Excel)"
-                        rows.append((tb, label, f["path"], chk))
+                        rows.append((tb, label_of(f), f["path"], chk))
                         tags.append("warn" if long_ else "muted")
             self._refill(d["tv"], rows, tags)
             self._refill(d["iss"], [], [])
             return
         all_p = [i for h in hs for i in h.issues if i.code.startswith("P")]
-
-        def full(h):
-            return {"DDK", "TBXN"} <= {f["kind"] for f in h.files}
-        nfull = sum(1 for h in hs if full(h))
+        nfull = sum(1 for h in hs if not _files_missing(h))
         self._set_cards(d["c1"], [f"{nfull} / {len(hs)}", (len(hs) - nfull) if s.scan_dir else "—",
                                   sum(1 for i in all_p if i.code == "P03"), sum(1 for i in all_p if i.level == BLOCK)])
         self._set_cards(d["c2"], ["Bật" if s.scan_dir else "Tắt (chưa gán thư mục quét)",
@@ -3048,20 +3250,20 @@ class App(tk.Tk):
         d["c2"][0].configure(style="ValSm.TLabel")
         rows, tags = [], []
         if s.scan_dir or any(h.files for h in hs):
+            order = {"DDK": 0, "GT": 1, "TBT": 2, "TBXN": 3}
             for h in shown:
-                for kind, label in (("DDK", "Đơn đăng ký (DDK)"), ("TBXN", "Thông báo xác nhận (TBXN)")):
-                    fs = [f for f in h.files if f["kind"] == kind]
-                    if not fs:
-                        rows.append((h.tb, label, "(thiếu)", "✗ Thiếu file"))
-                        tags.append("block")
-                        continue
-                    for f in fs:
-                        long_ = len(f["path"]) >= 260
-                        ok = os.path.isfile(f["path"])
-                        chk = ("⚠ Đường dẫn dài " + str(len(f["path"])) + " ký tự") if long_ else \
-                            ("✓ Có" if ok else "✗ Không thấy file")
-                        rows.append((h.tb, label, f["path"], chk))
-                        tags.append("warn" if long_ else ("" if ok else "block"))
+                pairs = {f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua}
+                for f in sorted(h.files, key=lambda f: order.get(f.get("kind"), 4)):
+                    long_ = len(f["path"]) >= 260
+                    ok = os.path.isfile(f["path"])
+                    other = f.get("kind") == "TBT" and f"{f.get('to')}.{f.get('thua')}" not in pairs
+                    chk = ("⚠ Đường dẫn dài " + str(len(f["path"])) + " ký tự") if long_ else \
+                        ("✗ Không thấy file" if not ok else "⚠ Thửa khác – bỏ qua (P04)" if other else "✓ Có")
+                    rows.append((h.tb, label_of(f), f["path"], chk))
+                    tags.append("warn" if long_ or (ok and other) else ("" if ok else "block"))
+                for need in _files_missing(h):         # nhãn thiếu lấy đúng từ luật chọn file khi chạy
+                    rows.append((h.tb, need, "(thiếu)", "✗ Thiếu file"))
+                    tags.append("block")
         self._refill(d["tv"], rows, tags)
         self._refill(d["iss"], *self._iss_rows(self._issues("P", shown)))
 
@@ -3221,28 +3423,37 @@ class App(tk.Tk):
             self.l_excel_hint.pack_forget()
         # thư mục TB (file ký số)
         dir_tip = ((s.scan_dir + "\n\n" if s.scan_dir else "")
-                   + "Thư mục chứa các thư mục con «TB <số>», mỗi thư mục có PDF …DDK.pdf và …TBXN.pdf")
+                   + "Thư mục chứa các thư mục con «TB <số>», mỗi thư mục có PDF Đơn đăng ký (…DDK / DON DANG KY…) và "
+                     "Thông báo từng thửa (…_<tờ>_<thửa>-TB_signed.pdf); Giấy tờ không bắt buộc")
         if not s.scan_dir:
-            self._hint(self.v_dir_hint, "Chưa gán thư mục TB (không bắt buộc)")
-            dir_fg = MUTED
+            # P11 (validator): TB chưa có số biên nhận cần file trong thư mục này để Tiếp nhận
+            n11 = self._n_can_thu_muc()
+            if n11:
+                self._hint(self.v_dir_hint, f"⚠ Chưa gán thư mục Thông báo – {n11} TB cần file trong thư mục này để "
+                                            "Tiếp nhận (P11); giai đoạn 3 cũng cần")
+                dir_fg = AMBER
+            else:
+                self._hint(self.v_dir_hint, "Chưa gán thư mục Thông báo – cần cho giai đoạn 3 và khi Tiếp nhận TB "
+                                            "chưa có số biên nhận")
+                dir_fg = MUTED
         elif not os.path.isdir(s.scan_dir):
             self._hint(self.v_dir_hint, "⛔ Không thấy thư mục này nữa – chọn lại")
             dir_fg = RED
         elif not ds:
             prev = self._dir_preview(s.scan_dir)
             n = len(prev)
-            nfull = sum(1 for fs in prev.values() if {"DDK", "TBXN"} <= {f["kind"] for f in fs})
-            self._hint(self.v_dir_hint, f"{_short(s.scan_dir)}: {n} thư mục TB ({nfull} đủ DDK + TBXN)")
+            nfull = sum(1 for fs in prev.values() if _preview_full(fs))
+            self._hint(self.v_dir_hint, f"{_short(s.scan_dir)}: {n} thư mục TB ({nfull} có Đơn + Thông báo)")
             dir_fg = GREEN if n and nfull == n else AMBER
         else:
-            full = sum(1 for h in ds.hoso if {"DDK", "TBXN"} <= {f["kind"] for f in h.files}
-                       and not any(i.code.startswith("P") and i.level == BLOCK for i in h.issues))
+            full = sum(1 for h in ds.hoso if _files_ok(h))
             tot = len(ds.hoso)
             if full == tot:
-                self._hint(self.v_dir_hint, f"✓ {_short(s.scan_dir)}: {full}/{tot} TB đủ DDK + TBXN")
+                self._hint(self.v_dir_hint, f"✓ {_short(s.scan_dir)}: {full}/{tot} TB đủ file (Đơn + Thông báo)")
                 dir_fg = GREEN
             else:
-                self._hint(self.v_dir_hint, f"⚠ {_short(s.scan_dir)}: {full}/{tot} TB đủ file · {tot - full} thiếu / sai")
+                self._hint(self.v_dir_hint, f"⚠ {_short(s.scan_dir)}: {full}/{tot} TB đủ file · {tot - full} thiếu / "
+                                            "sai – xem tab «Giấy tờ»")
                 dir_fg = AMBER
         for lb in self._dir_hint_labels:
             lb.configure(foreground=dir_fg)
@@ -3251,7 +3462,7 @@ class App(tk.Tk):
         dir_ok = has_dir and os.path.isdir(s.scan_dir)
         # điều khiển
         ok, why = self._can_run()
-        self._paint_run_btn(ok)
+        self._paint_run_btn(ok, why)
         stopping = running and self.engine._stop.is_set()
         self.b_pause.state(["!disabled"] if running and not stopping else ["disabled"])
         self.b_pause.configure(text="▶ Chạy tiếp" if running and self.engine.paused else "‖ Tạm dừng")
@@ -3261,6 +3472,7 @@ class App(tk.Tk):
             w.state(["disabled"] if running else ["!disabled"])
         self._paint_tbbox()
         self._paint_auto()
+        self._paint_stages()
         for w in self._worker_ctrls:
             w.state(["disabled"] if running else ["!disabled"])
         self.b_w_plus.state(["disabled"] if running or s.workers >= config.MAX_WORKERS else ["!disabled"])
@@ -3282,14 +3494,19 @@ class App(tk.Tk):
         self._paint_filter()
         self._paint_status()
         self._paint_banner(ok, why)
+        self._paint_stepper(ok, why)
         self._tab_dirty = True
 
-    def _paint_run_btn(self, ok: bool | None = None):
+    def _paint_run_btn(self, ok: bool | None = None, why: str = ""):
         if ok is None:
-            ok = self._can_run()[0]
+            ok, why = self._can_run()
         n = len(self.checked)
+        running = self._running()
         self.b_run.configure(text=f"▶ Chạy ({n} dòng đã chọn)" if n else "▶ Chạy")
-        self.b_run.state(["!disabled"] if ok and not self._running() else ["disabled"])
+        self.b_run.state(["!disabled"] if ok and not running else ["disabled"])
+        _Tip.set(self.b_run, "Đang chạy – Tạm dừng / Dừng an toàn ở ngay dưới" if running else
+                 (f"Bắt đầu chạy (F5): {self._stage_names() or '(chưa chọn giai đoạn)'}" if ok else
+                  "Chưa chạy được: " + (why or "chọn file Excel ở hộp «2. Dữ liệu» trước")))
 
     def _paint_status(self):
         s = self.settings
@@ -3301,14 +3518,14 @@ class App(tk.Tk):
         self.l_stat.configure(text=text)
         self.l_mode.configure(text="Chế độ: " + ("Mô phỏng" if s.mode == "demo" else "Thật (VBDLIS)") + " · "
                               + ("Chạy thử (an toàn)" if s.dry_run else "Bấm thật các nút ⚠")
-                              + (" · Chạy ẩn" if s.hide_chrome else ""),
+                              + (" · Ẩn Chrome" if s.hide_chrome else ""),
                               foreground=INK if s.dry_run or s.mode == "demo" else RED)
 
     def _paint_progress(self):
         ds = self.ds
         if not ds:
             self.pb.configure(maximum=1, value=0)
-            self.l_prog.configure(text="Chưa có dữ liệu – chọn file Excel ở mục Dữ liệu.")
+            self.l_prog.configure(text="Chưa có dữ liệu – chọn file Excel ở hộp «2. Dữ liệu».")
             return
         done, total = self.prog
         running = self._running()
@@ -3325,11 +3542,12 @@ class App(tk.Tk):
                     text += " · ĐANG TẠM DỪNG"
             self.l_prog.configure(text=text)
         else:
-            last = 3 if self.settings.scan_dir else 2
+            st = self._chosen_stages()          # xong tới giai đoạn cuối đã tích ở hộp «3. Chạy»
+            last = STAGE_LEVEL[st[-1]] if st else (3 if self.settings.scan_dir else 2)
             fin = sum(1 for h in ds.hoso if self._level(h) >= last)
             self.pb.configure(maximum=max(len(ds.hoso), 1), value=fin)
             self.l_prog.configure(text=f"{fin} / {len(ds.hoso)} TB đã xong tới "
-                                  + ("Trả hồ sơ" if last == 3 else "Chuyển LĐ")
+                                  + {1: "Tiếp nhận", 2: "Chuyển LĐ", 3: "Trả hồ sơ"}.get(last, "Trả hồ sơ")
                                   + f" · {fin * 100 // max(len(ds.hoso), 1)}%")
 
     def _paint_banner(self, ok: bool, why: str):
@@ -3363,7 +3581,13 @@ class App(tk.Tk):
             b = ("why", RED, f"⛔ {why}", "Xem TB lỗi", lambda: self._set_filter("excel"))
         if not b and not running and ds:
             nb = sum(1 for h in ds.hoso if h.blocked)
-            if nb:   # TB lỗi dữ liệu luôn bị bỏ qua – app chỉ nhập TB đủ dữ liệu
+            n11 = self._n_can_thu_muc()
+            if nb and n11:   # v44: TB chỉ chờ thư mục Thông báo (P11) – Excel không sai, đừng bảo «sửa Excel»
+                b = ("skip", AMBER, f"⚠ {nb} TB sẽ bị bỏ qua, chỉ nhập {len(ds.hoso) - nb} TB: {n11} TB cần thư mục "
+                     "Thông báo để Tiếp nhận (P11) – chọn ở hộp «2. Dữ liệu»"
+                     + (f"; {nb - n11} TB sai/thiếu dữ liệu – xem cột «Vấn đề / Lỗi»." if nb > n11 else "."),
+                     "Xem TB lỗi", lambda: self._set_filter("excel"))
+            elif nb:   # TB lỗi dữ liệu luôn bị bỏ qua – app chỉ nhập TB đủ dữ liệu
                 b = ("skip", AMBER, f"⚠ {nb} TB sai/thiếu dữ liệu sẽ bị bỏ qua, chỉ nhập {len(ds.hoso) - nb} TB đủ dữ liệu. "
                      "Lý do ở cột «Vấn đề / Lỗi» và «Xuất TB lỗi §5»; sửa Excel rồi «Kiểm tra» nếu muốn nhập cả các TB này.",
                      "Xem TB lỗi", lambda: self._set_filter("excel"))
@@ -3398,6 +3622,7 @@ class App(tk.Tk):
                 self._paint_progress()
             if self._tab_dirty:
                 self._fill_tab()
+            self._paint_stepper()        # phiên đăng nhập đổi theo _poll_chrome → bước 1 tô lại (có cache, rẻ)
         except Exception:
             log.exception("Lỗi vẽ định kỳ")
         self.after(1000, self._tick)
@@ -3411,11 +3636,25 @@ class App(tk.Tk):
         if not self.ds:
             return False, ""
         ok, why = validator.can_run(self.ds)
+        n11 = 0 if ok or any(i.level == BLOCK for i in self.ds.file_issues) else self._n_can_thu_muc()
+        if n11 and all(h.blocked for h in self.ds.hoso):
+            # v44: câu chung «sửa file Excel» không đúng khi TB chỉ đang chờ thư mục Thông báo (P11)
+            nk = len(self.ds.hoso) - n11
+            why = (f"{n11} TB cần thư mục Thông báo để Tiếp nhận (P11) – chọn ở hộp «2. Dữ liệu»"
+                   + (f"; {nk} TB lỗi khác – xem cột «Vấn đề / Lỗi»" if nk else ""))
+        if ok and not self._chosen_stages():
+            return False, "Chưa tích giai đoạn nào ở hộp «3. Chạy» – tích ít nhất 1 ô"
         if ok and s.scan_dir and not os.path.isdir(s.scan_dir):
-            return False, "Không thấy thư mục quét đã gán – chọn lại hoặc bấm «Bỏ»"
+            return False, "Không thấy thư mục Thông báo đã gán – chọn lại ở hộp «2. Dữ liệu» hoặc bỏ tích ô 3"
         if ok and config.parse_luong(s.chi_luong, s.workers)[1]:
             return False, config.parse_luong(s.chi_luong, s.workers)[1]
         return ok, why
+
+    def _n_can_thu_muc(self) -> int:
+        """Số TB đang bị chặn vì chưa gán thư mục Thông báo (P11: Tiếp nhận TB chưa có số biên nhận cần file)."""
+        if not self.ds or self.settings.scan_dir:
+            return 0
+        return sum(1 for h in self.ds.hoso if any(i.code == "P11" for i in h.issues))
 
     def _confirm_real(self, only: set[str] | None) -> bool:
         """Chạy thật (bấm nút ⚠ không hoàn tác được): hỏi lại, nói rõ bao nhiêu TB sẽ Tiếp nhận / Nhập đơn MỚI."""
@@ -3455,7 +3694,8 @@ class App(tk.Tk):
                     (nd if stage == "B" else ht).append(h.tb)
                 level = idx
         lines = [f"Chế độ THẬT, không chạy thử – app sẽ bấm thật các nút ⚠ trên VBDLIS (không hoàn tác được).",
-                 f"Công đoạn: tự xác định từng TB · tài khoản {s.tai_khoan or '(chưa điền)'} · "
+                 f"Giai đoạn: {self._stage_names(s.stages) or '(chưa chọn)'} (mỗi TB tự bỏ phần đã xong) · "
+                 f"tài khoản {s.tai_khoan or '(chưa điền)'} · "
                  f"chuyển «Trả kết quả» cho {s.tk_chuyen_vien or '(chưa điền)'}", ""]
         if tn:
             lines.append(f"⚠ {len(tn)} TB sẽ TIẾP NHẬN MỚI (VBDLIS cấp số biên nhận mới): {', '.join(tn[:8])}"
@@ -3471,9 +3711,11 @@ class App(tk.Tk):
         if nd:
             lines.append("   Nhập đơn xong → chuyển Lãnh đạo rồi dừng ở ◐ chờ ký; lượt chạy sau mới làm 5 tác vụ.")
         if s.stage_c:
-            lines.append(f"{len(ht)} TB sẽ làm Hoàn tất (5 tác vụ) → Kết ISO → chuyển Trả kết quả.")
+            lines.append(f"{len(ht)} TB sẽ làm giai đoạn 3: Hoàn tất (5 tác vụ) → "
+                         + ("Kết ISO → " if getattr(s, "tu_ket_iso", True) else "")
+                         + "chuyển Trả kết quả.")
         if cho_dir:
-            lines.append(f"{len(cho_dir)} TB ◐ chờ làm 5 tác vụ – chưa gán thư mục TB nên lượt này bỏ qua.")
+            lines.append(f"{len(cho_dir)} TB ◐ chờ giai đoạn 3 – chưa gán thư mục Thông báo (ô 3) nên lượt này bỏ qua.")
         if n_hoan:
             lines.append(f"{n_hoan} TB đang ⏸ Tạm hoãn – không chạy.")
         if do_sbn:
@@ -3528,7 +3770,7 @@ class App(tk.Tk):
             for k in ids:
                 self.hidden[k] = True
         self.log_line("ℹ", f"Bắt đầu: {n} TB, {len(ids)} luồng (L{', L'.join(map(str, ids))}), "
-                           f"công đoạn tự xác định từng TB ({'+'.join(s.stages)})"
+                           f"giai đoạn {self._stage_names(s.stages)} (mỗi TB tự bỏ phần đã xong)"
                            + (f", chỉ {len(only)} TB đã chọn" if only else "")
                            + (", chạy thử" if s.dry_run else "") + (", mô phỏng" if s.mode == "demo" else "")
                            + (f" · bỏ qua {nb} TB lỗi dữ liệu" if nb and not only else ""))
@@ -3719,6 +3961,8 @@ class App(tk.Tk):
         s = self.settings
         for k, v in self.side_bv.items():
             v.set(getattr(s, k))
+        self.v_stage_a.set(bool(s.stage_a))
+        self.v_stage_b.set(bool(s.stage_b))
         self.v_stage_c.set(bool(s.scan_dir))
         self.v_workers.set(str(s.workers))
         self.v_chi_luong.set(s.chi_luong)
@@ -3735,12 +3979,15 @@ class App(tk.Tk):
             _Tip.set(self.b_w_login,
                      "Mở bảng tự động đăng nhập (điền tài khoản, mật khẩu và mã Google Authenticator)" if is_auto else
                      "Mở cửa sổ Chrome các luồng đang chọn (hoặc tất cả nếu chưa chọn) để đăng nhập thủ công")
-        if hasattr(self, "b_side_login"):
-            self.b_side_login.configure(
-                text="Tự động đăng nhập (TK + MK + mã)…" if is_auto else "Mở bảng đăng nhập thủ công…")
+        if hasattr(self, "b_side_login"):   # v44: 1 nút cố định, cách đăng nhập hiện ở dòng chữ xanh ngay dưới
+            self.b_side_login.configure(text="Đăng nhập…")
             _Tip.set(self.b_side_login,
-                     "Gõ tài khoản, mật khẩu, mã Google Authenticator một lần – app điền cho các luồng" if is_auto else
-                     "Mở bảng quản lý từng luồng Chrome (mở, kiểm tra, ẩn/hiện, mở thư mục phiên)")
+                     "Mở bảng đăng nhập: gõ tài khoản, mật khẩu, mã Google Authenticator một lần – app điền cho các "
+                     "luồng" if is_auto else
+                     "Mở bảng đăng nhập: mở Chrome từng luồng để tự đăng nhập + nhập mã, rồi kiểm tra phiên")
+        if hasattr(self, "l_login_info"):
+            self.l_login_info.configure(text=f"{s.workers} luồng · Đăng nhập {'Tự động' if is_auto else 'Thủ công'}"
+                                             " – đổi ở tab «Luồng & đăng nhập» →")
         if hasattr(self, "b_side_prof"):
             _Tip.set(self.b_side_prof, f"Mở thư mục lưu dữ liệu phiên Chrome:\n{prof}\n"
                                        "(mỗi luồng lưu riêng trong thư mục con w1, w2, …)")
@@ -3993,12 +4240,240 @@ class App(tk.Tk):
         if self.login_dlg and self.login_dlg.winfo_exists():
             self.login_dlg.rebuild_rows()
 
+    # ------------------------------------------------------------------ giai đoạn (hộp «3. Chạy») + thanh 4 bước
+    STAGE_NAMES = {"A": "1. Tiếp nhận", "B": "2. Nhập đơn", "C": "3. Hoàn tất & trả hồ sơ"}
+
+    def _chosen_stages(self) -> list[str]:
+        """Giai đoạn đã tích ở hộp «3. Chạy» theo thứ tự A → B → C (ô 3 bật ⇔ đã gán thư mục Thông báo)."""
+        s = self.settings
+        a = bool(self.v_stage_a.get()) if hasattr(self, "v_stage_a") else bool(s.stage_a)
+        b = bool(self.v_stage_b.get()) if hasattr(self, "v_stage_b") else bool(s.stage_b)
+        return [k for k, on in (("A", a), ("B", b), ("C", bool(s.scan_dir))) if on]
+
+    def _stage_names(self, stages=None) -> str:
+        """«1. Tiếp nhận + 2. Nhập đơn …» – rỗng nếu chưa tích ô nào."""
+        st = self._chosen_stages() if stages is None else stages
+        return " + ".join(self.STAGE_NAMES[k] for k in st if k in self.STAGE_NAMES)
+
+    def _stage_changed(self) -> None:
+        """Tích / bỏ ô «1. Tiếp nhận» / «2. Nhập đơn»: lưu ngay vào cài đặt. Đổi ô 1 thì kiểm lại Excel
+        (luật P11 «thiếu file gắn ở Tiếp nhận» chỉ áp khi có chạy Tiếp nhận)."""
+        s = self.settings
+        if self._running():
+            self.v_stage_a.set(bool(s.stage_a))
+            self.v_stage_b.set(bool(s.stage_b))
+            return
+        a, b = bool(self.v_stage_a.get()), bool(self.v_stage_b.get())
+        a_changed = a != bool(s.stage_a)
+        s.stage_a, s.stage_b = a, b
+        try:
+            config.save_settings(s)
+        except OSError:
+            pass
+        self.log_line("ℹ", "Giai đoạn sẽ chạy: " + (self._stage_names() or "(chưa chọn – nút Chạy bị khoá)"))
+        if a_changed and self.ds:
+            self.load_file(self.ds.path)
+        else:
+            self._refresh()
+
+    def _paint_stages(self) -> None:
+        """Ô 3 mờ khi chưa gán thư mục Thông báo; dòng gợi ý dưới 3 ô nói việc còn thiếu (trống khi đã ổn)."""
+        if not hasattr(self, "l_stage_hint"):
+            return
+        s = self.settings
+        if not self._chosen_stages():
+            text, fg = "⛔ Chưa tích giai đoạn nào – tích ít nhất 1 ô để chạy.", RED
+        elif s.scan_dir and not os.path.isdir(s.scan_dir):
+            text, fg = "⛔ Không thấy thư mục Thông báo đã gán – chọn lại ở hộp «2. Dữ liệu».", RED
+        elif not s.scan_dir:
+            text, fg = "Ô 3 cần thư mục Thông báo (file ký số) – bấm ô 3 để chọn.", MUTED
+        else:
+            text, fg = "", MUTED
+        self.l_stage_hint.configure(text=G(text), foreground=fg)
+        if text and not self.l_stage_hint.winfo_ismapped():
+            self.l_stage_hint.pack(fill="x", pady=(1, 0), after=self.cb_stage_c)
+        elif not text:
+            self.l_stage_hint.pack_forget()
+        self.cb_stage_c.configure(style="TCheckbutton" if s.scan_dir else "Dim.TCheckbutton")
+        _Tip.set(self.cb_stage_c, (f"Thư mục Thông báo: {s.scan_dir}\n" if s.scan_dir else "")
+                 + "5 tác vụ → Kết ISO → Trả kết quả cho TB ◐ (đã chuyển Lãnh đạo). Cần thư mục Thông báo "
+                   "(Đơn đăng ký + Thông báo thửa ký số): chưa có thì bấm ô này để chọn; bỏ tích = bỏ gán thư mục.")
+
+    def _paint_stepper(self, ok: bool | None = None, why: str = "") -> None:
+        """Tô thanh «1. Cài đặt → 2. Dữ liệu → 3. Chạy → 4. Kết quả» theo trạng thái THẬT (kiểu trình cài đặt Windows):
+        xanh lá = xong, cam = được nhưng nên xem, đỏ = đang chặn, xanh dương = việc làm tiếp, xám = chưa tới.
+        Bước đang làm in đậm; dòng bên phải thanh bước nói việc nên làm tiếp."""
+        if not hasattr(self, "steps_lbl"):
+            return
+        if ok is None:
+            ok, why = self._can_run()
+        s, ds = self.settings, self.ds
+        running = self._running()
+        n11 = self._n_can_thu_muc()          # TB chờ thư mục Thông báo để Tiếp nhận (P11)
+        st: dict[str, tuple[str, str]] = {}
+        # 1. Cài đặt – phiên đăng nhập các luồng sẽ chạy (Mô phỏng không cần đăng nhập)
+        if s.mode == "demo":
+            st["cai"] = ("done", "Chế độ Mô phỏng – không cần đăng nhập")
+        else:
+            ids = config.parse_luong(s.chi_luong, s.workers)[0] or self._all_w()
+            n_ok = sum(1 for n in ids if self.sessions.get(n, ("off", ""))[0] == "ok")
+            if n_ok >= len(ids):
+                st["cai"] = ("done", f"{n_ok}/{len(ids)} luồng đã đăng nhập")
+            elif n_ok:
+                st["cai"] = ("warn", f"{n_ok}/{len(ids)} luồng đã đăng nhập – luồng chưa đăng nhập sẽ dừng khi chạy")
+            else:
+                st["cai"] = ("current", "Đăng nhập VBDLIS cho các luồng – bấm «Đăng nhập…» ở hộp 1")
+        # 2. Dữ liệu
+        if not ds:
+            st["du"] = ("current", "Chọn file Excel ở hộp «2. Dữ liệu»")
+        else:
+            nb = sum(1 for h in ds.hoso if h.blocked)
+            ferr = [i for i in ds.file_issues if i.level == BLOCK]
+            if ferr:
+                st["du"] = ("blocked", _strip_tb(ferr[0].message))
+            elif s.scan_dir and not os.path.isdir(s.scan_dir):
+                st["du"] = ("blocked", "Không thấy thư mục Thông báo đã gán – chọn lại ở hộp «2. Dữ liệu»")
+            elif (not ds.hoso or nb >= len(ds.hoso)) and n11:
+                st["du"] = ("blocked", f"Chọn thư mục Thông báo ở hộp «2. Dữ liệu» – {n11} TB cần file trong đó để "
+                                       "Tiếp nhận (P11)")
+            elif not ds.hoso or nb >= len(ds.hoso):
+                st["du"] = ("blocked", "Không còn TB nào đủ dữ liệu – sửa Excel (cột «Vấn đề / Lỗi») rồi «Kiểm tra»")
+            elif nb and n11:
+                st["du"] = ("warn", f"{nb}/{len(ds.hoso)} TB sẽ bỏ qua – {n11} TB cần thư mục Thông báo để Tiếp nhận "
+                                    "(P11): chọn ở hộp «2. Dữ liệu»")
+            elif nb:
+                st["du"] = ("warn", f"{nb}/{len(ds.hoso)} TB lỗi dữ liệu sẽ bỏ qua – xem cột «Vấn đề / Lỗi»")
+            else:
+                st["du"] = ("done", f"{len(ds.hoso)} TB đủ dữ liệu")
+        # 3. Chạy – kế hoạch lượt tới do _paint_auto đếm sẵn (None khi chưa có dữ liệu / chưa tích ô / đang chạy)
+        plan = getattr(self, "_plan_last", None)
+        work = sum(plan[k] for k in "ABC") if plan is not None else 0
+        if running:
+            st["chay"] = ("current", "Đang chạy – Tạm dừng / Dừng an toàn ở đáy khung bên phải")
+        elif not ds or st["du"][0] == "blocked":
+            st["chay"] = ("todo", "Xong bước 2 trước")
+        elif not ok:
+            st["chay"] = ("blocked", why or "Chưa chạy được")
+        elif plan is not None and not work and (plan["thieu"] or plan["cho_c"]):
+            st["chay"] = ("warn", "Lượt tới không làm được TB nào – "
+                                  + " · ".join(([f"{plan['thieu']} TB chưa qua giai đoạn trước (tích thêm ô 1 / 2)"]
+                                                if plan["thieu"] else [])
+                                               + ([f"{plan['cho_c']} TB ◐ chờ giai đoạn 3 (bật ô 3)"]
+                                                  if plan["cho_c"] else [])))
+        elif plan is not None and not work:
+            st["chay"] = ("done", "Không còn TB nào cần chạy với các giai đoạn đã tích")
+        elif self.prog[1]:
+            st["chay"] = ("done", f"Lượt vừa rồi: {self.prog[0]}/{self.prog[1]} TB · còn {work} TB có thể chạy "
+                                  "tiếp – bấm ▶ Chạy (F5)")
+        else:
+            st["chay"] = ("current", f"Bấm ▶ Chạy (F5): {self._stage_names()}"
+                                     + (" · Chạy thử" if s.dry_run else " · chạy THẬT"))
+        # 4. Kết quả – có TB đã làm được phần nào / có lỗi chạy
+        has_res = bool(ds) and any(self._level(h) > 0 or ((h.status or "").startswith("✗") and not h.blocked)
+                                   for h in ds.hoso)
+        if has_res and not running:
+            st["kq"] = ("done", "Có kết quả – bấm «Xuất …_ketqua» ở hộp «4. Kết quả»")
+        else:
+            st["kq"] = ("todo", "Chạy xong sẽ xuất được file …_ketqua.xlsx")
+        # bước đang làm: bước đang chạy, không thì bước đầu tiên bị chặn / cần làm (ô 3 «không làm được TB nào»;
+        # bước 2 còn TB chờ thư mục Thông báo – gán 1 lần là chạy được cả các TB đó)
+        cur = "chay" if running else next((k for k, _ in self.STEPPER if st[k][0] in ("blocked", "current")
+                                           or (k == "chay" and st[k][0] == "warn")
+                                           or (k == "du" and st[k][0] == "warn" and n11)), None)
+        if running:
+            nxt = "Đang chạy – theo dõi tiến độ ở đáy khung bên phải; Tạm dừng / Dừng an toàn khi cần."
+        elif cur and st[cur][0] == "blocked":
+            nxt = f"⛔ {st[cur][1]}"
+        elif cur and st[cur][0] == "warn":
+            nxt = f"⚠ {st[cur][1]}"
+        elif cur:
+            nxt = f"Tiếp theo: {st[cur][1]}"
+        elif st["kq"][0] == "done":
+            nxt = "Tiếp theo: xuất file …_ketqua.xlsx ở hộp «4. Kết quả»" + (
+                f" · còn {work} TB có thể chạy tiếp (▶ Chạy)" if work else "") + "."
+        else:
+            nxt = ""
+        self._stepper_cur = cur or ("kq" if st["kq"][0] == "done" and not running else None)
+        key = (tuple(st[k] for k, _ in self.STEPPER), cur, nxt)
+        if key == self._stepper_key:
+            return
+        self._stepper_key = key
+        color = {"done": GREEN, "warn": AMBER, "blocked": RED, "current": BLUE, "todo": GRAY}
+        mark = {"done": "✓ ", "warn": "⚠ ", "blocked": "⛔ ", "current": "", "todo": ""}
+        base = dict(self.STEPPER)
+        for k, lb in self.steps_lbl.items():
+            state, msg = st[k]
+            c = color[state]
+            lb.configure(text=G(mark[state] + base[k]), fg=c, bg=SOFT[c], highlightbackground=c if k == cur else LINE,
+                         font=(F, 9, "bold") if k == cur else (F, 9))
+            _Tip.set(lb, f"{base[k]}: {msg}")
+        self.l_step_next.configure(text=G(nxt), fg=RED if nxt.startswith("⛔") else AMBER if nxt.startswith("⚠")
+                                   else INK)
+
+    def _goto_step(self, key: str) -> None:
+        """Bấm 1 bước trên thanh bước → tới đúng chỗ làm bước đó."""
+        if key == "cai":
+            s = self.settings
+            ids = config.parse_luong(s.chi_luong, s.workers)[0] or self._all_w()
+            if s.mode == "real" and any(self.sessions.get(n, ("off", ""))[0] != "ok" for n in ids):
+                self.nb.select(self.tab_workers)       # chưa đăng nhập đủ → tab «Luồng & đăng nhập»
+            else:
+                self._open_settings()
+            return
+        box = {"du": getattr(self, "box_data", None), "chay": getattr(self, "box_run", None),
+               "kq": getattr(self, "box_result", None)}.get(key)
+        if box is not None:
+            s = self.settings
+            dir_bad = self._n_can_thu_muc() or (s.scan_dir and not os.path.isdir(s.scan_dir))
+            # bước 2 vướng thư mục Thông báo → cuộn thẳng tới dòng chọn thư mục (khỏi tìm trong hộp 2)
+            self._scroll_side_to(box, getattr(self, "l_dir_title", None) if key == "du" and dir_bad else None)
+
+    def _goto_next_step(self, side_only: bool = False) -> None:
+        """Tới chỗ làm việc tiếp theo mà thanh bước đang chỉ («Tiếp theo: …»). side_only: chỉ cuộn khung bên phải
+        (dùng sau khi người dùng tự chọn file / thư mục – không tự đổi tab)."""
+        self._paint_stepper()
+        k = getattr(self, "_stepper_cur", None)
+        if k and not (side_only and k == "cai"):
+            self._goto_step(k)
+
+    def _scroll_side_to(self, box, anchor=None) -> None:
+        """Cuộn khung bên phải tới hộp `box` (con trực tiếp của khung cuộn) – hoặc tới widget `anchor` nằm trong hộp
+        đó – rồi viền xanh hộp đó chốc lát."""
+        try:
+            self.update_idletasks()
+            h = max(1, self.side.inner.winfo_height())
+            y = box.winfo_y() if anchor is None else anchor.winfo_rooty() - self.side.inner.winfo_rooty()
+            self.side.canvas.yview_moveto(max(0, y - px(4)) / h)
+            box.configure(style="Flash.TLabelframe")
+            self.after(900, lambda: box.winfo_exists() and box.configure(style="TLabelframe"))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _show_breaker(self) -> None:
+        """Menu Nâng cao ▸ Cầu dao: giải thích W-5TB-LIEN + số TB lỗi liền nhau của từng luồng lượt này."""
+        top = catalog.CIRCUIT_BREAKER
+        lines = [f"Cầu dao W-5TB-LIEN: một luồng lỗi {top} TB liên tiếp thì luồng đó tự dừng (tránh hỏng hàng loạt khi "
+                 "mất phiên / trang VBDLIS đổi). Các luồng khác vẫn chạy; sửa nguyên nhân rồi bấm ▶ Chạy để chạy "
+                 "tiếp.", ""]
+        fails = dict(getattr(self.engine, "fails", None) or {}) if self.engine is not None else None
+        if fails is None:
+            lines.append("Chưa chạy lượt nào.")
+        elif not any(fails.values()):
+            lines.append("Lượt này chưa luồng nào lỗi liên tiếp.")
+        else:
+            for n in sorted(fails):
+                m = fails[n]
+                lines.append(f"L{n}: {m} / {top} TB lỗi liền nhau" + ("  ← đã ngắt" if m >= top else ""))
+        messagebox.showinfo("Cầu dao lỗi liên tiếp", "\n".join(lines), parent=self)
+
     # ------------------------------------------------------------------ trạng thái từng TB (như tiện ích)
     def _auto_stages(self) -> None:
-        """Không còn ô chọn giai đoạn: lượt chạy luôn xét đủ A → B → C, mỗi TB tự bỏ phần đã xong theo trạng thái
-        (Engine._run_tb). 5 tác vụ (C) cần thư mục TB."""
+        """Chép 3 ô giai đoạn ở hộp «3. Chạy» vào cài đặt trước khi kiểm / chạy: ô 1, 2 do người dùng chọn (lưu lại,
+        mặc định bật); ô 3 bật ⇔ đã gán thư mục Thông báo. Mỗi TB vẫn tự bỏ phần đã xong (Engine._run_tb)."""
         s = self.settings
-        s.stage_a = s.stage_b = True
+        if hasattr(self, "v_stage_a"):
+            s.stage_a = bool(self.v_stage_a.get())
+            s.stage_b = bool(self.v_stage_b.get())
         s.stage_c = bool(s.scan_dir)
 
     def status_key(self, h: HoSo) -> str:
@@ -4047,32 +4522,74 @@ class App(tk.Tk):
         kt = h.status == ST_KIEMTAY
         self.l_tb_next.configure(text=self._next_text(h, key), foreground=RED if kt else MUTED)
 
-    def _paint_auto(self) -> None:
-        """Dòng «Công đoạn tự xác định»: lượt chạy tới sẽ làm gì (đếm theo trạng thái từng TB)."""
-        if not hasattr(self, "l_auto"):
-            return
-        if self._running():
-            self.l_auto.configure(text="Đang chạy – mỗi TB làm tiếp đúng công đoạn còn lại.")
-            return
+    def _plan(self, stages: list[str]) -> collections.Counter:
+        """Lượt tới với `stages` (đã tích): A / B / C = số TB sẽ làm giai đoạn đó; thieu = số TB bị bỏ vì chưa qua
+        giai đoạn trước (W-THIEUBUOC); cho_c = số TB ◐ chờ giai đoạn 3 mà ô 3 chưa bật. Cùng cách Engine.eligible /
+        Engine._run_tb bỏ phần đã xong (chỉ đếm, không đổi gì)."""
         c = collections.Counter()
-        for h in self.ds.hoso if self.ds else []:
-            if h.blocked or h.status == ST_KIEMTAY:
+        if not stages or not self.ds:
+            return c
+        last = STAGE_LEVEL[stages[-1]]
+        cho_ld = self.settings.mode != "demo"      # RealRunner.CHO_LD: vừa chuyển LĐ thì dừng ở ◐
+        for h in self.ds.hoso:
+            if h.blocked or h.status == ST_KIEMTAY or (self.store and self.store.pending_marks(h.tb)):
                 continue
             key = self.status_key(h)
             if key in ("xong", "hoan"):
                 continue
-            c[key] += 1
-        if not c:
-            self.l_auto.configure(text="Công đoạn: tự xác định theo trạng thái từng TB.")
+            level = KEY_LEVEL.get(key, 0)
+            if level >= last:                      # Engine.eligible: đã xong tới giai đoạn cuối đã tích
+                if level == STAGE_LEVEL["C"] - 1 and "C" not in stages:
+                    c["cho_c"] += 1
+                continue
+            ran_b = False
+            for stage in stages:                   # mô phỏng Engine._run_tb
+                idx = STAGE_LEVEL[stage]
+                if stage == "C" and ran_b and cho_ld:
+                    break
+                if level >= idx:
+                    continue
+                if level < idx - 1:
+                    c["thieu"] += 1
+                    break
+                c[stage] += 1
+                ran_b = ran_b or stage == "B"
+                level = idx
+        return c
+
+    def _paint_auto(self) -> None:
+        """Dòng kế hoạch cuối hộp «3. Chạy»: lượt tới làm gì với các giai đoạn đã tích – đếm theo trạng thái từng TB,
+        cùng cách Engine.eligible / Engine._run_tb bỏ phần đã xong, bỏ qua TB chưa qua giai đoạn trước."""
+        if not hasattr(self, "l_auto"):
             return
-        parts = []
-        if c["chua"]:
-            parts.append(f"{c['chua']} từ Tiếp nhận")
-        if c["tn"]:
-            parts.append(f"{c['tn']} Nhập đơn")
-        if c["ld"]:
-            parts.append(f"{c['ld']} làm 5 tác vụ" if self.settings.scan_dir else f"{c['ld']} ◐ chờ gán thư mục TB")
-        self.l_auto.configure(text="Tự xác định công đoạn – lượt tới: " + " · ".join(parts))
+        self._plan_last = None
+        if self._running():
+            self.l_auto.configure(text="Đang chạy – mỗi TB làm tiếp đúng giai đoạn còn lại.")
+            return
+        stages = self._chosen_stages()
+        if not stages:
+            self.l_auto.configure(text=G("Chưa tích giai đoạn nào – nút ▶ Chạy bị khoá."))
+            return
+        if not self.ds:
+            self.l_auto.configure(text=f"Sẽ làm: {self._stage_names(stages)} – chọn file Excel để xem số TB.")
+            return
+        c = self._plan_last = self._plan(stages)
+        parts = [f"{name} {c[k]}" for k, name in (("A", "Tiếp nhận"), ("B", "Nhập đơn"), ("C", "Hoàn tất")) if c[k]]
+        if c["thieu"]:
+            parts.append(f"{c['thieu']} TB chưa qua giai đoạn trước – bỏ qua")
+        if c["cho_c"]:
+            parts.append(f"{c['cho_c']} TB ◐ chờ giai đoạn 3 (cần thư mục Thông báo)")
+        nb = sum(1 for h in self.ds.hoso if h.blocked)
+        n11 = self._n_can_thu_muc()
+        if not parts and nb and n11:
+            text = f"chưa có TB nào chạy được – {n11} TB cần thư mục Thông báo (P11): chọn ở hộp «2. Dữ liệu»."
+        elif not parts and nb:
+            text = f"chưa có TB nào chạy được – {nb} TB lỗi dữ liệu (xem cột «Vấn đề / Lỗi»)."
+        elif not parts:
+            text = "không còn TB nào cần làm với các giai đoạn đã tích."
+        else:
+            text = " · ".join(parts)
+        self.l_auto.configure(text=G("Lượt tới: " + text))
 
     def _tbs_for_status(self) -> list[str]:
         """TB đã tick (theo thứ tự Excel), không có thì TB đang chọn."""
