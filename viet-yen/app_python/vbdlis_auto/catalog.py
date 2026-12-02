@@ -1,0 +1,63 @@
+"""Danh mục lỗi lúc chạy (sinh từ bảng lỗi của tiện ích — README §8.2).
+
+action: warn = ghi cảnh báo rồi đi tiếp; skip_thua = bỏ thửa; skip_tb = tạm hoãn TB;
+retry = thử lại tối đa 2 lần; stop_worker = dừng luồng; lock_M = khóa TB (cần kiểm tra tay, không tự chạy lại).
+"""
+
+RUNTIME = {
+    'K-CHUAPORT': ('any', 'stop_worker', 'Bước này chưa được viết cho bản Python – tạm dùng tiện ích Chrome'),
+    'W-SBN-DUNG': ('A', 'warn', 'Số biên nhận … đã được sử dụng cho hồ sơ khác'),
+    'W-THUA-TONTAI': ('A', 'skip_thua', 'THÔNG BÁO – Thửa đất đã tồn tại'),
+    'W-TONTAI-MOITHUA': ('B', 'skip_thua', 'Thửa đã tồn tại (trong cửa sổ Nhập đơn đăng ký)'),
+    'W-GTTT-TONTAI': ('B', 'warn', 'Giấy tờ tùy thân đã tồn tại'),
+    'W-CAPNHAT-DIACHI': ('A', 'warn', 'Cập nhật địa chỉ tài sản – Đồng ý / Không'),
+    'W-MADON': ('B', 'skip_tb', 'Mã đơn trên trang khác Số biên nhận của TB – không nhập để tránh nhập nhầm hồ sơ'),
+    'W-DOICHIEU': ('B', 'skip_tb', 'Phiếu đối chiếu: <n> ô lệch so với dữ liệu (ví dụ: Thửa 12.346: diện tích trang 802 ≠ dữ liệu 820)'),
+    'W-PHAPLY': ('C', 'skip_tb', 'Không thể cập nhật dữ liệu pháp lý'),
+    'W-KYSO': ('C', 'skip_tb', 'Tập tin … chưa được ký số'),
+    'W-KETISO-LK3': ('C', 'warn', 'HỒ SƠ CHƯA ĐÁP ỨNG LIÊN KẾT 3 KHỐI LIÊN KẾT KHÔNG GIAN – Thửa đất … không tồn tại dữ liệu không gian. Bạn có thật sự muốn tiếp tục thực hiện kết ISO hay không?'),
+    'W-TRAHOSO-LK3': ('C', 'warn', 'Hồ sơ chưa đáp ứng liên kết 3 khối … Bạn có muốn tiếp tục trả hồ sơ?'),
+    'W-CHONNGUOI': ('any', 'skip_tb', 'Không tìm thấy đúng 1 dòng tài khoản trong cửa sổ Chọn người xử lý tác vụ tiếp theo'),
+    'W-HOPLA': ('any', 'skip_tb', 'Hộp thoại lạ – tiện ích không nhận ra và dừng lại'),
+    'W-DUP-HOSOSO': ('C', 'skip_tb', 'Có <n> hồ sơ cùng số biên nhận <KH…> (ngày tiếp nhận khác nhau – trùng?)'),
+    'W-TRAHOSO-Q': ('C', 'warn', 'Bạn có thật sự muốn trả hồ sơ hay không? – Đồng ý / Không'),
+    'W-LUUHOSO-Q': ('A', 'warn', 'XÁC NHẬN THÊM MỚI HỒ SƠ – Bạn có thật sự muốn thêm mới hồ sơ hay không?'),
+    'W-CHUYEN-Q': ('any', 'warn', 'Hộp xác nhận chuyển tiếp – Bạn có muốn chuyển tiếp hồ sơ?'),
+    'W-TOAST-LOI': ('any', 'skip_tb', 'Trang báo lỗi: "<nội dung toast>"'),
+    'K-TIMEOUT': ('any', 'retry', 'Hết thời gian chờ phần tử / trang phản hồi'),
+    'K-KHONGTHAY': ('any', 'retry', 'Không tìm thấy nút / ô cần điền trên trang'),
+    'K-CRASH': ('any', 'stop_worker', 'Chrome / ChromeDriver bị tắt đột ngột hoặc không phản hồi'),
+    'K-TRANG-LAI': ('any', 'retry', 'Trang VBDLIS tải lại bất ngờ giữa chừng'),
+    'K-CUASO-SAI': ('B', 'retry', 'Cửa sổ hiện không phải cửa sổ cần điền (đang mở cửa sổ khác)'),
+    'S-DANGXUAT': ('login', 'stop_worker', 'Phiên đăng nhập hết hạn – bị đưa về trang đăng nhập'),
+    'S-CAPTCHA': ('C', 'wait_captcha', 'Vui lòng giải CAPTCHA trên cửa sổ Chrome rồi bấm Tiếp tục'),
+    'M-LUUHOSO': ('A', 'lock_M', 'Đã bấm Lưu hồ sơ nhưng chưa xác nhận – cần kiểm tra tay trên VBDLIS'),
+    'M-THUCTHI': ('any', 'lock_M', 'Đã bấm Thực thi chuyển bước nhưng chưa xác nhận – cần kiểm tra tay'),
+    'M-KETISO': ('C', 'lock_M', 'Đã bấm Thực hiện Kết ISO nhưng chưa thấy xác nhận thành công – cần kiểm tra tay'),
+    'M-TRAHOSO': ('C', 'lock_M', 'Đã bấm Thực hiện Trả hồ sơ nhưng chưa xác nhận xong – cần kiểm tra tay'),
+    'W-CHOHOSO-LD': ('C', 'warn', 'Không tìm thấy hồ sơ trong Danh sách hồ sơ thụ lý – TB vẫn đang chờ Lãnh đạo ký'),
+    'W-5TB-LIEN': ('any', 'stop_worker', '5 TB liên tiếp tạm hoãn không làm được bước nào – có thể trang đổi giao diện hoặc mạng lỗi'),
+    'W-TRUNG-THUA-ALL': ('A', 'skip_tb', 'Mọi thửa của TB <x> đều bị bỏ qua – không còn thửa nào để tiếp nhận'),
+    'W-NHIEU-TB-MADON': ('B', 'skip_tb', 'Mã đơn <x> khớp cả TB <a>, <b>, … (dữ liệu trùng số biên nhận) – chọn đúng TB rồi bấm Chạy cả TB'),
+    'W-TAIKHOAN': ('B', 'skip_tb', 'Tài khoản đang đăng nhập là "<me>", khác tài khoản chuyên viên trong cài đặt ("<acc>") – sửa ở tab Biên nhận'),
+}
+
+ACTION_VI = {
+    "warn": "Cảnh báo, chạy tiếp",
+    "skip_thua": "Bỏ thửa, chạy tiếp",
+    "skip_tb": "Tạm hoãn TB",
+    "retry": "Thử lại",
+    "stop_worker": "Dừng luồng",
+    "lock_M": "Khóa TB – kiểm tra tay",
+    "wait_captcha": "Chờ người dùng giải CAPTCHA",
+}
+
+CIRCUIT_BREAKER = 5   # 5 TB liên tiếp thất bại → dừng luồng (W-5TB-LIEN)
+MAX_RETRY = 2
+
+def describe(code: str) -> str:
+    st, act, msg = RUNTIME.get(code, ("", "", code))
+    return f"{code} – {msg}"
+
+def action_of(code: str) -> str:
+    return RUNTIME.get(code, ("", "skip_tb", ""))[1]

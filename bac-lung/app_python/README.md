@@ -10,11 +10,11 @@
 > - Chế độ **Thật** hiện mới làm được **Đăng nhập / Kiểm tra phiên**, nên nút Chạy bị khóa.
 > - Muốn nhập thật thì tạm thời vẫn dùng tiện ích Chrome `08_VBDLIS_DIEN_NHANH`.
 
-Bản thiết kế đầy đủ nằm ở [../README.md](../README.md): §2 (tab/hồ sơ), §5 (mã kiểm tra), §7 (nhiều luồng), §8 (chính sách lỗi) và §10 (đăng nhập).
+Bản thiết kế đầy đủ (viết cho Việt Yên, phần chung vẫn đúng) nằm ở [../../viet-yen/README.md](../../viet-yen/README.md): §2 (tab/hồ sơ), §5 (mã kiểm tra), §7 (nhiều luồng), §8 (chính sách lỗi) và §10 (đăng nhập).
 
 ## Chạy file .exe (không cần cài Python)
 
-Bấm đúp vào `dist\VbdlisAuto.exe`. Có thể kéo thả một file `.xlsx` lên exe để nạp sẵn file đó.
+Bấm đúp vào `dist\VbdlisAuto-BacLung.exe`. Có thể kéo thả một file `.xlsx` lên exe để nạp sẵn file đó.
 
 - Lần đầu mở mất vài giây, vì exe một-file phải tự giải nén trước khi chạy.
 - Windows SmartScreen có thể cảnh báo, vì exe chưa được ký số. Bấm **More info → Run anyway**.
@@ -86,7 +86,7 @@ Các mức thông báo (cột «Vấn đề» và chi tiết TB):
 
 > Tk trên Windows vẽ hỏng phần lớn emoji/ký hiệu, nên giao diện thay bằng ký hiệu an toàn (√ × ▲ ● ○ ► ≈). File kết quả và nhật ký vẫn giữ ký hiệu gốc.
 
-**Dữ liệu lỗi thì bỏ luôn:** mọi cột Excel được kiểm tra khi nạp file (số TB, số biên nhận, địa chỉ, chủ sử dụng, người nộp, thửa, MĐSD, thời hạn, nguồn gốc, dòng nối tiếp ghi khác dòng đầu…). TB có lỗi cứng hiện «✗ Bỏ qua (lỗi Excel)», không được mở trên VBDLIS; app chỉ nhập các TB đủ dữ liệu. Muốn nhập cả TB đó thì sửa Excel rồi bấm **Nạp lại**. Danh sách mã kiểm tra: [../README.md §5](../README.md).
+**Dữ liệu lỗi thì bỏ luôn:** mọi cột Excel được kiểm tra khi nạp file (số TB, số biên nhận, địa chỉ, chủ sử dụng, người nộp, thửa, MĐSD, thời hạn, nguồn gốc, dòng nối tiếp ghi khác dòng đầu…). TB có lỗi cứng hiện «✗ Bỏ qua (lỗi Excel)», không được mở trên VBDLIS; app chỉ nhập các TB đủ dữ liệu. Muốn nhập cả TB đó thì sửa Excel rồi bấm **Nạp lại**. Danh sách mã kiểm tra: [../../viet-yen/README.md §5](../../viet-yen/README.md).
 
 Sơ đồ mọi trường hợp thiếu / sai dữ liệu: [../SO_DO_TRUONG_HOP.md](../SO_DO_TRUONG_HOP.md).
 

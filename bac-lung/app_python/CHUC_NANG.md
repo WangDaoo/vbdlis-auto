@@ -1,9 +1,9 @@
 # VBDLIS Auto: tóm tắt chức năng để dựng thiết kế giao diện
 
-Tài liệu này liệt kê **mọi chức năng, vùng màn hình, nút, trạng thái và thông báo** của bản thử hiện tại (Python + tkinter, `dist\VbdlisAuto.exe`). Mục đích là để vẽ lại giao diện, ví dụ bằng WinForms hay Figma, mà không phải đọc mã.
+Tài liệu này liệt kê **mọi chức năng, vùng màn hình, nút, trạng thái và thông báo** của bản thử hiện tại (Python + tkinter, `dist\VbdlisAuto-BacLung.exe`). Mục đích là để vẽ lại giao diện, ví dụ bằng WinForms hay Figma, mà không phải đọc mã.
 
 Các tài liệu liên quan:
-- Thiết kế kỹ thuật đầy đủ: [../README.md](../README.md)
+- Thiết kế kỹ thuật đầy đủ (viết cho Việt Yên, phần chung vẫn đúng): [../../viet-yen/README.md](../../viet-yen/README.md)
 - Cách cài và chạy: [README.md](README.md)
 
 > **Bố cục đã đổi (26/11/2026).** Mục 2–4, 6 và 8 dưới đây tả bố cục cũ (tab trên, cột phải, vùng thông báo dưới).

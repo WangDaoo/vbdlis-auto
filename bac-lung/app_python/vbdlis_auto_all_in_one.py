@@ -1,4 +1,4 @@
-r"""VBDLIS Auto – Bản gộp 1 file Python duy nhất (All-in-One).
+r"""VBDLIS Auto – Bắc Lũng – Bản gộp 1 file Python duy nhất (All-in-One).
 
 Chứa toàn bộ mã nguồn của gói vbdlis_auto (models, config, catalog, parsing, scan_dir,
 validator, excel_io, state, sbn_match, cdp, chrome, np_lib, engine, tao_file_mau, ui) dưới dạng mã nguồn thuần
@@ -257,6 +257,7 @@ class Settings:
     loai_hsq_don: str = "Đơn đăng ký"                 # Lưu kho hồ sơ quét: Loại của dòng ĐƠN ĐĂNG KÝ
     loai_hsq_giay_to: str = "Giấy tờ hồ sơ"           # … dòng GIẤY TỜ
     loai_hsq_thong_bao: str = "Thông báo xác nhận kết quả đăng ký"   # … dòng THÔNG BÁO THỬA
+    tu_ket_iso: bool = True                           # Hoàn tất: tự bấm Kết ISO; tắt = dừng trước Kết ISO để làm tay
     tre_thao_tac_ms: int = 1500                       # nghỉ giữa các thao tác trên trang (như tiện ích)
     noi_cap: str = "Cục Cảnh sát Quản lý hành chính về TTXH"
     demo_loi_pct: int = 15         # Mô phỏng: % TB gặp lỗi giả

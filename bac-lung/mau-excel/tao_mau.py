@@ -1,11 +1,11 @@
-"""Tạo các file Excel MẪU (dữ liệu GIẢ) để nạp vào app VBDLIS Auto.
+"""Tạo các file MẪU (dữ liệu GIẢ) để nạp vào app VBDLIS Auto – Bắc Lũng.
 
-    python mau-excel/tao_mau.py            → ghi vào thư mục mau-excel/
+    python bac-lung/mau-excel/tao_mau.py   → ghi vào thư mục bac-lung/mau-excel/
 
-Ra 3 file:
-  bac-lung_du-lieu-MAU.xlsx   dạng «DuLieu» 19 cột (đầu ra của skill lap-excel-vbdlis-bac-lung) – xã Bắc Lũng
-  viet-yen_mau_dung.xlsx       dạng 1 dòng / TB (app tự tạo ở nút «Tạo file mẫu») – không lỗi cứng
-  viet-yen_mau_co_loi.xlsx     như trên nhưng cố ý có lỗi để xem app báo
+Ra:
+  bac-lung_du-lieu-MAU.xlsx    dạng «DuLieu» 19 cột (đầu ra của skill lap-excel-vbdlis-bac-lung) – xã Bắc Lũng
+  bac-lung_thu-muc-scan-MAU/   TB <số>/DDK.pdf + TBT <tờ>_<thửa>.pdf (PDF giả) – thử bước Lưu kho nhiều Thông báo
+(Mẫu Việt Yên dạng 1 dòng / TB: viet-yen/mau-excel/tao_mau.py.)
 
 Mọi họ tên, số giấy tờ, số TB, tờ/thửa đều GIẢ. Số giấy tờ giả theo quy ước của app:
   nam 1990 → 0000900000xx,  nữ 1995 → 0001950000xx  (khớp năm sinh / giới tính, không trùng người thật).
@@ -141,13 +141,6 @@ def main(out: str = HERE) -> list[str]:
     p = os.path.join(out, "bac-lung_du-lieu-MAU.xlsx")
     ghi_du_lieu(p)
     made = [p, ghi_thu_muc_scan(os.path.join(out, "bac-lung_thu-muc-scan-MAU"))]
-    app = os.path.join(os.path.dirname(HERE), "app_python")
-    sys.path.insert(0, app)
-    from vbdlis_auto import tao_file_mau  # mẫu dạng 1 dòng / TB của chính app
-    for src in tao_file_mau.write_samples(out):
-        dst = os.path.join(out, "viet-yen_" + os.path.basename(src))
-        os.replace(src, dst)
-        made.append(dst)
     return made
 
 
