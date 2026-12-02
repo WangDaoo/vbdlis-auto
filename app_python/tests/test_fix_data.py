@@ -76,7 +76,7 @@ class TestR15OntClnSlash(unittest.TestCase):
     def test_resolve_mdsd_ont_slash_cln_becomes_odt(self):
         t = P.parse_thua("12.345; 150; ONT/CLN")
         P.resolve_mdsd(t, {})
-        self.assertEqual(t["mdsd"], "ODT")
+        self.assertEqual(t["mdsd"], "ONT")          # Bắc Lũng: đất ở nông thôn điền ONT
         self.assertEqual(t["thoi_han"], P.THOI_HAN_DAT_O)
         self.assertEqual(t["nguon_goc"], P.NGUON_GOC_DAT_O)
 
@@ -186,15 +186,15 @@ class TestR19NumericCCCD(unittest.TestCase):
 
 class TestR20T09WhenNoOwners(unittest.TestCase):
     def test_t09_fires_when_no_owners_but_nguoi_nop_incomplete(self):
-        # chu = [], nguoi_nop_raw chỉ có tên → T09 phải bắn
+        # chu = [], không có người nộp → T09 phải bắn (Bắc Lũng chỉ bắt buộc họ tên + địa chỉ)
         thua = [P.parse_thua("12.345; 150; CLN")]
         P.resolve_mdsd(thua[0], {})
         thua[0]["dien_tich"] = "150"
         h = _make_hoso(sbn_raw="KH 2959.07777.12.345", chu=[], thua=thua,
-                       nguoi_nop_raw="NGUYỄN VĂN GIẢ")
+                       nguoi_nop_raw="")
         ds = _validate_hoso(h)
         codes = _codes(ds)
-        # T08 vì không có chủ, và T09 vì người nộp thiếu số giấy tờ
+        # T08 vì không có chủ, và T09 vì thiếu họ tên người nộp
         self.assertIn("T09", codes, codes)
 
 

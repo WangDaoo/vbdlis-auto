@@ -9,6 +9,9 @@
 > Mọi tên, số giấy tờ, số TB trong tài liệu này là **dữ liệu giả** (NGUYỄN VĂN GIẢ, TB 9101–9104).
 >
 > **Cập nhật 29/11/2026:** đã có ứng dụng Python chạy được (v0.2.0) – xem tình trạng ở [TOM_TAT_DU_AN.md](TOM_TAT_DU_AN.md).
+>
+> **Cập nhật 02/12/2026:** code app ở [app_python/](app_python/) (chạy `python -m vbdlis_auto`); Excel + thư mục scan mẫu
+> (dữ liệu giả) ở [mau-excel/](mau-excel/); skill Claude Code (Bắc Lũng, lập Excel, nhập đơn) ở [skills/](skills/).
 
 ---
 

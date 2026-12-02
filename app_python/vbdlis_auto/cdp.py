@@ -259,10 +259,11 @@ const submitBtn = near => { const f = near && near.closest('form');
 const errText = () => { const e = [...document.querySelectorAll('.alert-danger,.alert-error,.text-danger,.error,.error-message,' +
   '.invalid-feedback,.validation-summary-errors,.field-validation-error,[role=alert],.toast-error,.ant-message-error,.el-message--error')]
   .filter(el => vis(el) && el.textContent.trim()); return e.length ? e.map(x => x.textContent.trim()).join(' · ').slice(0, 160) : ''; };
+const isAcc = """ + config.ACCOUNT_JS + r""";
 const names = () => { const v = new Set();
   for (const el of document.querySelectorAll('header *, nav *, .navbar *, .main-header *, .page-header *, .top-menu *, .user-info *, .dropdown-user *')) {
     if (el.children.length || el.closest('.modal, [role="dialog"], table, .dropdown-menu')) continue;
-    if (!vis(el)) continue; const t = (el.textContent || '').trim(); if (/^bgi\.[\w.]+$/i.test(t)) v.add(t.toLowerCase()); }
+    if (!vis(el)) continue; const t = (el.textContent || '').trim(); if (isAcc(el, t)) v.add(t.toLowerCase()); }
   return [...v]; };
 const state = () => ({url: location.href, ready: document.readyState, captcha: captcha(), pw: !!pw(),
   user: !!userBox(), otp: otpBoxes().length, remember: !!remember(), err: errText(), names: names()});
@@ -453,14 +454,7 @@ def check_login(n: int, settings) -> tuple[bool, str]:
         return False, "S-DANGXUAT – không ở trang VBDLIS"
     if st.get("pw") or st.get("otp"):
         return False, "S-DANGXUAT – đang hiện ô mật khẩu / mã (chưa đăng nhập)"
-    names = st.get("names") or []
-    if len(names) != 1:
-        return False, "S-DANGXUAT – không thấy đúng 1 tên tài khoản bgi.* ở đầu trang"
-    me = names[0]
-    acc = (settings.tai_khoan or "").strip().lower()
-    if acc and me != acc:
-        return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"
-    return True, me
+    return config.judge_login(st.get("names"), settings.tai_khoan)
 
 
 def _who(st: dict) -> str:

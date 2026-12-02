@@ -57,6 +57,7 @@ class HoSo:
     errors: list[str] = field(default_factory=list)
     finished_at: str = ""
     screenshot: str = ""
+    hoan: bool = False                         # ⏸ Tạm hoãn (người dùng đặt) – app không chạy TB này
 
     @property
     def blocked(self) -> bool:

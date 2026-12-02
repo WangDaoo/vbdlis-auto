@@ -78,6 +78,9 @@ class TestCaptchaWait(unittest.TestCase):
             def begin_tb(self, h):
                 pass
 
+            def precheck(self, h, stage, step):   # trang giả: không có popup Quy trình để đọc
+                return False
+
             def has_captcha(self):
                 return state["captcha"]
 
@@ -85,7 +88,7 @@ class TestCaptchaWait(unittest.TestCase):
                 state["shown"] += 1
 
             def do(self, h, stage, step, attempt):
-                if step == "Lưu kho hồ sơ quét":
+                if step == "⚠ Lưu kho hồ sơ quét":
                     def push(f):
                         state["uploaded"].append(f["kind"])
                         if f["kind"] == "DDK":
@@ -150,6 +153,9 @@ class TestCaptchaWait(unittest.TestCase):
             def begin_tb(self, h):
                 pass
 
+            def precheck(self, h, stage, step):   # trang giả: không có popup Quy trình để đọc
+                return False
+
             def has_captcha(self):
                 return state["captcha"]
 
@@ -157,7 +163,7 @@ class TestCaptchaWait(unittest.TestCase):
                 state["shown"] += 1
 
             def do(self, h, stage, step, attempt):
-                if step == "Lưu kho hồ sơ quét":
+                if step == "⚠ Lưu kho hồ sơ quét":
                     def push(f):
                         state["uploaded"].append(f["kind"])
                         state["captcha"] = False  # sau khi đẩy xong file đầu thì hết
@@ -214,6 +220,9 @@ class TestCaptchaWait(unittest.TestCase):
             def begin_tb(self, h):
                 pass
 
+            def precheck(self, h, stage, step):   # trang giả: không có popup Quy trình để đọc
+                return False
+
             def has_captcha(self):
                 return True
 
@@ -221,7 +230,7 @@ class TestCaptchaWait(unittest.TestCase):
                 pass
 
             def do(self, h, stage, step, attempt):
-                if step == "Lưu kho hồ sơ quét":
+                if step == "⚠ Lưu kho hồ sơ quét":
                     self.upload_scan_files(h, lambda f: uploaded.append(f["kind"]))
 
             def screenshot(self, path):

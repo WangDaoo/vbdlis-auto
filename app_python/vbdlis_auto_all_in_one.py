@@ -1,7 +1,7 @@
 r"""VBDLIS Auto – Bản gộp 1 file Python duy nhất (All-in-One).
 
 Chứa toàn bộ mã nguồn của gói vbdlis_auto (models, config, catalog, parsing, scan_dir,
-validator, excel_io, state, cdp, chrome, engine, tao_file_mau, ui) dưới dạng mã nguồn thuần
+validator, excel_io, state, sbn_match, cdp, chrome, np_lib, engine, tao_file_mau, ui) dưới dạng mã nguồn thuần
 để chạy độc lập hoặc chỉnh sửa trực tiếp trong 1 file duy nhất.
 
 Cách chạy (cần Python 3.11+, pip install openpyxl selenium websocket-client):
@@ -22,7 +22,6 @@ _SOURCES: dict[str, str] = {}
 _SOURCES['vbdlis_auto'] = r'''
 """VBDLIS Auto – bản thử Python/tkinter: nạp Excel, kiểm tra, chạy nhiều luồng (mỗi luồng 1 hồ sơ Chrome)."""
 __version__ = "0.1.0"
-
 '''
 
 # ==============================================================================
@@ -88,6 +87,7 @@ class HoSo:
     errors: list[str] = field(default_factory=list)
     finished_at: str = ""
     screenshot: str = ""
+    hoan: bool = False                         # ⏸ Tạm hoãn (người dùng đặt) – app không chạy TB này
 
     @property
     def blocked(self) -> bool:
@@ -118,7 +118,6 @@ class Dataset:
 
     def count(self, level: str) -> int:
         return sum(1 for i in self.all_issues() if i.level == level)
-
 '''
 
 # ==============================================================================
@@ -138,6 +137,11 @@ BASE_URL = "https://bgi.mplis.gov.vn/"
 BASE_PORT = 9221            # luồng N dùng cổng 9221+N
 MAX_WORKERS = 32          # cổng 9222…9253; mỗi luồng 1 hồ sơ Chrome riêng, khoảng 300–500 MB RAM/luồng
 LOGIN_MODES = ("manual", "auto")   # manual = Đăng nhập thủ công | auto = Tự động đăng nhập
+NGHIEP_VU = "bac_lung"
+BL_PHUONG_XA = "7498"                       # Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)
+BL_QUY_TRINH = "BNI_XA_KH2959_DK_KCG"       # XA_KH2959: Đăng ký đất đai … lần đầu (Thực hiện KH 2959)
+# Cài đặt cũ (bản Việt Yên) lưu giá trị Phường Việt Yên → khi đổi sang nghiệp vụ Bắc Lũng thì bỏ các ô này
+_DOI_NGHIEP_VU = ("phuong_xa", "quy_trinh")
 # Chế độ nhẹ: mặc định chỉ chặn ảnh, font và đo lượt truy cập – KHÔNG chặn .js/.css/API của VBDLIS.
 NHE_CHAN_MAC_DINH = ("*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.woff *.woff2 *.ttf *.otf *.eot "
                      "*google-analytics.com* *googletagmanager.com*")
@@ -172,6 +176,53 @@ def port_of(n: int) -> int:
     return BASE_PORT + n
 
 
+def parse_luong(text: str, workers: int) -> tuple[list[int], str]:
+    """Ô «Chỉ chạy luồng»: «2», «2,3», «2-4» (trống = mọi luồng 1…workers). Trả (danh sách luồng, lỗi)."""
+    t = str(text or "").replace(";", ",").replace(" ", ",").strip(", ")
+    if not t:
+        return list(range(1, workers + 1)), ""
+    out: list[int] = []
+    for part in (x for x in t.split(",") if x):
+        a, _, b = part.partition("-")
+        try:
+            lo, hi = int(a), int(b or a)
+        except ValueError:
+            return [], f"Ô «Chỉ chạy luồng» không hiểu «{part}» – ghi số luồng, vd 2 hoặc 2,3 hoặc 2-4"
+        if lo > hi:
+            lo, hi = hi, lo
+        for n in range(lo, hi + 1):
+            if not 1 <= n <= workers:
+                return [], f"Không có luồng {n} (Số luồng đang là {workers}) – sửa ô «Chỉ chạy luồng» hoặc tăng Số luồng"
+            if n not in out:
+                out.append(n)
+    return sorted(out), ""
+
+
+# Chữ tên tài khoản ở thanh trên cùng VBDLIS: có thể là «bgi.xxx» hoặc tên không tiền tố («abcct123»).
+# Lọc ở trang (JS): chữ liền, không dấu, bắt đầu bằng chữ cái; có số / dấu chấm / gạch dưới, hoặc nằm trong <b>/<strong>.
+ACCOUNT_JS = r"""((el, t) => /^[a-z][\w.@-]{2,49}$/i.test(t)
+  && (/[\d._@]/.test(t) || /^(B|STRONG)$/.test(el.tagName) || !!el.closest('.user-info, .dropdown-user, .user-name, .username')))"""
+
+
+def judge_login(names, tai_khoan: str) -> tuple[bool, str]:
+    """Chọn tài khoản đang đăng nhập từ các tên đọc được ở đầu trang, so với tài khoản cài đặt (nếu có)."""
+    ns = sorted({str(x).strip().lower() for x in (names or []) if str(x).strip()})
+    acc = (tai_khoan or "").strip().lower()
+    if acc and acc in ns:
+        return True, acc
+    if not ns:
+        return False, "S-DANGXUAT – không đọc được tên tài khoản ở đầu trang (chưa đăng nhập?)"
+    if len(ns) > 1:
+        if acc:
+            return False, f"W-TAIKHOAN – không thấy {acc} ở đầu trang (thấy: {', '.join(ns[:5])})"
+        return False, (f"S-DANGXUAT – thấy nhiều chữ giống tên tài khoản ({', '.join(ns[:5])}) – "
+                       "điền ô Tài khoản chuyên viên ở Cài đặt")
+    me = ns[0]
+    if acc and me != acc:
+        return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"
+    return True, me
+
+
 @dataclass
 class Settings:
     base_url: str = BASE_URL
@@ -180,17 +231,33 @@ class Settings:
     profiles_dir: str = ""         # trống = mặc định <data_dir>/profiles (lưu phiên Chrome w1, w2, …)
     login_mode: str = "manual"     # manual (Đăng nhập thủ công) | auto (Tự động đăng nhập)
     workers: int = 2
+    chi_luong: str = ""            # chỉ chạy các luồng này, vd «2» / «2,3» / «2-4»; trống = mọi luồng 1…workers
     mode: str = "demo"             # demo | real
     dry_run: bool = True           # Chạy thử: dừng trước mọi nút ⚠ không hoàn tác được
     only_valid: bool = False       # Chỉ chạy TB đạt chuẩn (mặc định: nghiêm ngặt)
     stage_a: bool = True           # Tiếp nhận hồ sơ
     stage_b: bool = True           # Nhập đơn đăng ký → chuyển LĐ
     stage_c: bool = False          # Hồ sơ quét → Kết ISO → Trả hồ sơ
-    tai_khoan: str = ""            # bgi.xxx — tài khoản chuyên viên (để so với tên trên trang)
-    phuong_xa: str = "Phường Việt Yên (Phường Bích Động - Thị xã Việt Yên cũ)"
-    quy_trinh: str = "XA_KH2959"
+    tai_khoan: str = ""            # tài khoản chuyên viên, đúng chữ ở đầu trang VBDLIS (vd abcct123, bgi.xxx)
+    nghiep_vu: str = NGHIEP_VU     # quy trình nghiệp vụ đang dùng (Xã Bắc Lũng theo video 3 bước)
+    phuong_xa: str = BL_PHUONG_XA  # mã (value) hoặc chữ đầu của lựa chọn trong ô Phường/Xã
+    quy_trinh: str = BL_QUY_TRINH  # mã (value) hoặc chữ đầu của lựa chọn trong ô Quy trình/Thủ tục
     dieu_kien_cap_giay: str = "Chưa đủ điều kiện cấp giấy"
     dang_ky_lan_dau: bool = True
+    # --- Xã Bắc Lũng (theo video «Nhập bước 1», «Nhập bước 2», «Bước 4») ---
+    ten_giay_to_tn: str = "Đơn đăng ký+GT"            # Tiếp nhận: tên giấy tờ đính kèm (tải lên PDF, tick Đã ký số)
+    # 1 chuyên viên + 1 lãnh đạo: chuyên viên nhận ở «2. Chuyên viên» và «5. Trả kết quả», lãnh đạo ở «3. Lãnh đạo»
+    # Không ghi sẵn tài khoản thật trong mã (repo công khai): điền ở tab Cài đặt, lưu trong settings.json trên máy.
+    tk_chuyen_vien: str = ""                           # Tiếp nhận → «2. Chuyên viên»; Hoàn tất → «5. Trả kết quả»
+    tk_lanh_dao: str = ""                             # Nhập đơn → «3. Lãnh đạo UBND xã»
+    thoi_han_nn: str = "50 năm kể từ ngày cấp Giấy chứng nhận"     # thửa nông nghiệp (LUC, BHK, CLN…)
+    nguon_goc_nn: str = "Nhà nước giao đất không thu tiền sử dụng đất"
+    thoi_han_dat_o: str = "Lâu dài"                   # thửa đất ở (ONT/ODT)
+    nguon_goc_dat_o: str = "2"                        # mã lựa chọn (theo tiện ích Bắc Lũng) hoặc chữ hiển thị
+    loai_hsq_don: str = "Đơn đăng ký"                 # Lưu kho hồ sơ quét: Loại của dòng ĐƠN ĐĂNG KÝ
+    loai_hsq_giay_to: str = "Giấy tờ hồ sơ"           # … dòng GIẤY TỜ
+    loai_hsq_thong_bao: str = "Thông báo xác nhận kết quả đăng ký"   # … dòng THÔNG BÁO THỬA
+    tre_thao_tac_ms: int = 1500                       # nghỉ giữa các thao tác trên trang (như tiện ích)
     noi_cap: str = "Cục Cảnh sát Quản lý hành chính về TTXH"
     demo_loi_pct: int = 15         # Mô phỏng: % TB gặp lỗi giả
     demo_toc_do: float = 1.0       # Mô phỏng: hệ số thời gian (nhỏ = nhanh)
@@ -220,6 +287,10 @@ def load_settings() -> Settings:
             raw = json.load(f)
     except (OSError, ValueError):
         return s
+    if raw.get("nghiep_vu") != NGHIEP_VU:
+        for k in _DOI_NGHIEP_VU:
+            raw.pop(k, None)
+        raw["nghiep_vu"] = NGHIEP_VU
     for k, v in raw.items():
         if hasattr(s, k) and k != "stages":
             setattr(s, k, v)
@@ -227,6 +298,11 @@ def load_settings() -> Settings:
     if s.login_mode not in LOGIN_MODES:
         s.login_mode = "manual"
     s.profiles_dir = str(s.profiles_dir or "").strip()
+    s.chi_luong = str(s.chi_luong or "").strip()
+    try:
+        s.tre_thao_tac_ms = max(0, min(10000, int(s.tre_thao_tac_ms)))
+    except (TypeError, ValueError):
+        s.tre_thao_tac_ms = 1500
     return s
 
 
@@ -236,7 +312,6 @@ def save_settings(s: Settings) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(asdict(s), f, ensure_ascii=False, indent=2)
         os.replace(tmp, settings_path())
-
 '''
 
 # ==============================================================================
@@ -264,6 +339,7 @@ RUNTIME = {
     'W-TRAHOSO-LK3': ('C', 'warn', 'Hồ sơ chưa đáp ứng liên kết 3 khối … Bạn có muốn tiếp tục trả hồ sơ?'),
     'W-CHONNGUOI': ('any', 'skip_tb', 'Không tìm thấy đúng 1 dòng tài khoản trong cửa sổ Chọn người xử lý tác vụ tiếp theo'),
     'W-HOPLA': ('any', 'skip_tb', 'Hộp thoại lạ – tiện ích không nhận ra và dừng lại'),
+    'W-MANHINH': ('any', 'skip_tb', 'Màn hình trên Chrome không đúng / đã đổi so với lúc bấm – mở lại đúng hồ sơ rồi bấm lại'),
     'W-DUP-HOSOSO': ('C', 'skip_tb', 'Có <n> hồ sơ cùng số biên nhận <KH…> (ngày tiếp nhận khác nhau – trùng?)'),
     'W-TRAHOSO-Q': ('C', 'warn', 'Bạn có thật sự muốn trả hồ sơ hay không? – Đồng ý / Không'),
     'W-LUUHOSO-Q': ('A', 'warn', 'XÁC NHẬN THÊM MỚI HỒ SƠ – Bạn có thật sự muốn thêm mới hồ sơ hay không?'),
@@ -278,9 +354,17 @@ RUNTIME = {
     'S-CAPTCHA': ('C', 'wait_captcha', 'Vui lòng giải CAPTCHA trên cửa sổ Chrome rồi bấm Tiếp tục'),
     'M-LUUHOSO': ('A', 'lock_M', 'Đã bấm Lưu hồ sơ nhưng chưa xác nhận – cần kiểm tra tay trên VBDLIS'),
     'M-THUCTHI': ('any', 'lock_M', 'Đã bấm Thực thi chuyển bước nhưng chưa xác nhận – cần kiểm tra tay'),
-    'M-KETISO': ('C', 'lock_M', 'Đã bấm Thực hiện Kết ISO nhưng chưa thấy xác nhận thành công – cần kiểm tra tay'),
+    'M-KETISO': ('C', 'lock_M', 'Kết ISO chưa xác nhận xong (đã bấm Thực hiện mà chưa thấy thành công, hoặc trang chưa tự tích «Đã xử lý») – kiểm tra tay; đã Kết ISO thật thì tích tay «Đã xử lý» rồi chọn «Đã kiểm» / chạy lại'),
     'M-TRAHOSO': ('C', 'lock_M', 'Đã bấm Thực hiện Trả hồ sơ nhưng chưa xác nhận xong – cần kiểm tra tay'),
     'W-CHOHOSO-LD': ('C', 'warn', 'Không tìm thấy hồ sơ trong Danh sách hồ sơ thụ lý – TB vẫn đang chờ Lãnh đạo ký'),
+    'W-SBN-THIEU': ('B', 'skip_tb', 'TB chưa có Số biên nhận – chạy Tiếp nhận trước hoặc ghi Số biên nhận (15 số) vào Excel'),
+    'W-THIEUFILE': ('any', 'skip_tb', 'Thiếu file PDF cần tải lên (Đơn đăng ký / Giấy tờ / Thông báo thửa)'),
+    'W-KHONGTHAYHS': ('any', 'skip_tb', 'Không tìm thấy hồ sơ theo Số biên nhận trong Danh sách hồ sơ thụ lý (chưa tới lượt / đã chuyển đi)'),
+    'M-PHAPLY': ('C', 'lock_M', 'Đã bấm Thực hiện Cập nhật dữ liệu pháp lý nhưng chưa xác nhận xong – cần kiểm tra tay'),
+    'M-GIAYTO': ('C', 'lock_M', 'Đã tải / Cập nhật Giấy tờ đính kèm nhưng chưa xác nhận xong – cần kiểm tra tay'),
+    'M-LUUKHO': ('C', 'lock_M', 'Đã bấm Cập nhật Lưu kho hồ sơ quét nhưng chưa xác nhận xong – cần kiểm tra tay'),
+    'W-KETISO-TICK': ('C', 'warn', 'Kết ISO xong mà ô «Đã xử lý» của Kết ISO chưa tự tích – xem trên VBDLIS'),
+    'W-GHICHU': ('any', 'warn', 'Ghi chú khi chạy (trang báo, tool đã xử lý theo tiện ích rồi làm tiếp)'),
     'W-5TB-LIEN': ('any', 'stop_worker', '5 TB liên tiếp tạm hoãn không làm được bước nào – có thể trang đổi giao diện hoặc mạng lỗi'),
     'W-TRUNG-THUA-ALL': ('A', 'skip_tb', 'Mọi thửa của TB <x> đều bị bỏ qua – không còn thửa nào để tiếp nhận'),
     'W-NHIEU-TB-MADON': ('B', 'skip_tb', 'Mã đơn <x> khớp cả TB <a>, <b>, … (dữ liệu trùng số biên nhận) – chọn đúng TB rồi bấm Chạy cả TB'),
@@ -306,7 +390,6 @@ def describe(code: str) -> str:
 
 def action_of(code: str) -> str:
     return RUNTIME.get(code, ("", "skip_tb", ""))[1]
-
 '''
 
 # ==============================================================================
@@ -319,16 +402,21 @@ Không có I/O ở đây — chỉ hàm thuần, dễ test.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
 PREFIX_SBN = "KH 2959.07777."
 
-THOI_HAN_MAC_DINH = "50 năm"
+# Mặc định theo video Xã Bắc Lũng («Nhập bước 2»); khi chạy thật app lấy giá trị trong Cài đặt.
+THOI_HAN_MAC_DINH = "50 năm kể từ ngày cấp Giấy chứng nhận"
 THOI_HAN_DAT_O = "Lâu dài"
-NGUON_GOC_MAC_DINH = "Công nhận QSDĐ như giao đất không thu tiền sử dụng đất"
+NGUON_GOC_MAC_DINH = "Nhà nước giao đất không thu tiền sử dụng đất"
 NGUON_GOC_DAT_O = "Công nhận QSDĐ như giao đất có thu tiền sử dụng đất"
-MDSD_DAT_O = {"ONT", "ONT+CLN", "CLN+ONT"}  # phường = đô thị → điền ODT (R15: ONT/CLN normalised to ONT+CLN at parse time)
+# Xã = nông thôn → thửa đất ở điền ONT (bản Phường Việt Yên cũ điền ODT).
+# R15: ONT/CLN được chuẩn hoá thành ONT+CLN lúc đọc.
+MDSD_DAT_O = {"ONT", "ODT", "ONT+CLN", "CLN+ONT", "ODT+CLN", "CLN+ODT"}
+MDSD_DAT_O_DIEN = "ONT"
 
 LOAI_GT_CCCD = "Căn cước công dân"
 LOAI_GT_CC = "Căn cước"
@@ -520,14 +608,21 @@ def norm_area(raw) -> tuple[str | None, str | None]:
 
 # ---------------------------------------------------------------- số biên nhận
 
-SBN_RE = re.compile(r"^KH 2959\.07777\.\d+\.\d+(-\d+\.\d+)*$")
+SBN_RE = re.compile(r"^KH 2959\.07777\.\d+\.\d+(-\d+\.\d+)*$")   # dạng cũ (Phường Việt Yên)
+SBN_SO_RE = re.compile(r"^\d{15}$")    # Bắc Lũng: VBDLIS tự cấp lúc Lưu Tiếp nhận, vd 749812026001234
 
 
-def build_bien_nhan(raw: str, thua: list[dict]) -> str:
+def sbn_hop_le(sbn: str) -> bool:
+    return bool(SBN_SO_RE.match(sbn or "") or SBN_RE.match(sbn or ""))
+
+
+def build_bien_nhan(raw: str, thua: list[dict] | None = None) -> str:
+    """Chuẩn hoá Số biên nhận ghi trong Excel. Trống → "" (VBDLIS cấp số lúc Tiếp nhận, không tự ghép)."""
     s = re.sub(r"\s+", " ", str(raw or "")).strip()
     if not s:
-        pairs = [f"{t['so_to']}.{t['so_thua']}" for t in thua if t.get("so_to") and t.get("so_thua")]
-        return PREFIX_SBN + "-".join(pairs) if pairs else ""
+        return ""
+    if re.fullmatch(r"[\d\s.]+", s) and len(re.sub(r"\D", "", s)) == 15:
+        return re.sub(r"\D", "", s)       # 7498 1202 6001 234 → 749812026001234
     if re.match(r"^kh\b", s, re.I):
         return re.sub(r"^kh\s*", "KH ", s, flags=re.I)
     if re.fullmatch(r"\d+\.\d+(-\d+\.\d+)*", s.replace(" ", "")):
@@ -549,44 +644,122 @@ def pairs_of_sbn(sbn: str) -> list[str]:
 
 # ---------------------------------------------------------------- file hồ sơ quét
 
+# Loại file:
+#   DDK  – Đơn đăng ký (DON DANG KY_07498_signed.pdf, …DDK…)
+#   GT   – Giấy tờ (GIAY TO_07498_signed.pdf)
+#   TBT  – Thông báo của 1 thửa: CHUACOGIAY_07498_{tờ}_{thửa}-TB[_signed].pdf hoặc «TBT {tờ}_{thửa}.pdf» (có to/thua)
+#   TBXN – Thông báo xác nhận (dạng cũ, 1 file cho cả hồ sơ)
+_TBT_RE = re.compile(r"(?:^| )(\d+) (\d+) tb(?: |$)")
+_TBT2_RE = re.compile(r"(?:^| )tbt (\d+) (\d+)(?: |$)")    # «TBT 56_399.pdf» (thư mục TB đợt 2)
+
+
+def file_info(name: str) -> dict:
+    """Đoán loại file theo tên → {"kind", "signed", "to", "thua"} ("kind" rỗng nếu không nhận ra)."""
+    base = os.path.splitext(os.path.basename(str(name or "")))[0]
+    n = re.sub(r"[^a-z0-9]+", " ", norm(base)).strip()
+    w = " " + n + " "
+    out = {"kind": "", "signed": " signed " in w, "to": "", "thua": ""}
+    m = _TBT_RE.search(n) or _TBT2_RE.search(n)
+    if m:
+        out.update(kind="TBT", to=str(int(m.group(1))), thua=str(int(m.group(2))))
+    elif " ddk " in w or " don dang ky " in w:
+        out["kind"] = "DDK"
+    elif " tbxn " in w or " thong bao xac nhan " in w:
+        out["kind"] = "TBXN"
+    elif " giay to " in w or w.startswith(" gt "):
+        out["kind"] = "GT"
+    return out
+
+
 def parse_file_line(line: str) -> dict:
     s = str(line).strip().strip("\"'")
     kind = ""
-    m = re.match(r"^(ddk|don\s*dang\s*ky|don|tbxn|thong\s*bao)\s*:", s.strip(), re.I)  # R14: khớp trực tiếp, không qua norm()
+    # R14: khớp trực tiếp, không qua norm(); «D:\…» là ổ đĩa chứ không phải tiền tố
+    m = re.match(r"^(ddk|don\s*dang\s*ky|don|tbxn|thong\s*bao|gt|giay\s*to|tb)\s*:", s.strip(), re.I)
     if m and not re.match(r"^[a-z]:[\\/]", s, re.I):
-        kind = "DDK" if m.group(1).lower().startswith(("ddk", "don")) else "TBXN"  # R14: so sánh lowercase vì re.I giữ case gốc
+        pre = re.sub(r"\s+", "", m.group(1).lower())       # R14: so sánh lowercase vì re.I giữ case gốc
+        kind = ("DDK" if pre.startswith(("ddk", "don")) else "GT" if pre in ("gt", "giayto")
+                else "TB" if pre == "tb" else "TBXN")
         s = s.split(":", 1)[1].strip()
     s = re.sub(r"^file:/+", "", s, flags=re.I).replace("%20", " ")
-    return {"raw": str(line).strip(), "kind": kind, "path": s}
+    info = file_info(s)
+    if kind == "TB":                          # «TB:» = thông báo của thửa → tờ/thửa lấy từ tên file
+        kind = "TBT" if info["kind"] == "TBT" else "TBXN"
+    out = {"raw": str(line).strip(), "kind": kind or info["kind"], "path": s, "signed": info["signed"]}
+    if out["kind"] == "TBT":
+        out.update(to=info["to"], thua=info["thua"])
+    return out
+
+
+def chon_file(files: list[dict], thua: list[dict]) -> dict:
+    """Chọn file cho từng chỗ cần tải lên (ưu tiên bản ký số «_signed» cho Hoàn tất).
+
+    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tiep_nhan": path|"", "thieu": [nhãn…]}
+      Thiếu Giấy tờ (gt rỗng) không tính là thiếu – bỏ qua chỗ tải Giấy tờ.
+      tiep_nhan = file gắn ở Tiếp nhận («Đơn đăng ký+GT»): TB thửa đầu (bản chưa ký), không có thì Đơn đăng ký.
+    """
+    def best(cands: list[dict], signed: bool) -> str:
+        cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
+        return cands[0]["path"] if cands else ""
+
+    by = lambda k: [f for f in files if f.get("kind") == k]
+    out = {"ddk": best(by("DDK"), True), "gt": best(by("GT"), True), "tb": {}, "tiep_nhan": "", "thieu": []}
+    tbt = by("TBT")
+    for t in thua:
+        key = f"{t.get('so_to')}.{t.get('so_thua')}"
+        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == key]
+        if mine:
+            out["tb"][key] = best(mine, True)
+    if not out["ddk"]:
+        out["thieu"].append("Đơn đăng ký (DON DANG KY…_signed.pdf)")
+    # Giấy tờ không bắt buộc: dữ liệu đợt 2 chỉ có DDK.pdf + TBT tờ_thửa.pdf (validator cảnh báo P10)
+    for t in thua:
+        key = f"{t.get('so_to')}.{t.get('so_thua')}"
+        if key not in out["tb"]:
+            out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "
+                                f"(CHUACOGIAY_…_{t.get('so_to')}_{t.get('so_thua')}-TB_signed.pdf)")
+    if thua:
+        k0 = f"{thua[0].get('so_to')}.{thua[0].get('so_thua')}"
+        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == k0]
+        out["tiep_nhan"] = best(mine, False)
+    out["tiep_nhan"] = out["tiep_nhan"] or best(by("DDK"), False)
+    return out
 
 
 def resolve_mdsd(t: dict, chung: dict) -> None:
     """Điền MĐSD/thời hạn/nguồn gốc theo thứ tự: riêng của thửa → cột chung → mặc định theo MĐSD."""
-    mdsd = (t.get("mdsd") or chung.get("mdsd") or "").upper().replace(" ", "")
+    # Giá trị người dùng ghi riêng cho thửa – giữ từ lần đầu để kiểm tra lại (validate chạy nhiều lần)
+    # không coi giá trị mặc định app đã điền là do người dùng ghi.
+    if "_rieng" not in t:
+        t["_rieng"] = {k: t.get(k, "") for k in ("mdsd", "thoi_han", "nguon_goc")}
+    r = t["_rieng"]
+    mdsd = (r["mdsd"] or chung.get("mdsd") or "").upper().replace(" ", "")
     t["mdsd_goc"] = mdsd
-    dat_o = mdsd in MDSD_DAT_O or mdsd == "ODT"
-    if mdsd in MDSD_DAT_O:
-        mdsd = "ODT"
+    dat_o = mdsd in MDSD_DAT_O
+    if dat_o:
+        mdsd = MDSD_DAT_O_DIEN
     t["mdsd"] = mdsd
     if dat_o:
         t["thoi_han"] = THOI_HAN_DAT_O
-        t["nguon_goc"] = t.get("nguon_goc") or NGUON_GOC_DAT_O
+        t["nguon_goc"] = r["nguon_goc"] or NGUON_GOC_DAT_O
     else:
-        t["thoi_han"] = t.get("thoi_han") or chung.get("thoi_han") or THOI_HAN_MAC_DINH
-        t["nguon_goc"] = t.get("nguon_goc") or chung.get("nguon_goc") or NGUON_GOC_MAC_DINH
-
+        t["thoi_han"] = r["thoi_han"] or chung.get("thoi_han") or THOI_HAN_MAC_DINH
+        t["nguon_goc"] = r["nguon_goc"] or chung.get("nguon_goc") or NGUON_GOC_MAC_DINH
 '''
 
 # ==============================================================================
 # MODULE: vbdlis_auto.scan_dir (scan_dir.py)
 # ==============================================================================
 _SOURCES['vbdlis_auto.scan_dir'] = r'''
-"""Gán thư mục hồ sơ quét: thư mục gốc chứa các thư mục con «TB <số>», trong đó có PDF DDK / TBXN.
+"""Gán thư mục file PDF: thư mục gốc chứa các thư mục con «TB <số>» và/hoặc file thông báo từng thửa.
 
-Quy tắc lấy theo tiện ích Chrome (HUONG-DAN.md, panel.js «Chọn thư mục…»):
-- Tên file có chữ DDK (hoặc «don dang ky») → Đơn đăng ký; TBXN (hoặc «thong bao xac nhan») → Thông báo xác nhận.
-- File không có DDK / TBXN trong tên thì bỏ qua (không đoán – gắn nhầm còn tệ hơn).
-- Số biên nhận trong tên file phải khớp TB (validator P05); đường dẫn ≥ 260 ký tự bị chặn (P03).
+Quy ước tên file theo video Xã Bắc Lũng:
+- «DON DANG KY_07498_signed.pdf» → Đơn đăng ký (DDK); «GIAY TO_07498_signed.pdf» → Giấy tờ (GT)
+  – 2 file này nằm trong thư mục «TB <số>» của từng hồ sơ.
+- «CHUACOGIAY_07498_{tờ}_{thửa}-TB.pdf» / «…-TB_signed.pdf» → Thông báo của thửa (TBT), nhận theo tờ/thửa:
+  nằm trong thư mục TB hoặc để chung một chỗ (vd thư mục «Nội đồng») – app tìm theo tờ/thửa của hồ sơ.
+- Dạng cũ: DDK / TBXN trong tên file vẫn nhận.
+- File không nhận ra loại thì bỏ qua (không đoán – gắn nhầm còn tệ hơn).
 """
 from __future__ import annotations
 
@@ -610,12 +783,35 @@ def normalize_dir_input(raw: str) -> str:
 
 
 def kind_of(name: str) -> str:
-    n = " " + re.sub(r"[^a-z0-9]+", " ", P.norm(os.path.splitext(name)[0])) + " "
-    if " ddk " in n or " don dang ky " in n:
-        return "DDK"
-    if " tbxn " in n or " thong bao xac nhan " in n:
-        return "TBXN"
-    return ""
+    return P.file_info(name)["kind"]
+
+
+def _entry(path: str, src: str) -> dict:
+    info = P.file_info(path)
+    e = {"raw": path, "kind": info["kind"], "path": path, "src": src, "signed": info["signed"]}
+    if info["kind"] == "TBT":
+        e.update(to=info["to"], thua=info["thua"])
+    return e
+
+
+def index_tbt(root: str) -> dict[str, list[dict]]:
+    """«tờ.thửa» → các file thông báo thửa (CHUACOGIAY_…_{tờ}_{thửa}-TB[_signed].pdf) dưới thư mục gốc."""
+    out: dict[str, list[dict]] = {}
+    if not root or not os.path.isdir(root):
+        return out
+    root = os.path.abspath(root)
+    base = root.rstrip("\\/").count(os.sep)
+    for cur, dirs, files in os.walk(root):
+        dirs.sort()
+        if cur.rstrip("\\/").count(os.sep) - base >= MAX_DEPTH:
+            dirs[:] = []
+        for name in sorted(files):
+            if not name.lower().endswith(".pdf"):
+                continue
+            e = _entry(os.path.join(cur, name), "idx")
+            if e["kind"] == "TBT":
+                out.setdefault(f"{e['to']}.{e['thua']}", []).append(e)
+    return out
 
 
 def find_tb_dirs(root: str) -> dict[str, str]:
@@ -651,60 +847,67 @@ def list_tb_files(tb_dir: str) -> tuple[list[dict], list[str]]:
         path = os.path.join(tb_dir, name)
         if not name.lower().endswith(".pdf") or not os.path.isfile(path):
             continue
-        k = kind_of(name)
-        if not k:
+        e = _entry(path, "dir")
+        if not e["kind"]:
             skipped.append(name)
             continue
-        files.append({"raw": path, "kind": k, "path": path, "src": "dir"})
+        files.append(e)
     return files, skipped
 
 
 def scan_preview(root: str) -> dict[str, list[dict]]:
-    """Quét nhanh thư mục gốc (chưa cần Excel): TB → danh sách file DDK/TBXN lọc được."""
+    """Quét nhanh thư mục gốc (chưa cần Excel): TB → danh sách file nhận ra loại."""
     dirs = find_tb_dirs(root)
     return {tb: list_tb_files(d)[0] for tb, d in sorted(dirs.items(), key=lambda kv: int(kv[0]))}
 
 
 def attach(ds: Dataset, root: str) -> dict:
-    """Gắn file PDF trong thư mục TB vào h.files (chỉ TB chưa có file ghi sẵn trong Excel).
+    """Gắn file PDF trong thư mục TB vào h.files, rồi bổ sung thông báo thửa tìm theo tờ/thửa.
+
+    File ghi sẵn trong cột File hồ sơ của Excel được ưu tiên (không gắn thêm file trong thư mục TB).
 
     Trả về tóm tắt cho giao diện: {"dirs": số thư mục TB, "matched": số TB có thư mục, "missing": [TB…]}.
     """
     ds.file_issues = [i for i in ds.file_issues if i.code != "P08"]
     for h in ds.hoso:                    # bỏ kết quả gán lần trước (đổi / bỏ thư mục)
-        h.files = [f for f in h.files if f.get("src") != "dir"]
+        h.files = [f for f in h.files if f.get("src") not in ("dir", "idx")]
         h.issues = [i for i in h.issues if i.code != "P06"]
     root = normalize_dir_input(root)
     if not root or not os.path.isdir(root):
         return {"dirs": 0, "matched": 0, "missing": [h.tb for h in ds.hoso]}
     dirs = find_tb_dirs(root)
+    tbt = index_tbt(root)
     known = set()
     matched, missing = 0, []
     for h in ds.hoso:
         key = h.tb.lstrip("0") or "0"
         known.add(key)
-        h.files = [f for f in h.files if f.get("src") != "dir"]
-        h.issues = [i for i in h.issues if i.code != "P06"]
-        if h.files:                      # cột File hồ sơ trong Excel được ưu tiên
-            matched += 1
-            continue
+        excel = bool(h.files)            # cột File hồ sơ trong Excel được ưu tiên
         d = dirs.get(key)
-        if not d:
+        if not excel and d:
+            files, skipped = list_tb_files(d)
+            for name in skipped:
+                h.issues.append(Issue("P06", WARN, f"TB {h.tb}: file {name} không nhận ra loại "
+                                      "(Đơn đăng ký / Giấy tờ / Thông báo thửa) – bỏ qua",
+                                      tb=h.tb, row=h.row, where="File hồ sơ"))
+            h.files.extend(files)
+        # Thông báo thửa còn thiếu → tìm theo tờ/thửa trong cả thư mục gốc
+        co = {f"{f.get('to')}.{f.get('thua')}" for f in h.files if f.get("kind") == "TBT"}
+        for t in h.thua:
+            k = f"{t.get('so_to')}.{t.get('so_thua')}"
+            if k not in co and k in tbt:
+                h.files.extend(dict(e) for e in tbt[k])
+                co.add(k)
+        if excel or d or co:
+            matched += 1
+        else:
             missing.append(h.tb)
-            continue
-        matched += 1
-        files, skipped = list_tb_files(d)
-        for name in skipped:
-            h.issues.append(Issue("P06", WARN, f"TB {h.tb}: file {name} không có chữ DDK / TBXN – bỏ qua",
-                                  tb=h.tb, row=h.row, where="File hồ sơ"))
-        h.files.extend(files)
     extra = sorted(k for k in dirs if k not in known)
     if extra:
         ds.file_issues.append(Issue("P08", WARN, "Thư mục quét có TB không nằm trong file Excel: "
                                     + ", ".join(f"TB {k}" for k in extra[:10]) + (" …" if len(extra) > 10 else ""),
                                     where="Thư mục quét"))
     return {"dirs": len(dirs), "matched": matched, "missing": missing}
-
 '''
 
 # ==============================================================================
@@ -774,8 +977,10 @@ def _check_person(h: HoSo, p: dict, w: str) -> str:
         so = ""
     elif any(c == "C03" for c, _ in p.get("_notes", [])):
         so = ""
-    elif not so:
-        _add(h, "C02", BLOCK, f"{pre}: thiếu số giấy tờ (9 hoặc 12 chữ số)", w)
+    elif not so:                         # Bắc Lũng: được để trống – Nhập đơn bỏ trống ô Số giấy tờ
+        _add(h, "C02", WARN, f"{pre}: không có số giấy tờ – Nhập đơn để trống ô Số giấy tờ, nhận chủ theo họ tên", w)
+        if not p.get("gioi_tinh"):
+            _add(h, "C07", BLOCK, f"{pre}: không có số giấy tờ nên phải ghi Giới tính (Nam/Nữ)", w)
     elif not re.fullmatch(r"\d{9}|\d{12}", so):
         _add(h, "C02", BLOCK, f"{pre}: số giấy tờ phải có 9 hoặc 12 chữ số (đang có {len(re.sub(r'\D', '', so))})", w)
         so = ""
@@ -815,6 +1020,7 @@ def _check_person(h: HoSo, p: dict, w: str) -> str:
 
 def _check_chu(h: HoSo) -> None:
     seen: dict[str, int] = {}
+    ten: dict[str, tuple[int, str]] = {}            # họ tên → (chủ thứ mấy, số giấy tờ đã kiểm hợp lệ)
     for n, p in enumerate(h.chu, start=1):
         w = f"Chủ {n}"
         so = _check_person(h, p, w)
@@ -823,6 +1029,13 @@ def _check_chu(h: HoSo) -> None:
                 _add(h, "C09", BLOCK, f"TB {h.tb}: Chủ {n} trùng số giấy tờ với Chủ {seen[so]}", w)
             else:
                 seen[so] = n
+        k = P.norm(p.get("ho_ten", ""))
+        if k:
+            if k in ten and not (so and ten[k][1]):
+                # không có CCCD thì app nhận chủ trong đơn theo họ tên → 2 người trùng tên sẽ lẫn nhau
+                _add(h, "C09", BLOCK, f"TB {h.tb}: Chủ {n} trùng họ tên với Chủ {ten[k][0]} mà thiếu số giấy tờ – "
+                                      "ghi số giấy tờ để phân biệt", w)
+            ten.setdefault(k, (n, so))
 
 
 def _check_thua(h: HoSo) -> None:
@@ -850,8 +1063,8 @@ def _check_thua(h: HoSo) -> None:
             t["dien_tich"] = v
             if raw and raw != v:
                 _add(h, "D02", FIX, f"{pre}: diện tích \"{raw}\" → {v}", w)
-        th_rieng = t.get("thoi_han", "")
         P.resolve_mdsd(t, h.chung)
+        th_rieng = t["_rieng"]["thoi_han"]
         if not t["mdsd"]:
             _add(h, "D04", BLOCK, f"{pre}: thiếu mục đích sử dụng", w)
         elif not MDSD_RE.match(t["mdsd_goc"]):
@@ -860,8 +1073,8 @@ def _check_thua(h: HoSo) -> None:
             la = [m for m in t["mdsd_goc"].split("+") if m not in MDSD_BIET]
             if la:
                 _add(h, "D11", WARN, f"{pre}: MĐSD {', '.join(la)} không có trong danh mục app biết – kiểm lại", w)
-            if t["mdsd_goc"] in P.MDSD_DAT_O:
-                _add(h, "D05", FIX, f"{pre}: MĐSD {t['mdsd_goc']} sẽ điền ODT, thời hạn Lâu dài", w)
+            if t["mdsd_goc"] in P.MDSD_DAT_O and t["mdsd_goc"] != P.MDSD_DAT_O_DIEN:
+                _add(h, "D05", FIX, f"{pre}: MĐSD {t['mdsd_goc']} sẽ điền {P.MDSD_DAT_O_DIEN} (xã), thời hạn Lâu dài", w)
         th = th_rieng or h.chung.get("thoi_han", "")
         if th and t["thoi_han"] != P.THOI_HAN_DAT_O and not _thoi_han_ok(th):
             _add(h, "D12", BLOCK, f"{pre}: thời hạn \"{th[:25]}\" sai dạng – ghi «Lâu dài», «50 năm» hoặc ngày dd/mm/yyyy", w)
@@ -902,14 +1115,15 @@ def _check_tb(h: HoSo) -> None:
         _add(h, "T08", BLOCK, f"TB {h.tb}: chưa có chủ sử dụng")
     if not h.thua:
         _add(h, "T08", BLOCK, f"TB {h.tb}: chưa có thửa nào")
-    h.so_bien_nhan = P.build_bien_nhan(h.so_bien_nhan_raw, h.thua)
+    # Bắc Lũng: Số biên nhận do VBDLIS cấp lúc Lưu ở bước Tiếp nhận → Excel được để trống.
+    # Ô Excel trống mà app đã lưu số VBDLIS cấp ở lần chạy trước (ui khôi phục trước khi kiểm) → giữ số đó.
+    h.so_bien_nhan = P.build_bien_nhan(h.so_bien_nhan_raw) or h.so_bien_nhan
     if not h.so_bien_nhan:
-        _add(h, "T03", BLOCK, f"TB {h.tb}: thiếu Số biên nhận")
-    elif not P.SBN_RE.match(h.so_bien_nhan):
-        _add(h, "T04", BLOCK, f"TB {h.tb}: Số biên nhận sai định dạng (phải là KH 2959.07777.<tờ>.<thửa>…)")
-    else:
-        if not h.so_bien_nhan_raw:
-            _add(h, "T03", FIX, f"TB {h.tb}: Số biên nhận trống – đã ghép từ danh sách thửa")
+        pass                              # giai đoạn Tiếp nhận sẽ lấy số và ghi lại
+    elif not P.sbn_hop_le(h.so_bien_nhan):
+        _add(h, "T04", BLOCK, f"TB {h.tb}: Số biên nhận \"{h.so_bien_nhan[:30]}\" sai định dạng – "
+                              "ghi đủ 15 chữ số (vd 749812026001234) hoặc để trống")
+    elif P.SBN_RE.match(h.so_bien_nhan):
         want = [f"{t['so_to']}.{t['so_thua']}" for t in h.thua if t.get("so_to") and t.get("so_thua")]  # R16: bỏ thửa chưa tách được tờ/thửa
         if h.thua and want and P.pairs_of_sbn(h.so_bien_nhan) != want:  # R16: bỏ qua khi want rỗng (mọi thửa đều D01)
             _add(h, "T05", BLOCK, f"TB {h.tb}: Số biên nhận không khớp danh sách thửa (số lượng/thứ tự tờ.thửa)")
@@ -923,27 +1137,52 @@ def _check_tb(h: HoSo) -> None:
         n0 = len(h.issues)
         _check_person(h, p, "Người nộp")
         for i in h.issues[n0:]:          # thiếu họ tên / số giấy tờ đã có T09 bên dưới – tránh báo 2 lần
-            if i.code in ("C01", "C02", "C10") and "thiếu" in i.message:
+            if (i.code in ("C01", "C02", "C10") and "thiếu" in i.message) or \
+                    (i.code in ("C02", "C07") and "không có số giấy tờ" in i.message):  # người nộp chỉ gõ họ tên
                 h.issues.remove(i)
     elif h.chu:
         h.nguoi_nop = dict(h.chu[0])
-    for key, label in (("ho_ten", "họ tên"), ("so_giay_to", "số giấy tờ"), ("dia_chi", "địa chỉ")):
+    # Video Tiếp nhận: người nộp chỉ gõ họ tên (CCCD bỏ trống) → chỉ bắt buộc họ tên + địa chỉ
+    for key, label in (("ho_ten", "họ tên"), ("dia_chi", "địa chỉ")):
         if not h.nguoi_nop.get(key):  # R20: bỏ điều kiện h.chu để T09 cũng bắt khi không có chủ
             _add(h, "T09", BLOCK, f"TB {h.tb}: thiếu {label} người nộp")
 
 
 def _check_files(h: HoSo) -> None:
-    kinds = {f["kind"] for f in h.files}
-    for kind, label in (("DDK", "Đơn đăng ký (DDK:)"), ("TBXN", "Thông báo xác nhận (TBXN:)")):
-        if kind not in kinds:
-            _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
-    for kind, label in (("DDK", "DDK"), ("TBXN", "TBXN")):
-        n = sum(1 for f in h.files if f["kind"] == kind)
+    # Bắc Lũng («Bước 4»): ĐƠN ĐĂNG KÝ + GIẤY TỜ + THÔNG BÁO từng thửa, đều là bản ký số
+    chon = P.chon_file(h.files, h.thua)
+    for label in chon["thieu"]:
+        _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
+    if not chon["gt"]:
+        _add(h, "P10", WARN, f"TB {h.tb}: không có file Giấy tờ (GIAY TO…pdf) – Hoàn tất chỉ tải Đơn đăng ký "
+                             "và Thông báo thửa", "File hồ sơ")
+    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+        n = sum(1 for f in h.files if f["kind"] == kind and f.get("signed"))
         if n > 1:
-            _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} – app lấy file đầu, kiểm lại", "File hồ sơ")
+            _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} đã ký – app lấy file đầu, kiểm lại", "File hồ sơ")
+    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+        if any(f["kind"] == kind for f in h.files) and not any(f["kind"] == kind and f.get("signed") for f in h.files):
+            _add(h, "P09", WARN, f"TB {h.tb}: file {label} chưa phải bản ký số (_signed) – kiểm lại", "File hồ sơ")
     pairs = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
     want = P.pairs_of_sbn(h.so_bien_nhan)
     for f in h.files:
+        if f.get("kind") == "TBT":
+            if f"{f.get('to')}.{f.get('thua')}" not in pairs:
+                _add(h, "P04", WARN, f"TB {h.tb}: file {os.path.basename(f['path'])} là thông báo thửa "
+                                     f"{f.get('to')}_{f.get('thua')} – không thuộc TB này, sẽ bỏ qua", "File hồ sơ")
+        if f.get("kind") in ("DDK", "GT", "TBT"):
+            if len(f["path"]) >= 260:
+                _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
+            elif not os.path.isfile(f["path"]) or not f["path"].lower().endswith(".pdf"):
+                _add(h, "P02", BLOCK, f"TB {h.tb}: không thấy file PDF {os.path.basename(f['path']) or f['path']}",
+                     "File hồ sơ")
+            elif f["kind"] != "TBT" and want:
+                name = os.path.basename(f["path"])          # tên dạng cũ «KH ….tờ.thửa.DDK.pdf»
+                got = P.pairs_of_sbn(name)
+                if got and got != want:
+                    _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận "
+                                          f"của TB ({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
+    for f in [f for f in h.files if f.get("kind") not in ("DDK", "GT", "TBT")]:
         path = f["path"]
         if len(path) >= 260:
             _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
@@ -959,8 +1198,13 @@ def _check_files(h: HoSo) -> None:
                 _add(h, "P04", WARN, f"TB {h.tb}: tên file {name} không giống bộ thửa của TB, kiểm lại", "File hồ sơ")
 
 
-def validate(ds: Dataset, stage_c: bool = False) -> Dataset:
-    """Chạy toàn bộ kiểm tra lên Dataset (giữ nguyên issue T01/T02 đã có lúc đọc)."""
+def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_nhan=()) -> Dataset:
+    """Chạy toàn bộ kiểm tra lên Dataset (giữ nguyên issue T01/T02 đã có lúc đọc).
+
+    stage_a: có chạy Tiếp nhận → TB chưa có Số biên nhận phải có file gắn ở Tiếp nhận (TB thửa đầu hoặc Đơn).
+    da_tiep_nhan: TB đã xong Tiếp nhận theo tiến độ app (kể cả đánh dấu tay) – lượt này không Tiếp nhận lại.
+    """
+    da_tiep_nhan = set(da_tiep_nhan or ())
     for h in ds.hoso:
         h.issues = [i for i in h.issues if i.code in ("T01", "T02", "P06")]  # P06: scan_dir.attach
         _check_chu(h)
@@ -968,6 +1212,12 @@ def validate(ds: Dataset, stage_c: bool = False) -> Dataset:
         _check_tb(h)
         if stage_c:
             _check_files(h)
+        if (stage_a and h.tb not in da_tiep_nhan and not h.so_bien_nhan
+                and not P.chon_file(h.files, h.thua)["tiep_nhan"]):
+            _add(h, "P11", BLOCK, f"TB {h.tb}: thiếu file gắn ở Tiếp nhận (TBT <tờ>_<thửa>.pdf hoặc DDK.pdf) – "
+                                  "gán thư mục TB trước khi chạy Tiếp nhận. Nếu TB ĐÃ tiếp nhận trên VBDLIS: "
+                                  "đặt Trạng thái ○ Đã tiếp nhận / ◐ Đã chuyển LĐ ở ô «Hồ sơ đang chọn», hoặc Dò số "
+                                  "biên nhận", "File hồ sơ")
     # Kiểm chéo giữa các TB
     sbn_owner: dict[str, str] = {}
     thua_owner: dict[str, str] = {}
@@ -998,7 +1248,6 @@ def can_run(ds: Dataset, only_valid: bool = True) -> tuple[bool, str]:
     if all(h.blocked for h in ds.hoso):
         return False, f"Cả {len(ds.hoso)} TB đều sai/thiếu dữ liệu – sửa file Excel rồi Nạp lại"
     return True, ""
-
 '''
 
 # ==============================================================================
@@ -1009,9 +1258,11 @@ _SOURCES['vbdlis_auto.excel_io'] = r'''
 from __future__ import annotations
 
 import csv
+import io
 import os
 import re
 import shutil
+import unicodedata
 from datetime import datetime
 
 from . import parsing as P
@@ -1078,8 +1329,7 @@ def _map_columns(header: list[str]) -> dict:
 def _read_rows(path: str) -> tuple[str, list[list[Cell]]]:
     ext = os.path.splitext(path)[1].lower()
     if ext == ".csv":
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            return "csv", [[Cell(c.strip()) for c in r] for r in csv.reader(f)]
+        return "csv", [[Cell(c.strip()) for c in r] for r in _read_csv(path)[0]]
     import openpyxl
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
@@ -1096,12 +1346,164 @@ def _read_rows(path: str) -> tuple[str, list[list[Cell]]]:
         wb.close()
 
 
+def _read_csv(path: str) -> tuple[list[list[str]], str, str]:
+    """CSV → (dòng, dấu phân cách, bảng mã). Nhận «,» «;» hoặc Tab; UTF-8 (có/không BOM), nếu không
+    phải UTF-8 thì coi là bảng mã Windows tiếng Việt (cp1258) như Excel lưu kiểu «CSV (Comma delimited)»."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    enc = "utf-8-sig"
+    try:
+        text = raw.decode(enc)
+    except UnicodeDecodeError:
+        enc = "cp1258"                 # dấu thanh lưu tách rời (dấu tổ hợp) → ghép lại dạng dựng sẵn
+        text = unicodedata.normalize("NFC", raw.decode(enc, errors="replace"))
+    head = "\n".join(text.splitlines()[:30])
+
+    def width(d: str) -> int:   # số cột hay gặp nhất khi tách thử 30 dòng đầu (tôn trọng dấu ngoặc kép)
+        ws = [len(r) for r in csv.reader(io.StringIO(head, newline=""), delimiter=d) if any(c.strip() for c in r)]
+        return max(set(ws), key=ws.count) if ws else 0
+    # hoà số cột → ưu tiên Tab, rồi «;» (Excel tiếng Việt lưu CSV bằng «;», dấu «,» hay gặp trong địa chỉ)
+    delim = max((",", ";", "\t"), key=lambda d: (width(d), ("\t", ";", ",").index(d) * -1))
+    rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
+    return rows, delim, enc
+
+
 def _find_header(rows: list[list[Cell]]) -> int | None:
     for i, r in enumerate(rows[:15]):
         cols = _map_columns([c.text for c in r])
         if "tb" in cols and len(cols) >= 2:
             return i
+        lc = _map_long([c.text for c in r])          # dạng dọc tối giản: TB + Dòng + 1 cột nữa
+        if "tb" in lc and "dong" in lc and len(lc) >= 3:
+            return i
     return None
+
+
+# ---------------------------------------------------------------- dạng dọc (1 dòng = 1 vai trò)
+# Sheet «DuLieu» của dữ liệu Bắc Lũng: cột «Dòng» = «Người nộp» / «Chủ N» / «Thửa N»,
+# mỗi thông tin một cột riêng (Họ tên, Năm sinh, Giới tính, Loại/Số giấy tờ, Số tờ, Số thửa, Diện tích, MĐSD…).
+LONG_PATTERNS = [
+    ("tb", r"^(so )?(tb|tbxn|thong bao)$"),
+    ("dong", r"^(dong|vai tro|loai dong)$"),
+    ("ho_ten", r"^ho (va )?ten"),
+    ("nam_sinh", r"^nam sinh"),
+    ("ngay_sinh", r"^ngay sinh"),
+    ("gioi_tinh", r"^gioi tinh"),
+    ("loai_gt", r"^loai giay to"),
+    ("so_gt", r"^(so giay to|so cccd|cccd|so cmnd)"),
+    ("so_to", r"^(so )?to( ban do)?$"),
+    ("so_thua", r"^(so )?thua$"),
+    ("dien_tich", r"^dien tich"),
+    ("mdsd", r"^(mdsd|muc dich)"),
+    ("nguon_goc", r"^nguon goc"),
+    ("thoi_han", r"^thoi han"),
+    ("dia_chi", r"^dia chi$"),
+    ("so_bien_nhan", r"^(so )?bien nhan|^ma don|^so bn\b"),
+    ("file", r"^(file|duong dan|tep)"),
+    ("ghi_chu", r"^ghi chu"),
+]
+LONG_REQUIRED = {"tb": "TB", "dong": "Dòng", "ho_ten": "Họ tên", "so_to": "Số tờ", "so_thua": "Số thửa"}
+
+
+def _map_long(header: list[str]) -> dict:
+    cols: dict = {}
+    for idx, name in enumerate(header, start=1):
+        n = P.norm(name)
+        for key, pat in LONG_PATTERNS:
+            if n and key not in cols and re.search(pat, n):
+                cols[key] = idx
+                break
+    return cols
+
+
+def _is_long(header: list[str]) -> bool:
+    cols = _map_long(header)
+    return all(k in cols for k in ("tb", "dong", "ho_ten", "so_to", "so_thua"))
+
+
+def _load_long(ds: Dataset, rows: list[list[Cell]], h: int, header: list[str]) -> Dataset:
+    ds.columns = _map_long(header)
+    for key, label in LONG_REQUIRED.items():
+        if key not in ds.columns:
+            ds.file_issues.append(Issue("F03", BLOCK, f'Thiếu cột "{label}"', where="File", row=ds.header_row))
+    if any(i.code == "F03" for i in ds.file_issues):
+        return ds
+
+    def get(r: list[Cell], key: str) -> Cell:
+        idx = ds.columns.get(key)
+        return r[idx - 1] if idx and idx - 1 < len(r) else Cell("")
+
+    def txt(r, key) -> str:
+        return P.nfc(get(r, key).text)
+
+    def person_line(r) -> tuple[str, bool]:
+        nam = txt(r, "nam_sinh")
+        if not nam:
+            m = re.search(r"(\d{4})\s*$", txt(r, "ngay_sinh"))
+            nam = m.group(1) if m else ""
+        so = get(r, "so_gt")
+        parts = [txt(r, "ho_ten"), so.text, nam, txt(r, "gioi_tinh"), txt(r, "loai_gt")]
+        return "; ".join(p.replace(";", ",") for p in parts if p), so.numeric
+
+    by_tb: dict[str, HoSo] = {}
+    for i in range(h + 1, len(rows)):
+        r = rows[i]
+        excel_row = i + 1
+        if not any(c.text for c in r):
+            continue
+        tb = P.clean_tb(get(r, "tb").text)
+        if not tb:
+            ds.file_issues.append(Issue("T01", BLOCK, f"Hàng {excel_row}: thiếu số TB", row=excel_row, where=f"Hàng {excel_row}"))
+            continue
+        x = by_tb.get(tb)
+        if x is None:
+            x = by_tb[tb] = HoSo(tb=tb, row=excel_row)
+            ds.hoso.append(x)
+        x.rows.append(excel_row)
+        dc = txt(r, "dia_chi")
+        if dc and not x.dia_chi:
+            x.dia_chi = dc
+        sbn = get(r, "so_bien_nhan").text
+        if sbn:
+            if not x.so_bien_nhan_raw:
+                x.so_bien_nhan_raw = sbn
+            elif P.norm(sbn) != P.norm(x.so_bien_nhan_raw):
+                x.conflicts.append(("T12", f"hàng {excel_row} ghi Số biên nhận khác hàng {x.row} – mỗi TB chỉ 1 giá trị"))
+        if not x.ghi_chu:
+            x.ghi_chu = get(r, "ghi_chu").text
+        for ln in P.split_lines(get(r, "file").text):
+            x.files.append(P.parse_file_line(ln))
+        dong = P.norm(get(r, "dong").text)
+        if dong.startswith("nguoi nop"):
+            line, _num = person_line(r)
+            if x.nguoi_nop_raw and P.norm(line) != P.norm(x.nguoi_nop_raw):
+                x.conflicts.append(("T12", f"hàng {excel_row} ghi Người nộp thứ hai – mỗi TB chỉ 1 người nộp"))
+            elif line:
+                x.nguoi_nop_raw = line
+        elif re.match(r"chu(?![a-z])|nguoi su dung|nguoi sd", dong):   # «Chủ 1», không nhận «Chưa…»
+            line, num = person_line(r)
+            p, notes = P.parse_chu(line)
+            p["_numeric_cell"] = num
+            p["_notes"] = notes
+            if dc and P.norm(dc) != P.norm(x.dia_chi):
+                p["dia_chi"] = dc
+            x.chu.append(p)
+        elif dong.startswith("thua"):
+            to, th = get(r, "so_to").text, get(r, "so_thua").text
+            dt = get(r, "dien_tich").text
+            line = "; ".join(s for s in (f"{to}.{th}" if to or th else "", dt, txt(r, "mdsd")) if s)
+            t = P.parse_thua(line)
+            for key in ("thoi_han", "nguon_goc"):
+                v = txt(r, key)
+                if v:
+                    t[key] = v
+            if dc and P.norm(dc) != P.norm(x.dia_chi):
+                t["dia_chi"] = dc
+            x.thua.append(t)
+        else:
+            x.issues.append(Issue("T01", BLOCK, f"TB {tb}: hàng {excel_row} cột Dòng ghi «{get(r, 'dong').text}» – "
+                                  "chỉ nhận Người nộp / Chủ N / Thửa N", tb=tb, row=excel_row, where=f"Hàng {excel_row}"))
+    return ds
 
 
 def load(path: str) -> Dataset:
@@ -1134,6 +1536,8 @@ def load(path: str) -> Dataset:
         return ds
     ds.header_row = h + 1
     header = [c.text for c in rows[h]]
+    if _is_long(header):
+        return _load_long(ds, rows, h, header)
     ds.columns = _map_columns(header)
     for key, label in REQUIRED.items():
         if key not in ds.columns:
@@ -1267,9 +1671,8 @@ def export(ds: Dataset, out_path: str | None = None) -> str:
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "TB"
-        with open(ds.path, encoding="utf-8-sig", newline="") as f:
-            for r in csv.reader(f):
-                ws.append(r)
+        for r in _read_csv(ds.path)[0]:
+            ws.append(r)
     hdr = max(ds.header_row, 1)
     first = ws.max_column + 1
     for j, name in enumerate(RESULT_HEADERS):
@@ -1296,6 +1699,9 @@ def export(ds: Dataset, out_path: str | None = None) -> str:
                     ws.cell(row=excel_row, column=col).fill = fill
         if h.screenshot:
             ws.cell(row=h.row, column=first + 6).hyperlink = h.screenshot
+        col_sbn = ds.columns.get("so_bien_nhan")   # Bắc Lũng: ghi Số biên nhận VBDLIS vừa cấp vào ô đang trống
+        if col_sbn and h.so_bien_nhan and not str(ws.cell(row=h.row, column=col_sbn).value or "").strip():
+            ws.cell(row=h.row, column=col_sbn, value=h.so_bien_nhan)
     ws.column_dimensions[openpyxl.utils.get_column_letter(first + 2)].width = 60
     ws.column_dimensions[openpyxl.utils.get_column_letter(first + 3)].width = 45
     # Sheet tổng hợp
@@ -1326,6 +1732,263 @@ def export(ds: Dataset, out_path: str | None = None) -> str:
     wb.save(out_path)
     return out_path
 
+
+# ---------------------------------------------------------------- sửa dữ liệu ngay trong app (Thêm / Sửa / Xoá)
+# Bảng thô của file đang nạp: giữ nguyên cột, chỉ đổi giá trị các ô; ô không sửa giữ nguyên kiểu/công thức gốc.
+LONG_TEMPLATE = ["TB", "Dòng", "Họ tên", "Ngày sinh", "Năm sinh", "Giới tính", "Loại giấy tờ", "Số giấy tờ",
+                 "Số tờ", "Số thửa", "Diện tích", "MĐSD", "Nguồn gốc", "Thời hạn", "Địa chỉ", "Số biên nhận",
+                 "Ghi chú"]
+BACKUP_KEEP = 30          # số bản sao lưu giữ lại cho mỗi file
+MAX_COLS = 200            # cột tối đa giữ nguyên khi dời dòng (tránh sheet định dạng tới cột XFD)
+
+
+class Table:
+    """Dữ liệu thô của 1 file: hàng tiêu đề + các dòng dữ liệu (văn bản), kèm hàng gốc để ghi lại đúng chỗ."""
+
+    def __init__(self, path: str, sheet: str, header_row: int, header: list[str], rows: list[list[str]],
+                 src: list[int], long: bool, delimiter: str = ",", pre: list[list[str]] | None = None):
+        self.path, self.sheet, self.header_row, self.header = path, sheet, header_row, header
+        self.rows, self.src, self.long = rows, src, long
+        self.orig = {r: list(v) for r, v in zip(src, rows) if r}   # văn bản gốc theo hàng → biết ô nào đã sửa
+        self.delimiter, self.pre = delimiter, pre or []
+        self.cols = _map_long(header) if long else _map_columns(header)   # khóa → cột 1-based
+
+    def col(self, key: str) -> int | None:
+        """Chỉ số 0-based của cột theo khóa (tb, dong, ho_ten, dia_chi…), None nếu file không có cột đó."""
+        i = self.cols.get(key)
+        return i - 1 if i else None
+
+    def get(self, row: list[str], key: str) -> str:
+        i = self.col(key)
+        return row[i] if i is not None and i < len(row) else ""
+
+    def blank(self) -> list[str]:
+        return [""] * len(self.header)
+
+    def tb_of(self, i: int) -> str:
+        """Số TB của dòng i (dạng ngang: dòng nối tiếp để trống TB → TB của dòng trên, như lúc nạp)."""
+        for j in range(i, -1, -1):
+            r = self.rows[j]
+            if not any(c.strip() for c in r):
+                return ""
+            tb = P.clean_tb(self.get(r, "tb"))
+            if tb or self.long:
+                return tb
+        return ""
+
+    def rows_of_tb(self, tb: str) -> list[int]:
+        tb = P.clean_tb(tb)
+        return [i for i in range(len(self.rows)) if tb and self.tb_of(i) == tb]
+
+    def tbs(self) -> list[str]:
+        out: list[str] = []
+        for i in range(len(self.rows)):
+            t = self.tb_of(i)
+            if t and t not in out:
+                out.append(t)
+        return out
+
+    def changed(self, i: int) -> bool:
+        return self.src[i] == 0 or self.orig.get(self.src[i]) != self.rows[i]
+
+    def new_tb_rows(self, tb: str, dia_chi: str = "") -> list[list[str]]:
+        """Khung 1 TB mới: dạng dọc = Người nộp + Chủ 1 + Thửa 1; dạng ngang = 1 dòng."""
+        def mk(dong: str = "") -> list[str]:
+            r = self.blank()
+            for key, v in (("tb", tb), ("dong", dong), ("dia_chi", dia_chi)):
+                i = self.col(key)
+                if i is not None and v:
+                    r[i] = v
+            return r
+        return [mk("Người nộp"), mk("Chủ 1"), mk("Thửa 1")] if self.long else [mk()]
+
+    def next_dong(self, tb: str, kind: str) -> str:
+        """«Chủ N» / «Thửa N» tiếp theo của TB (dạng dọc)."""
+        n = 0
+        for i in self.rows_of_tb(tb):
+            m = re.match(rf"^{P.norm(kind)}\s*(\d+)", P.norm(self.get(self.rows[i], "dong")))
+            if m:
+                n = max(n, int(m.group(1)))
+        return f"{kind} {n + 1}"
+
+
+def read_table(path: str) -> Table:
+    """Đọc file .xlsx/.xlsm/.csv thành Table. Lỗi → ValueError với lời tiếng Việt."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".xlsx", ".xlsm", ".csv"):
+        raise ValueError("Chỉ sửa được file .xlsx, .xlsm hoặc .csv")
+    delim = ","
+    try:
+        if ext == ".csv":
+            raw, delim, _enc = _read_csv(path)
+            sheet, rows = "csv", [[Cell(c.strip()) for c in r] for r in raw]
+        else:
+            sheet, rows = _read_rows(path)
+    except PermissionError:
+        raise ValueError("File đang mở trong Excel – đóng lại rồi thử lại") from None
+    except Exception as e:
+        raise ValueError(f"Không đọc được file ({type(e).__name__})") from None
+    h = _find_header(rows)
+    if h is None:
+        raise ValueError("Không thấy hàng tiêu đề có cột Số TB")
+    header = [c.text for c in rows[h]]
+    while header and not header[-1]:
+        header.pop()
+    n = len(header)
+    body = [([c.text for c in r] + [""] * n)[:n] for r in rows[h + 1:]]
+    src = list(range(h + 2, h + 2 + len(body)))
+    while body and not any(c.strip() for c in body[-1]):      # bỏ dòng trống cuối file
+        body.pop()
+        src.pop()
+    pre = [[c.text for c in r] for r in rows[:h]] if ext == ".csv" else []
+    return Table(path, sheet, h + 1, header, body, src, _is_long(header), delim, pre)
+
+
+def _backup(path: str) -> str:
+    from . import config
+    d = os.path.join(config.data_dir(), "sao-luu")
+    os.makedirs(d, exist_ok=True)
+    base = os.path.basename(path)
+    dst = os.path.join(d, f"{datetime.now():%Y%m%d-%H%M%S-%f}_{base}")
+    shutil.copyfile(path, dst)
+    olds = sorted(f for f in os.listdir(d) if f.split("_", 1)[-1] == base)   # không lẫn data.xlsx với extra_data.xlsx
+    for f in olds[:-BACKUP_KEEP]:
+        try:
+            os.remove(os.path.join(d, f))
+        except OSError:
+            pass
+    return dst
+
+
+def write_table(t: Table) -> str:
+    """Ghi Table trở lại chính file, bản cũ sao lưu vào <thư mục dữ liệu app>/sao-luu (trả về đường dẫn bản đó).
+    Ô không sửa giữ nguyên giá trị gốc (kiểu số, ngày, công thức); ô sửa ghi dạng chữ (giữ số 0 đầu CCCD).
+    CSV luôn ghi lại bằng UTF-8 có BOM (Excel mở đúng dấu tiếng Việt), giữ dấu phân cách cũ."""
+    ext = os.path.splitext(t.path)[1].lower()
+    n = len(t.header)
+    tmp = t.path + ".tmp~"
+    try:
+        bak = _backup(t.path)
+        if ext == ".csv":
+            with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f, delimiter=t.delimiter)
+                w.writerows(t.pre)
+                w.writerow(t.header)
+                w.writerows(t.rows)
+        else:
+            import openpyxl
+            wb = openpyxl.load_workbook(t.path, keep_vba=ext == ".xlsm")
+            try:
+                ws = wb[t.sheet] if t.sheet in wb.sheetnames else wb.active
+                width = max(n, min(ws.max_column, MAX_COLS))
+                old = {r: [ws.cell(row=r, column=c).value for c in range(1, width + 1)] for r in set(t.src) if r}
+                first = t.header_row + 1
+                for k, row in enumerate(t.rows):
+                    vals = list(old.get(t.src[k]) or [None] * width)
+                    orig = t.orig.get(t.src[k])
+                    for c in range(n):
+                        if orig is None or orig[c] != row[c]:
+                            vals[c] = row[c] if row[c] != "" else None
+                    for c, v in enumerate(vals, start=1):
+                        cell = ws.cell(row=first + k, column=c)
+                        if cell.value != v:      # ô không đổi thì không gán lại (giữ giá trị đã tính của công thức)
+                            cell.value = v
+                end = first + len(t.rows)
+                if ws.max_row >= end:
+                    ws.delete_rows(end, ws.max_row - end + 1)
+                wb.save(tmp)
+            finally:
+                wb.close()
+        os.replace(tmp, t.path)
+    except PermissionError:
+        raise ValueError("File đang mở trong Excel – đóng file rồi bấm Lưu lại") from None
+    except AttributeError:   # ô gộp (merged) trong vùng dữ liệu → openpyxl không cho ghi
+        raise ValueError("Vùng dữ liệu có ô gộp (Merge) – bỏ gộp ô trong Excel rồi thử lại") from None
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    t.src = list(range(t.header_row + 1, t.header_row + 1 + len(t.rows)))
+    t.orig = {r: list(v) for r, v in zip(t.src, t.rows)}
+    return bak
+
+
+def prepare_import(t: Table, src_path: str) -> dict:
+    """Đọc file khác (CSV/Excel) để nạp thêm vào cuối Table, ghép cột theo tên (hoặc cùng loại cột).
+    Không sửa t. Trả {'rows', 'skipped_cols', 'tbs', 'dup_tbs'} – dup_tbs = TB đã có trong file đang mở."""
+    s = read_table(src_path)
+    lc = _map_long(s.header)
+    if not s.long and "tb" in lc and "dong" in lc:   # file nạp thêm chỉ có vài cột của dạng dọc
+        s.long, s.cols = True, lc
+    if s.long != t.long:
+        raise ValueError("File nạp thêm khác dạng với file đang mở (một bên có cột «Dòng» Người nộp/Chủ/Thửa, "
+                         "một bên mỗi TB một dòng)")
+    key_of_t = {v - 1: k for k, v in t.cols.items()}
+    target: dict[int, int] = {}
+    skipped: list[str] = []
+    for j, name in enumerate(s.header):
+        hit = next((i for i, h in enumerate(t.header) if P.norm(name) and P.norm(h) == P.norm(name)), None)
+        if hit is None:
+            key = next((k for k, v in s.cols.items() if v - 1 == j), None)
+            hit = next((i for i, k in key_of_t.items() if key and k == key), None)
+        if hit is None or hit in target.values():
+            if name.strip():
+                skipped.append(name)
+            continue
+        target[j] = hit
+    before = set(t.tbs())
+    rows, tbs = [], []
+    for k, r in enumerate(s.rows):
+        if not any(c.strip() for c in r):
+            continue
+        row = t.blank()
+        for j, i in target.items():
+            row[i] = r[j] if j < len(r) else ""
+        tb = s.tb_of(k)
+        if not t.long and not P.clean_tb(t.get(row, "tb")) and tb:
+            row[t.col("tb")] = tb            # dòng nối tiếp: ghi rõ TB để không dính vào TB cuối file đang mở
+        rows.append(row)
+        if tb and tb not in tbs:
+            tbs.append(tb)
+    return {"rows": rows, "skipped_cols": skipped, "tbs": tbs, "dup_tbs": [x for x in tbs if x in before]}
+
+
+def new_data_file(path: str) -> str:
+    """Tạo file dữ liệu trống dạng dọc (.xlsx hoặc .csv) chỉ có hàng tiêu đề."""
+    if path.lower().endswith(".csv"):
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            csv.writer(f).writerow(LONG_TEMPLATE)
+    else:
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "DuLieu"
+        ws.append(LONG_TEMPLATE)
+        wb.save(path)
+    return path
+
+
+def write_sbn(path: str, sbn: dict[str, str]) -> tuple[int, str]:
+    """Ghi Số biên nhận (TB → số) vào cột «Số biên nhận» của file, dòng đầu của mỗi TB.
+    Chỉ ghi khi mọi dòng của TB đó còn trống ô này (không đè số đã có). Trả về (số TB đã ghi, bản sao lưu)."""
+    t = read_table(path)
+    c = t.col("so_bien_nhan")
+    if c is None:
+        return 0, ""
+    n = 0
+    for tb, v in sbn.items():
+        rows = t.rows_of_tb(tb)
+        if not rows or not str(v or "").strip():
+            continue
+        if any(str(t.get(t.rows[i], "so_bien_nhan") or "").strip() for i in rows):
+            continue
+        r = t.rows[rows[0]]
+        r.extend([""] * (c + 1 - len(r)))
+        r[c] = str(v).strip()
+        n += 1
+    return n, (write_table(t) if n else "")
 '''
 
 # ==============================================================================
@@ -1413,7 +2076,189 @@ class StateStore:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
+'''
 
+# ==============================================================================
+# MODULE: vbdlis_auto.sbn_match (sbn_match.py)
+# ==============================================================================
+_SOURCES['vbdlis_auto.sbn_match'] = r'''
+"""Dò Số biên nhận cho TB đã qua bước 1–2 mà máy này không lưu số (hồ sơ do người khác nhập).
+
+Chỉ ĐỌC danh sách hồ sơ thụ lý trên VBDLIS (np_lib L_rows), rồi ghép từng TB với dòng theo họ tên
+chủ / người nộp; trùng tên thì dùng số tờ, số thửa để tách. Chỉ nhận ghép khi CHẮC (1 dòng duy nhất,
+không TB khác giành cùng dòng) – còn lại để người dùng tự chọn.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+from . import parsing as P
+from .models import HoSo
+
+SURE, MANY, NONE, CLASH = "chắc", "nhiều dòng", "không thấy", "trùng dòng"
+
+
+def fold(s) -> str:
+    s = unicodedata.normalize("NFD", str(s or "")).replace("đ", "d").replace("Đ", "D")
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+_PREFIX = re.compile(r"^(ho )?(ong|ba|anh|chi|cu|ong\/ba)\s*:?\s+")
+
+
+def _bare(s: str) -> str:
+    return _PREFIX.sub("", fold(s)).strip(" ,;:-")
+
+
+def row_fields(row: dict) -> list[str]:
+    vals = [str(v) for v in (row.get("data") or {}).values()]
+    if row.get("text"):
+        vals.append(str(row["text"]))
+    return [fold(v) for v in vals if v]
+
+
+def name_score(fields: list[str], name: str) -> int:
+    """3: có ô đúng bằng họ tên; 2: họ tên nằm trong ô (không dính chữ trước/sau); 0: không thấy."""
+    n = fold(name)
+    if not n:
+        return 0
+    if any(_bare(f) == n for f in fields):
+        return 3
+    if " " not in n:                 # tên 1 chữ (An, Nam…) dễ trùng địa danh trong cột địa chỉ – chỉ nhận khớp cả ô
+        return 0
+    pat = re.compile(r"(?<![a-z0-9])" + re.escape(n) + r"(?!\s*[a-z0-9])")
+    return 2 if any(pat.search(f) for f in fields) else 0
+
+
+def thua_score(fields: list[str], thua: list[dict]) -> int:
+    """Số thửa (tờ, thửa) thấy được trên dòng: «thửa 35 tờ 18», «35 (18)», «18_35», «18/35»…"""
+    text = " | ".join(fields)
+    got = 0
+    for t in thua:
+        to, so = P.norm(t.get("so_to", "")), P.norm(t.get("so_thua", ""))
+        if not to or not so:
+            continue
+        a, b = re.escape(so), re.escape(to)
+        pats = (rf"(?<!\d){a}\s*\(\s*{b}\s*\)", rf"(?<!\d){b}\s*[_/]\s*{a}(?!\d)",
+                rf"thua(?: dat)?(?: so)?\s*:?\s*{a}(?!\d)\D{{0,20}}to(?: ban do)?(?: so)?\s*:?\s*{b}(?!\d)",
+                rf"to(?: ban do)?(?: so)?\s*:?\s*{b}(?!\d)\D{{0,20}}thua(?: dat)?(?: so)?\s*:?\s*{a}(?!\d)")
+        if any(re.search(p, text) for p in pats):
+            got += 1
+    return got
+
+
+def names_of(h: HoSo) -> list[str]:
+    out: list[str] = []
+    nop = str((h.nguoi_nop or {}).get("ho_ten") or "") or str(h.nguoi_nop_raw or "").split(";")[0].strip()
+    for n in [nop] + [str(p.get("ho_ten") or "") for p in h.chu]:
+        if n and fold(n) not in {fold(x) for x in out}:
+            out.append(n)
+    return out
+
+
+@dataclass
+class Match:
+    tb: str
+    names: list[str]
+    result: str = NONE
+    sbn: str = ""
+    row: dict | None = None
+    cands: list[tuple[int, dict]] = field(default_factory=list)   # (điểm, dòng), điểm cao trước
+    note: str = ""
+
+
+def match(hoso: list[HoSo], rows: list[dict], taken: dict[str, str] | None = None) -> list[Match]:
+    """taken: số biên nhận → TB đã có sẵn (trong tiến độ app) – các dòng đó không ghép cho TB khác."""
+    taken = dict(taken or {})
+    rows = [r for r in rows if P.norm(r.get("soBN", ""))]
+    fields = [row_fields(r) for r in rows]
+    out: list[Match] = []
+    for h in hoso:
+        m = Match(h.tb, names_of(h))
+        scored = []
+        for r, f in zip(rows, fields):
+            if taken.get(P.norm(r["soBN"]), h.tb) != h.tb:
+                continue
+            ns = max((name_score(f, n) for n in m.names), default=0)   # cộng dồn sẽ cho TB nhiều chủ «thắng» oan
+            if not ns:
+                continue
+            scored.append((ns * 100 + thua_score(f, h.thua), r))
+        scored.sort(key=lambda x: -x[0])
+        m.cands = scored
+        if not scored:
+            m.note = "không có dòng nào mang họ tên chủ / người nộp"
+        out.append(m)
+    # Ghép dần: dòng là lựa chọn tốt nhất của đúng 1 TB → TB đó giữ; loại dòng đó khỏi TB khác rồi xét lại.
+    # Một dòng là lựa chọn tốt nhất của 2 TB trở lên → báo trùng, để người dùng chọn.
+    claimed: dict[str, str] = {}
+    while True:
+        best: dict[str, list[Match]] = {}
+        for m in out:
+            if m.result in (SURE, CLASH) or not m.cands:
+                continue
+            left = [c for c in m.cands if P.norm(c[1]["soBN"]) not in claimed]
+            if not left:
+                m.result, m.note = NONE, "các dòng cùng tên đã ghép cho TB khác"
+                continue
+            if len(left) == 1 or left[0][0] > left[1][0]:
+                best.setdefault(P.norm(left[0][1]["soBN"]), []).append(m)
+            else:
+                m.result = MANY
+                m.note = f"{len(left)} dòng cùng họ tên, không tách được bằng số thửa – tự chọn"
+        if not best:
+            break
+        for sbn, ms in best.items():
+            if len(ms) == 1:
+                m = ms[0]
+                m.result, m.sbn = SURE, sbn
+                m.row = next(c[1] for c in m.cands if P.norm(c[1]["soBN"]) == sbn)
+                m.note = (f"chọn dòng khớp nhiều thửa hơn / loại trừ ({len(m.cands)} dòng cùng tên)"
+                          if len(m.cands) > 1 else "")
+                claimed[sbn] = m.tb
+            else:
+                for m in ms:
+                    m.result = CLASH
+                    m.note = "cùng 1 dòng với TB " + ", ".join(x.tb for x in ms if x is not m) + " – tự chọn"
+                claimed[sbn] = ""            # dòng đang tranh chấp: không cho TB khác tự nhận
+    return out
+
+
+def row_label(r: dict) -> str:
+    st = r.get("stateTitle") or r.get("state") or "?"
+    return f"{r.get('soBN', '')} · {st} · {str(r.get('text') or '')[:120]}"
+
+
+def tb_for_row(hoso: list[HoSo], row: dict, known: dict[str, str] | None = None) -> tuple[str, str, list[tuple[int, str]]]:
+    """Hồ sơ ĐANG MỞ trên màn hình (1 dòng «Xử lý công việc») là TB nào – chiều ngược của match().
+
+    known: số biên nhận → TB (số đã có trong Excel / tiến độ app). Số của dòng đã thuộc 1 TB → nhận TB đó luôn.
+    Còn lại chỉ xét TB CHƯA có số: điểm = họ tên ×100 + số thửa thấy trên dòng; nhận khi đúng 1 TB điểm cao nhất.
+    Trả (tb hoặc "", ghi chú, [(điểm, tb)…] điểm cao trước) – không chắc thì tb = "" để người dùng tự chọn."""
+    sbn = P.norm(row.get("soBN", ""))
+    if not sbn:
+        return "", "không đọc được số biên nhận của hồ sơ đang mở", []
+    owner = {P.norm(k): v for k, v in (known or {}).items() if P.norm(k)}.get(sbn)
+    if owner:
+        return owner, f"số biên nhận {sbn} đã ghi cho TB {owner}", [(0, owner)]
+    f = row_fields(row)
+    scored: list[tuple[int, str]] = []
+    have = {v for v in (known or {}).values()}
+    for h in hoso:
+        if h.tb in have:                 # TB đã có số khác → không phải hồ sơ này
+            continue
+        ns = max((name_score(f, n) for n in names_of(h)), default=0)
+        if ns:
+            scored.append((ns * 100 + thua_score(f, h.thua), h.tb))
+    scored.sort(key=lambda x: -x[0])
+    if not scored:
+        return "", "không TB nào (chưa có số biên nhận) mang họ tên trên hồ sơ đang mở", []
+    if len(scored) > 1 and scored[0][0] == scored[1][0]:
+        same = [tb for s, tb in scored if s == scored[0][0]]
+        return "", f"{len(same)} TB cùng điểm ({', '.join(same[:6])}) – chọn TB trong bảng rồi bấm lại", scored
+    return scored[0][1], (f"ghép theo họ tên + thửa ({len(scored)} TB cùng tên)" if len(scored) > 1 else "ghép theo họ tên"), scored
 '''
 
 # ==============================================================================
@@ -1681,10 +2526,11 @@ const submitBtn = near => { const f = near && near.closest('form');
 const errText = () => { const e = [...document.querySelectorAll('.alert-danger,.alert-error,.text-danger,.error,.error-message,' +
   '.invalid-feedback,.validation-summary-errors,.field-validation-error,[role=alert],.toast-error,.ant-message-error,.el-message--error')]
   .filter(el => vis(el) && el.textContent.trim()); return e.length ? e.map(x => x.textContent.trim()).join(' · ').slice(0, 160) : ''; };
+const isAcc = """ + config.ACCOUNT_JS + r""";
 const names = () => { const v = new Set();
   for (const el of document.querySelectorAll('header *, nav *, .navbar *, .main-header *, .page-header *, .top-menu *, .user-info *, .dropdown-user *')) {
     if (el.children.length || el.closest('.modal, [role="dialog"], table, .dropdown-menu')) continue;
-    if (!vis(el)) continue; const t = (el.textContent || '').trim(); if (/^bgi\.[\w.]+$/i.test(t)) v.add(t.toLowerCase()); }
+    if (!vis(el)) continue; const t = (el.textContent || '').trim(); if (isAcc(el, t)) v.add(t.toLowerCase()); }
   return [...v]; };
 const state = () => ({url: location.href, ready: document.readyState, captcha: captcha(), pw: !!pw(),
   user: !!userBox(), otp: otpBoxes().length, remember: !!remember(), err: errText(), names: names()});
@@ -1875,20 +2721,12 @@ def check_login(n: int, settings) -> tuple[bool, str]:
         return False, "S-DANGXUAT – không ở trang VBDLIS"
     if st.get("pw") or st.get("otp"):
         return False, "S-DANGXUAT – đang hiện ô mật khẩu / mã (chưa đăng nhập)"
-    names = st.get("names") or []
-    if len(names) != 1:
-        return False, "S-DANGXUAT – không thấy đúng 1 tên tài khoản bgi.* ở đầu trang"
-    me = names[0]
-    acc = (settings.tai_khoan or "").strip().lower()
-    if acc and me != acc:
-        return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"
-    return True, me
+    return config.judge_login(st.get("names"), settings.tai_khoan)
 
 
 def _who(st: dict) -> str:
     ns = st.get("names") or []
     return f"Đã đăng nhập {ns[0]}" if len(ns) == 1 else "Đã vào VBDLIS (chưa đọc được tên tài khoản)"
-
 '''
 
 # ==============================================================================
@@ -1903,7 +2741,8 @@ Nguyên tắc (README §2, §7, §10):
 - Chrome thường, KHÔNG có cờ tự động hóa. Đăng nhập: người dùng tự gõ, hoặc app điền hộ qua cổng
   DevTools (cdp.py) bằng tài khoản / mật khẩu / mã Google Authenticator người dùng gõ vào app
   (chỉ giữ trong bộ nhớ). Gặp captcha → người dùng tự làm. App gắn Selenium vào sau (debugger_address).
-- Không chép / tiêm cookie giữa các luồng.
+- Không chép / tiêm cookie giữa các luồng. Ngoại lệ: người dùng chủ động chọn 1 hồ sơ Chrome có sẵn
+  để chép (chỉ đọc bản gốc) vào 1 luồng – import_profile().
 """
 from __future__ import annotations
 
@@ -1918,7 +2757,7 @@ import urllib.request
 
 from . import config
 
-LOGIN_JS = r"""
+LOGIN_JS = "const isAcc = " + config.ACCOUNT_JS + ";" + r"""
 const sel = 'header *, nav *, .navbar *, .main-header *, .page-header *, .top-menu *, .user-info *, .dropdown-user *';
 const vals = new Set();
 for (const el of document.querySelectorAll(sel)) {
@@ -1926,7 +2765,7 @@ for (const el of document.querySelectorAll(sel)) {
   const r = el.getBoundingClientRect();
   if (!r.width || !r.height) continue;
   const t = (el.textContent || '').trim();
-  if (/^bgi\.[\w.]+$/i.test(t)) vals.add(t.toLowerCase());
+  if (isAcc(el, t)) vals.add(t.toLowerCase());
 }
 return {url: location.href, pw: !!document.querySelector('input[type=password]'), names: [...vals]};
 """
@@ -2195,6 +3034,120 @@ def reset_profile(n: int, settings: config.Settings) -> tuple[bool, str]:
     return True, f"Đã xóa dữ liệu phiên Chrome luồng {n} ({prof})"
 
 
+# ---------------------------------------------------------------- Dùng hồ sơ Chrome có sẵn cho 1 luồng
+# Chrome mới không cho bật cổng gỡ lỗi trên thư mục dữ liệu mặc định → CHÉP hồ sơ người dùng chọn
+# (chỉ đọc bản gốc) sang thư mục luồng. Không chép bộ nhớ đệm, tiện ích, mật khẩu đã lưu.
+IMPORT_SKIP_DIRS = {
+    "cache", "code cache", "gpucache", "dawncache", "dawngraphitecache", "dawnwebgpucache", "grshadercache",
+    "shadercache", "graphitedawncache", "blob_storage", "crashpad", "extensions", "local extension settings",
+    "extension state", "extension rules", "extension scripts", "sync extension settings",
+    "managed extension settings", "cachestorage", "scriptcache", "optimization guide prediction models",
+    "safe browsing", "download service", "feature engagement tracker",
+}
+IMPORT_SKIP_FILES = {"lockfile", "secure preferences", "login data", "login data-journal",
+                     "login data for account", "login data for account-journal", "singletonlock",
+                     "singletoncookie", "singletonsocket"}
+
+
+def chrome_user_data_dir() -> str:
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Google", "Chrome", "User Data")
+
+
+def list_chrome_profiles(user_data: str | None = None) -> list[tuple[str, str, str]]:
+    """[(thư mục, tên hồ sơ, tài khoản Google)] đọc từ Local State của Chrome (chỉ đọc)."""
+    ud = user_data or chrome_user_data_dir()
+    try:
+        with open(os.path.join(ud, "Local State"), encoding="utf-8") as f:
+            cache = (json.load(f).get("profile") or {}).get("info_cache") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for d, info in cache.items():
+        if isinstance(info, dict) and os.path.isdir(os.path.join(ud, d)):
+            out.append((d, str(info.get("name") or d), str(info.get("user_name") or "")))
+    return sorted(out, key=lambda x: x[1].lower())
+
+
+def _import_ignore(src: str, names: list[str]) -> set[str]:
+    out = set()
+    for x in names:
+        lx = x.lower()
+        p = os.path.join(src, x)
+        if (lx in IMPORT_SKIP_DIRS and os.path.isdir(p)) or (lx in IMPORT_SKIP_FILES and not os.path.isdir(p)):
+            out.add(x)
+    return out
+
+
+def import_profile(n: int, settings: config.Settings, src_dir: str, user_data: str | None = None) -> tuple[bool, str]:
+    """Chép hồ sơ Chrome src_dir (vd «Profile 21») của Chrome thường sang hồ sơ luồng n.
+    Bản gốc chỉ được đọc. Hồ sơ cũ của luồng được đổi tên thành <w n>.bak-<giờ>, không xoá."""
+    ud = user_data or chrome_user_data_dir()
+    src = os.path.join(ud, src_dir)
+    bad = (not src_dir or src_dir.strip(" .") == "" or any(c in src_dir for c in "/\\:")
+           or os.path.normpath(src_dir) != src_dir)
+    if bad or not os.path.isdir(src):
+        return False, f"Không thấy hồ sơ Chrome «{src_dir}»"
+    if _profile_in_use(ud):
+        return False, "Chrome thường đang mở – đóng HẾT cửa sổ Chrome (kể cả chạy ngầm) rồi làm lại"
+    port = config.port_of(n)
+    prof = config.profile_dir(n, settings)
+    if devtools_tabs(port) is not None or _profile_in_use(prof):
+        return False, f"Chrome luồng {n} đang mở – đóng Chrome luồng {n} trước"
+    try:
+        with open(os.path.join(ud, "Local State"), encoding="utf-8") as f:
+            crypt = json.load(f).get("os_crypt")
+    except (OSError, ValueError, AttributeError):
+        crypt = None
+    if not isinstance(crypt, dict):
+        return False, "Không đọc được khoá mã hoá trong «Local State» của Chrome – không chép được phiên"
+    bak = ""
+    if os.path.exists(prof):
+        bak = f"{prof}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.rename(prof, bak)
+        except OSError as e:
+            return False, f"Không cất được hồ sơ cũ của luồng {n}: {e}"
+    errs: list = []
+    try:
+        shutil.copytree(src, os.path.join(prof, "Default"), ignore=_import_ignore)
+    except shutil.Error as e:            # file lẻ không đọc được (đang bị giữ) – vẫn chép phần còn lại
+        errs = list(e.args[0]) if e.args and isinstance(e.args[0], list) else [str(e)]
+    except OSError as e:
+        shutil.rmtree(prof, ignore_errors=True)
+        if bak:
+            try:
+                os.rename(bak, prof)
+            except OSError:
+                pass
+        return False, f"Chép hồ sơ thất bại: {e}"
+    try:
+        with open(os.path.join(prof, "Local State"), "w", encoding="utf-8") as f:
+            json.dump({"os_crypt": crypt}, f)
+        pref = os.path.join(prof, "Default", "Preferences")
+        if os.path.exists(pref):        # bỏ đăng ký tiện ích (tiện ích nạp từ thư mục ngoài vẫn có thể chạy)
+            with open(pref, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                data.pop("extensions", None)
+                with open(pref, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+    except (OSError, ValueError) as e:
+        shutil.rmtree(prof, ignore_errors=True)
+        if bak:
+            try:
+                os.rename(bak, prof)
+            except OSError:
+                pass
+        return False, f"Đã chép nhưng không ghi được cấu hình hồ sơ: {e} – đã trả lại hồ sơ cũ"
+    _no_password_prompt(prof)
+    msg = f"Đã chép hồ sơ «{src_dir}» sang luồng {n} ({prof})"
+    if bak:
+        msg += f"; hồ sơ cũ cất ở {bak}"
+    if errs:
+        msg += f"; {len(errs)} file không chép được (bỏ qua)"
+    return True, msg
+
+
 class Session:
     """Selenium gắn vào Chrome của một luồng. Cần chromedriver (Selenium Manager tự tải nếu chưa có)."""
 
@@ -2237,14 +3190,7 @@ class Session:
             return False, "S-DANGXUAT – không ở trang VBDLIS"
         if info.get("pw"):
             return False, "S-DANGXUAT – đang hiện ô mật khẩu (chưa đăng nhập)"
-        names = info.get("names") or []
-        if len(names) != 1:
-            return False, "S-DANGXUAT – không thấy đúng 1 tên tài khoản bgi.* ở đầu trang"
-        me = names[0]
-        acc = (self.settings.tai_khoan or "").strip().lower()
-        if acc and me != acc:
-            return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"
-        return True, me
+        return config.judge_login(info.get("names"), self.settings.tai_khoan)
 
     def hide(self) -> None:
         if self.driver:
@@ -2287,8 +3233,1901 @@ class Session:
                 d.service.stop()
             except Exception:
                 pass
-
 '''
+
+# ==============================================================================
+# MODULE: vbdlis_auto.np_lib (np_lib.py)
+# ==============================================================================
+_SOURCES['vbdlis_auto.np_lib'] = r"""
+# Thư viện thao tác trang VBDLIS chạy trong trang (Selenium execute_async_script).
+#
+# Lấy từ np-lib.js của tiện ích «VBDLIS điền nhanh Bắc Lũng» 1.0.1 (VERSION 34) – không sửa tay file này,
+# sinh lại bằng build_np_lib.py. Khác bản gốc:
+# - VERSION 35; Lưu kho: so Loại giấy tờ bằng isOpt, chờ Cập nhật hồ sơ quét tới 150 giây;
+# - Kết ISO: cho phép hộp hỏi liên kết không gian / Tiếp tục;
+# - thêm A_quyTrinhBL, A_nguoiNopBL, A_giayToBL, A_readSBN (Tiếp nhận theo video «Nhập bước 1»);
+# - VERSION 37 (Python và JS cùng số); thêm QT_ticked (hỏi ô Đã xử lý của 1 tác vụ – Kết ISO không bấm lại);
+# - VERSION 38: thêm SCR_detect (CHỈ ĐỌC màn hình đang mở: Quy trình xử lý, cửa sổ tác vụ, dòng hồ sơ đang chọn).
+# - VERSION 41: bước 5 tác vụ theo tiện ích 1.22.3 (C_donTask, pháp lý 180 s + không có gì cập nhật, ISO tự tích,
+#   Lưu kho chờ nút +, chọn người tải lại danh sách / 1 dòng)
+# - VERSION 42: soát đối kháng – pháp lý đóng cửa sổ / không cập nhật được, ô bước nhận phải là «(Tiếp theo)»,
+#   Lưu kho chờ Cập nhật theo số giấy tờ
+
+VERSION = 42
+
+JS = r'''/*
+ * Thư viện thao tác trang VBDLIS (bước riêng của Xã Bắc Lũng) – chạy trong MAIN world của trang (để dùng jQuery/Select2 của trang).
+ * Mỗi bước được gọi qua window.__vbdBl.run(tenBuoc, thamSo) và luôn trả về {ok, data, log, error}.
+ * Không đọc cookie/token, không gọi API nội bộ – chỉ thao tác giao diện như người dùng.
+ */
+(() => {
+  const VERSION = 42;
+  let DELAY = 2000; // thời gian chờ tải dữ liệu sau xác nhận/chuyển tiếp (ms), Extension gửi sang
+  // Lần cuối NGƯỜI DÙNG bấm / gõ trên trang (sự kiện thật, isTrusted) – luồng Việt Yên không bấm nút khi người dùng đang thao tác
+  if (!window.__vbdBlUserHook) {
+    window.__vbdBlUserHook = true; window.__vbdBlUserAt = 0;
+    ['mousedown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => window.addEventListener(ev, (e) => { if (e.isTrusted) window.__vbdBlUserAt = Date.now(); }, true));
+  }
+  if (window.__vbdBl && window.__vbdBl.version === VERSION) return;
+
+  // ---------- tiện ích chung ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (e) => !!(e && e.isConnected && (e.offsetWidth || e.offsetHeight || e.getClientRects().length));
+  const norm = (s) => String(s == null ? '' : s).normalize('NFC').replace(/\s+/g, ' ').trim();
+  const low = (s) => norm(s).toLowerCase();
+  const q = (sel, root = document) => (root ? root.querySelector(sel) : null);
+  const qa = (sel, root = document) => (root ? [...root.querySelectorAll(sel)] : []);
+  const J = () => window.jQuery;
+
+  // đang chờ gì đó mà trang bật hộp "Số biên nhận … đã được sử dụng" → thôi chờ ngay (không đợi hết thời gian)
+  let inDup = false;
+  const dupOpen = () => { const j = openJc(); return !!j && /đã được sử dụng/i.test(norm(j.textContent)); };
+  async function waitFor(fn, timeout = 15000, step = 200, label = '') {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      try { const v = fn(); if (v) return v; } catch (e) { /* bỏ qua, thử lại */ }
+      if (!inDup && dupOpen()) throw new Error('TRÙNG_DLG');
+      await sleep(step);
+    }
+    throw new Error('Hết thời gian chờ: ' + label);
+  }
+
+  function must(el, label) { if (!el) throw new Error('Không tìm thấy: ' + label); return el; }
+
+  function click(el) {
+    must(el, 'phần tử để bấm');
+    try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+    el.click();
+  }
+
+  // Gán giá trị ô nhập như người dùng gõ
+  function setVal(el, v, { blur = true } = {}) {
+    must(el, 'ô nhập');
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    try { el.focus(); } catch (e) {}
+    setter.call(el, v == null ? '' : String(v));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    if (blur) el.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+
+  // ---------- điền ô có định dạng (input mask / số) ----------
+  function readNum(el) {
+    let v = '';
+    try { if (el.inputmask && el.inputmask.unmaskedvalue) v = String(el.inputmask.unmaskedvalue()); } catch (e) {}
+    if (!v) v = String(el.value || '');
+    v = v.replace(/[^\d.,-]/g, '');
+    if (v.includes('.') && v.includes(',')) v = v.indexOf(',') < v.indexOf('.') ? v.replace(/,/g, '') : v.replace(/\./g, '').replace(',', '.');
+    else if (v.includes(',')) v = /,\d{3}$/.test(v) ? v.replace(/,/g, '') : v.replace(',', '.');
+    return v === '' ? NaN : parseFloat(v);
+  }
+  const sameVal = (el, v, numeric) => numeric ? Math.abs(readNum(el) - parseFloat(v)) < 1e-6 : norm(el.value) === norm(v);
+
+  async function fill(el, v, { numeric = false, label = '' } = {}) {
+    must(el, label || 'ô nhập');
+    const s = String(v);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const fire = (t) => el.dispatchEvent(new Event(t, { bubbles: true }));
+    try { el.focus(); } catch (e) {}
+    // Cách 1: API inputmask hoặc jQuery .val() (thư viện mask móc vào valHooks)
+    try {
+      if (el.inputmask && el.inputmask.setValue) el.inputmask.setValue(s);
+      else if (J()) J()(el).val(s);
+      else setter.call(el, s);
+    } catch (e) { setter.call(el, s); }
+    fire('change');
+    await sleep(150);
+    if (sameVal(el, s, numeric)) { fire('blur'); await sleep(100); if (sameVal(el, s, numeric)) return; }
+    // Cách 2: gõ từng ký tự
+    try { el.focus(); } catch (e) {}
+    setter.call(el, ''); fire('input');
+    for (const ch of s) {
+      const kc = ch.charCodeAt(0);
+      el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ch, keyCode: kc, which: kc }));
+      setter.call(el, el.value + ch);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ch, keyCode: kc, which: kc }));
+      await sleep(40);
+    }
+    fire('change'); fire('blur');
+    await sleep(200);
+    if (!sameVal(el, s, numeric)) throw new Error(`Không ghi được "${label}": cần "${s}", ô đang là "${el.value}"`);
+  }
+
+
+  // ---------- chờ trang tải xong dữ liệu ----------
+  function busy(root = document) {
+    if (qa('.dataTables_processing, .blockUI, .loading, .spinner, .loader, [class*="processing"]', root)
+      .some((e) => vis(e) && e.offsetWidth > 20)) return true;
+    return qa('div, span', root).some((e) => vis(e) && e.children.length < 3 && /^Đang xử lý/i.test(norm(e.textContent)));
+  }
+  async function waitIdle(root, label = 'tải dữ liệu', timeout = 30000) {
+    await sleep(300);
+    await waitFor(() => !busy(root), timeout, 200, label);
+    await sleep(300);
+    await waitFor(() => !busy(root), timeout, 200, label);
+  }
+
+  // ---------- bắt hộp alert() của trang trong lúc Extension thao tác ----------
+  const alerts = [];
+  const origAlert = window.alert;
+  function hookAlert(on) {
+    if (on) window.alert = (msg) => { alerts.push(norm(msg)); console.warn('[VBDLIS-Ext] alert bị chặn:', msg); };
+    else window.alert = origAlert;
+  }
+  function takeAlert() { return alerts.length ? alerts.splice(0).join(' | ') : ''; }
+
+  function topModal(prefix) { return qa(`[id^="${prefix}"]`).filter(vis).pop() || null; }
+  const byText = (root, sel, text) => qa(sel, root).filter(vis).find((b) => norm(b.textContent) === text);
+
+  // ---------- jQuery-confirm ----------
+  const openJc = () => qa('.jconfirm.jconfirm-open').filter(vis).pop() || null;
+  function jcInfo(j) {
+    return {
+      title: norm(q('.jconfirm-title', j) && q('.jconfirm-title', j).textContent),
+      text: norm((q('.jconfirm-content', j) || j).textContent).slice(0, 400),
+      buttons: qa('.jconfirm-buttons button', j).map((b) => norm(b.textContent)),
+      red: /jconfirm-type-red/.test(j.innerHTML) || !!q('.jconfirm-buttons button.btn-red', j),
+    };
+  }
+  async function jcClick(j, kind = 'ok') {
+    let b;
+    if (kind === 'ok') {
+      b = q('.jconfirm-buttons button.btn-orange', j) ||
+        qa('.jconfirm-buttons button', j).find((x) => /đồng ý|ok|có|xác nhận|đóng/i.test(x.textContent)) ||
+        q('.jconfirm-buttons button', j);
+    } else {
+      b = q('.jconfirm-buttons button.btn-default', j);
+    }
+    click(must(b, 'nút trong hộp thoại'));
+    await waitFor(() => !j.isConnected || !j.classList.contains('jconfirm-open') || !vis(j), 8000, 100, 'đóng hộp thoại');
+    await sleep(DELAY);
+  }
+  // thông báo trùng: "đã tồn tại", "Số biên nhận … đã được sử dụng cho hồ sơ khác"…
+  const DUP_RE = /đã tồn tại|trùng|đã có|đã được sử dụng/i;
+  async function throwIfDupDialog() {
+    const j = openJc(); if (!j) return;
+    const info = jcInfo(j);
+    if (DUP_RE.test(info.title + ' ' + info.text)) {
+      await jcClick(j, 'ok').catch(() => {});
+      await waitFor(() => !openJc(), 5000, 150, 'đóng hộp thông báo').catch(() => {});
+      throw new Error(`TRÙNG: ${info.title} – ${info.text}`);
+    }
+  }
+  // Hộp "Số biên nhận … đã được sử dụng cho hồ sơ khác" có thể bật ra ở BẤT KỲ lúc nào của Tiếp nhận (rời ô Số biên nhận,
+  // thêm thửa, Lưu…) → bấm ĐỒNG Ý ngay và báo TRÙNG để tool ghi Trạng thái, sang hồ sơ sau
+  async function dupSoBN(waitMs) {
+    if (inDup) return '';
+    inDup = true;
+    try { return await dupSoBN0(waitMs); } finally { inDup = false; }
+  }
+  async function dupSoBN0(waitMs) {
+    const t0 = Date.now();
+    for (;;) {
+      const j = openJc();
+      if (j) {
+        const i = jcInfo(j);
+        if (/đã được sử dụng/i.test(i.title + ' ' + i.text)) {
+          await jcClick(j, 'ok').catch(() => {});
+          await waitFor(() => !openJc(), 5000, 150, 'đóng hộp thông báo').catch(() => {});
+          return `TRÙNG: ${i.title} – ${i.text}`;
+        }
+      }
+      if (Date.now() - t0 >= waitMs) return '';
+      await sleep(150);
+    }
+  }
+  // ô nhập theo nhãn (đúng nhãn, bỏ dấu *) trong một vùng
+  function inputByLabel(root, re) {
+    const lb = qa('label', root).filter(vis).find((l) => re.test(norm(l.textContent).replace(/\s*\*\s*$/, '')));
+    if (!lb) return null;
+    if (lb.htmlFor) { const x = document.getElementById(lb.htmlFor); if (x) return x; }
+    const grp = lb.closest('.form-group, .col, [class*="col-"]') || lb.parentElement;
+    return q('input:not([type=hidden]), textarea', grp);
+  }
+  // Hộp báo lỗi: hộp đỏ (jconfirm-type-red / nút btn-red, vd. "Không thể cập nhật dữ liệu pháp lý"), hoặc chữ báo lỗi
+  // (theo DLG_ERR / ERR_TOAST của luồng Việt Yên – so không dấu)
+  const ERR_RE = /(khong the|khong duoc|that bai|khong thanh cong|(co|bi|gap|xay ra) loi|^loi\b|\bloi:|vui long|chua chon|chua dap ung|khong co quyen|khong co ma dinh danh|\berror\b|exception)/;
+  const fold = (x) => norm(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  // hộp đỏ chỉ tính là lỗi khi không phải câu hỏi xác nhận ("…có muốn / thật sự / xác nhận…?")
+  const isErrorNotice = (info) => (!!info.red && !/\?|muon|xac nhan|that su/.test(fold(info.title + ' ' + info.text))) ||
+    ERR_RE.test(fold(info.title)) || ERR_RE.test(fold(info.text));
+  // gợi ý cách sửa cho các lỗi hay gặp trên trang thật
+  function errHint(info) {
+    const t = fold(info.title + ' ' + info.text);
+    if (/ma dinh danh/.test(t)) return ' → GỢI Ý: chủ sử dụng trong đơn chưa có mã định danh (CCCD 12 số; CMND 9 số không đủ). Mở Nhập đơn đăng ký → sửa người đó: Loại giấy tờ = Căn cước công dân, Số giấy tờ + Mã số định danh = số CCCD 12 số → Lưu, rồi làm lại Cập nhật dữ liệu pháp lý.';
+    if (/chua dap ung nhom/.test(t)) return ' → GỢI Ý: thông tin đăng ký (chủ / thửa) còn thiếu so với yêu cầu nhóm dữ liệu – xem chi tiết trong hộp, sửa ở Nhập đơn đăng ký rồi làm lại.';
+    return '';
+  }
+
+  function collectNotices() {
+    const out = [];
+    const j = openJc(); if (j) out.push(jcInfo(j));
+    qa('.jq-toast-single, .toast, .noty_bar, .growl, .bootbox, .swal2-popup').filter(vis)
+      .forEach((t) => out.push({ title: 'toast', text: norm(t.textContent).slice(0, 300) }));
+    qa('label.error, .field-validation-error').filter(vis)
+      .forEach((t) => out.push({ title: 'validate', text: norm(t.textContent).slice(0, 200) }));
+    return out;
+  }
+
+  // Bấm một nút rồi xử lý mọi hộp thông báo cho tới khi doneFn() đúng
+  // allow: chỉ Đồng ý những hộp có chữ khớp (hộp hỏi của đúng bước này / báo thành công); hộp lạ → dừng, không bấm
+  async function actAndSettle(btn, doneFn, label, notices, { timeout = 30000, quietMs = 0, allow = null } = {}) {
+    click(btn);
+    const t0 = Date.now(); let last = Date.now();
+    while (Date.now() - t0 < timeout) {
+      const j = openJc();
+      if (j) {
+        const info = jcInfo(j); notices.push(info); last = Date.now();
+        if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`${label}: hệ thống báo "${info.title} – ${info.text}"${errHint(info)}`); }
+        if (allow && !allow.test(info.title + ' ' + info.text) && !/thành công/i.test(info.title + ' ' + info.text)) throw new Error(`${label}: trang hiện hộp lạ "${info.title} – ${info.text}" – tool không bấm, kiểm tra tay`);
+        await jcClick(j, 'ok');
+        continue;
+      }
+      if (quietMs && Date.now() - last > quietMs && Date.now() - t0 > quietMs) { if (!doneFn || doneFn()) return; }
+      if (!quietMs && doneFn()) return;
+      await sleep(200);
+    }
+    throw new Error('Hết thời gian chờ: ' + label);
+  }
+
+  // ---------- theo tiện ích 1.22.3: thông báo nổi + hộp tự trả lời ----------
+  const ERR_TOAST = /(khong thanh cong|that bai|^loi\b|\b(co|bi|gap|xay ra) loi\b|vui long|chua chon|khong the|khong duoc|khong co quyen|\berror\b)/;
+  const ERR_W = /(vui long|khong the|khong duoc|that bai|khong thanh cong|(co|bi|gap|xay ra) loi)/;
+  const txtSp = (el) => { const p = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n && p.length < 200; n = w.nextNode()) p.push(n.nodeValue); return norm(p.join(' ')); };
+  const toastEls = () => qa('.jq-toast-single, .toast, .noty_bar, .growl, .swal2-popup').filter(vis);
+  const toastInfo = (t) => ({ title: 'toast', text: txtSp(t).slice(0, 300), cls: String(t.className || '') });
+  const toastBad = (x) => ERR_TOAST.test(fold(x.text)) || /toast-error|toast-warning|swal2-error|jq-icon-error|jq-icon-warning/.test(x.cls);
+  const toastOk = (x) => !ERR_TOAST.test(fold(x.text)) && (/toast-success|swal2-success|jq-icon-success/.test(x.cls) || /thanh cong/.test(fold(x.text)));
+  function newToasts(seen) { const out = []; for (const t of toastEls()) { if (seen.has(t)) continue; seen.add(t); out.push(toastInfo(t)); } return out; }
+  // hộp hỏi được tự Đồng ý (AUTO_DIALOGS của tiện ích)
+  const AUTO_F = /cap nhat (lai )?dia chi tai san|giay to tuy than da ton tai|lien ket 3 khoi.*tiep tuc/;
+  const ASK_W = /\?|co muon|co chac|ban muon|that su muon|hay khong|xac nhan/;
+  const jcBtns = (j) => qa('.jconfirm-buttons button', j).filter((b) => vis(b) && norm(b.textContent) && !/^[×x]$/.test(norm(b.textContent)));
+  // hộp chỉ có đúng 1 nút Đồng ý / OK / Đóng và không hỏi gì (soleOk của tiện ích)
+  const jcSole = (j) => { const bs = jcBtns(j); const i = jcInfo(j); return bs.length === 1 && /^(dong y|ok|dong)$/.test(fold(bs[0].textContent)) && !ASK_W.test(fold(i.title + ' ' + i.text)) ? bs[0] : null; };
+  async function jcYes(j, re = /^(dong y|co|ok)$/) {
+    const b = jcBtns(j).find((x) => re.test(fold(x.textContent)));
+    if (!b) return false;
+    click(b);
+    await waitFor(() => !j.isConnected || !j.classList.contains('jconfirm-open') || !vis(j), 8000, 100, 'đóng hộp thoại');
+    await sleep(DELAY);
+    return true;
+  }
+  // Bấm nút rồi theo dõi: thông báo nổi báo lỗi → dừng; hộp tự trả lời (AUTO_F) → Đồng ý; hộp lỗi → OK rồi dừng;
+  // hộp báo thành công → OK; hộp lạ → dừng, không bấm. okRe (so không dấu): phải thấy thông báo khớp mới coi là xong.
+  async function clickSettle(btn, doneFn, label, notices, { timeout = 30000, okRe = null, auto = AUTO_F, root = null } = {}) {
+    const seen = new Set(toastEls());
+    let ok = !okRe;
+    click(btn);
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      for (const x of newToasts(seen)) {
+        notices.push(x);
+        if (toastBad(x)) throw new Error(`${label}: trang báo "${x.text}"${errHint({ title: '', text: x.text })}`);
+        if (okRe && okRe.test(fold(x.text))) ok = true;
+      }
+      const j = openJc();
+      if (j) {
+        const info = jcInfo(j); const f = fold(info.title + ' ' + info.text);
+        notices.push(info);
+        if (auto && auto.test(f) && !ERR_W.test(f) && await jcYes(j)) continue;
+        if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`${label}: hệ thống báo "${info.title} – ${info.text}"${errHint(info)}`); }
+        if (okRe && okRe.test(f)) ok = true;
+        else if (!/thanh cong/.test(f)) throw new Error(`${label}: trang hiện hộp lạ "${info.title} – ${info.text}" – tool không bấm, kiểm tra tay`);
+        await jcClick(j, 'ok');
+        continue;
+      }
+      if (ok && (!doneFn || doneFn())) return;
+      await sleep(200);
+    }
+    const errs = root ? qa('label.error, .field-validation-error', root).filter(vis).map((x) => norm(x.textContent)).filter(Boolean) : [];
+    throw new Error('Hết thời gian chờ: ' + label + (ok ? '' : ' (chưa thấy thông báo thành công)') + (errs.length ? ' – ô báo: ' + errs.slice(0, 5).join('; ') : ''));
+  }
+
+  // ---------- Select2 ----------
+  const s2Items = () => qa('.select2-container--open .select2-results__option')
+    .filter((x) => !x.classList.contains('select2-results__message') && !x.classList.contains('loading-results') &&
+      x.getAttribute('aria-disabled') !== 'true');
+
+  function typeInto(f, text) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(f, text);
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    f.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+  }
+
+  // Nút “+ Thêm tổ dân phố "…"” VBDLIS hiện trong dropdown khi gõ tên không có trong danh sách (vd. Ba Gò)
+  const s2AddBtn = (re) => qa('.select2-container--open .select2-results button, .select2-container--open .select2-results a')
+    .filter(vis).find((b) => re.test(norm(b.textContent)));
+
+  async function sel2UI(el, pick, searchText, { addRe = null, addAfter = 2500 } = {}) {
+    const $ = J(); const $el = $(el);
+    $el.select2('open');
+    await waitFor(() => qa('.select2-container--open .select2-results').length, 4000, 100, 'mở dropdown ' + el.name);
+    if (searchText != null) {
+      const f = await waitFor(() => qa('.select2-container--open .select2-search__field').filter(vis)[0], 3000, 100, 'ô tìm kiếm');
+      typeInto(f, searchText);
+      await sleep(600);
+    }
+    // có gợi ý khớp → chọn; không có gợi ý mà có nút “+ Thêm …” (chờ addAfter ms cho chắc danh sách đã lọc xong) → bấm nút đó
+    const t0 = Date.now(); let addBtn = null;
+    const li = await waitFor(() => {
+      const x = s2Items().find(pick); if (x) return x;
+      if (addRe && Date.now() - t0 >= addAfter) { addBtn = s2AddBtn(addRe); if (addBtn) return addBtn; }
+      return null;
+    }, 10000, 200, 'lựa chọn phù hợp trong ' + el.name);
+    if (addBtn) { click(addBtn); await sleep(600); return { added: true, text: norm(addBtn.textContent) }; }
+    const data = $(li).data('data');
+    $(li).trigger('mouseenter').trigger('mouseup');
+    await sleep(250);
+    if (qa('.select2-container--open .select2-results').length) {
+      li.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await sleep(200);
+    }
+    if (qa('.select2-container--open .select2-results').length) $el.select2('close');
+    return data;
+  }
+
+  async function sel2(el, want, { verify } = {}) {
+    must(el, 'dropdown');
+    // Danh sách lựa chọn có thể tải sau (vd. quy trình tải sau khi chọn xã) → chờ tối đa 20 giây
+    // "want" là value của lựa chọn hoặc chữ hiển thị (khớp nguyên văn, hoặc chữ hiển thị bắt đầu bằng "want")
+    let opt = null;
+    try { opt = await waitFor(() => findOpt(el, want), 20000, 200, `lựa chọn "${want}" trong ${el.name}`); }
+    catch (e) {
+      const have = [...el.options].filter((o) => o.value && o.value !== '0').slice(0, 8).map((o) => `${o.value}=${norm(o.textContent).slice(0, 40)}`).join('; ');
+      throw new Error(`Dropdown "${el.name}" không có lựa chọn "${want}" sau 20 giây (đang có: ${have || 'trống'})`);
+    }
+    const value = opt.value;
+    const ok = verify || (() => String(el.value) === String(value));
+    const $ = J();
+    if ($ && $(el).data('select2')) {
+      try { await sel2UI(el, (li) => { const d = $(li).data('data'); return d && String(d.id) === String(value); }); } catch (e) { /* dùng cách dự phòng */ }
+      if (!ok()) {
+        $(el).val(value).trigger('change');
+        $(el).trigger({ type: 'select2:select', params: { data: { id: value, text: opt.text, element: opt } } });
+      }
+    } else {
+      el.value = value; el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await waitFor(ok, 6000, 100, `chọn ${el.name} = ${value}`);
+  }
+
+  // Tìm theo chữ, chọn gợi ý đầu tiên khớp (dùng cho Tổ dân phố)
+  // Điền cửa sổ "Thông tin cá nhân": Họ tên, Ngày/Năm sinh, Giới tính, Số giấy tờ (CCCD), Tổ dân phố; đọc lại kiểm tra
+  // Popup "Thông tin cá nhân": Bắc Lũng (trong Hộ gia đình) = #mdlCaNhanChiTiet-…;
+  // Việt Yên (Thêm → Cá nhân, đọc DOM 24/11) = #mdlChiTietChuSuDung-… chứa #vModuleCaNhanChiTietV2-… và nút #btnSaveCaNhan-…
+  function caNhanModal() {
+    return topModal('mdlCaNhanChiTiet-') ||
+      qa('[id^="mdlChiTietChuSuDung-"]').filter(vis).filter((m) => q('[id^="btnSaveCaNhan-"]', m) && q('[id^="vModuleCaNhanChiTiet"]', m)).pop() || null;
+  }
+  async function fillCaNhan(cm, a, log, who) {
+    await sleep(700);
+    setVal(must(q('input[name="hoTen"]', cm), 'Họ tên'), a.hoTen);
+    if (a.ngaySinh && !a.onlyNamSinh) await fill(q('input[name="ngaySinh"]', cm), a.ngaySinh, { label: 'Ngày sinh' });
+    await sleep(300);
+    // Năm sinh: ô name=namSinh, không có thì tìm theo nhãn "Năm sinh :" (Việt Yên chỉ điền ô này, Ngày sinh để trống)
+    const ns = q('input[name="namSinh"]', cm) || inputByLabel(cm, /^Năm sinh\s*:?$/i);
+    if (a.onlyNamSinh && a.namSinh && !ns) throw new Error('Không tìm thấy ô Năm sinh trong popup Thông tin cá nhân');
+    if (ns && a.namSinh && ns.value !== a.namSinh) await fill(ns, a.namSinh, { label: 'Năm sinh' });
+    if (a.onlyNamSinh && ns && a.namSinh && norm(ns.value) !== a.namSinh) throw new Error(`Không ghi được Năm sinh (${a.namSinh})`);
+    const gt = must(q('input[type="checkbox"][name="gioiTinh"]', cm), 'ô Giới tính');
+    if (gt.checked !== a.gioiTinhNam) { click(gt); await waitFor(() => gt.checked === a.gioiTinhNam, 3000, 100, 'giới tính'); }
+    if (a.cccd) await fill(q('input[name="soGiayTo"]', cm), a.cccd, { label: 'Số giấy tờ' });
+    const mdd = q('input[name="maSoDinhDanh"]', cm);
+    if (mdd && /^\d{12}$/.test(a.cccd || '') && norm(mdd.value) !== a.cccd) { setVal(mdd, a.cccd); log.push('Mã số định danh = ' + a.cccd); }
+    if (a.diaChiChiTiet) {
+      // Việt Yên: tổ dân phố chọn thử (không được thì bỏ qua), Địa chỉ chi tiết = địa chỉ trong dữ liệu
+      const tdp = q('select[name="toDanPhoId"]', cm);
+      if (a.thon && tdp) { try { await sel2Search(tdp, a.thon, log); } catch (e) { log.push(`Tổ dân phố "${a.thon}": ${e.message} – bỏ qua, chỉ ghi Địa chỉ chi tiết`); } }
+      await sleep(400);
+      const dct = must(q('input[name="diaChiChiTiet"]', cm), 'ô Địa chỉ chi tiết');
+      setVal(dct, a.diaChiChiTiet); await sleep(200);
+      if (norm(dct.value) !== norm(a.diaChiChiTiet)) throw new Error(`Không ghi được Địa chỉ chi tiết của ${who}`);
+    } else if (a.thon && q('select[name="toDanPhoId"]', cm)) await sel2Search(q('select[name="toDanPhoId"]', cm), a.thon, log);
+    if (norm(q('input[name="hoTen"]', cm).value) !== norm(a.hoTen)) throw new Error(`Họ tên ${who} không khớp`);
+    { const sg = norm(q('input[name="soGiayTo"]', cm).value);
+      if (a.cccd && sg !== a.cccd) throw new Error(`Số giấy tờ ${who} không khớp`);
+      if (!a.cccd && sg) log.push(`${who}: Excel không có số giấy tờ, trang tự điền sẵn "${sg}" – giữ nguyên`); }
+    if (gt.checked !== a.gioiTinhNam) throw new Error(`Giới tính ${who} không khớp`);
+    log.push(`Đã điền ${who}: ${a.hoTen} · ${a.onlyNamSinh ? 'năm sinh ' + a.namSinh : (a.ngaySinh || a.namSinh)} · ${a.gioiTinhNam ? 'Nam' : 'Nữ'} · ${idOf(a)}${a.diaChiChiTiet ? ' · ' + a.diaChiChiTiet : ''}`);
+  }
+  // Bấm Lưu cửa sổ Cá nhân; "Giấy tờ tùy thân đã tồn tại…" → ĐỒNG Ý (quy tắc Q3); thông báo khác → dừng
+  async function saveCaNhan(cm, notices, log) {
+    click(must(q('[id^="btnSaveCaNhan-"]', cm), 'nút Lưu cá nhân'));
+    const r = await waitFor(() => { const j = openJc(); if (j) return { j }; if (!vis(cm)) return { closed: true }; return null; }, 25000, 200, 'lưu cá nhân');
+    if (r.j) {
+      const info = jcInfo(r.j); notices.push(info);
+      if (/đã tồn tại/i.test(info.text)) { log.push('CCCD đã tồn tại → ĐỒNG Ý'); await jcClick(r.j, 'ok'); }
+      else throw new Error(`Lưu cá nhân: ${info.title} – ${info.text}`);
+      await waitFor(() => !vis(cm), 20000, 200, 'đóng popup cá nhân');
+    }
+  }
+
+  // Bấm nút mở hộp chọn file (vd. "Tải lên") nhưng không để hộp chọn file của máy hiện ra:
+  // trong lúc bấm, mọi input[type=file] bị gọi click()/showPicker() nhận luôn "file" rồi phát sự kiện change.
+  async function pickFileVia(trigger, file, fallbackInput) {
+    const P = HTMLInputElement.prototype; const oc = P.click, osp = P.showPicker;
+    let used = null;
+    const fake = function () {
+      if (this.type !== 'file') return oc.apply(this, arguments);
+      const dt = new DataTransfer(); dt.items.add(file); this.files = dt.files; used = this;
+      setTimeout(() => { this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); }, 0);
+    };
+    P.click = fake; if (osp) P.showPicker = fake;
+    try {
+      if (trigger) { click(trigger); try { await waitFor(() => used, 4000, 100, 'ô chọn file'); } catch (e) { /* dùng dự phòng */ } }
+    } finally { P.click = oc; if (osp) P.showPicker = osp; }
+    if (!used) {
+      const fi = must(typeof fallbackInput === 'function' ? fallbackInput() : fallbackInput, 'ô chọn file (input type=file)');
+      const dt = new DataTransfer(); dt.items.add(file); fi.files = dt.files;
+      fi.dispatchEvent(new Event('change', { bubbles: true }));
+      used = fi;
+      return 'input';
+    }
+    return 'button';
+  }
+  const b64File = (d) => { const bin = atob(d.b64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new File([bytes], d.fileName, { type: d.mime || 'application/pdf' }); };
+
+  // lựa chọn khớp "want": value bằng want, hoặc chữ hiển thị bằng / bắt đầu bằng want (không phân biệt hoa thường)
+  function findOpt(el, want) {
+    const w = norm(want).toLowerCase(); if (!w) return null;
+    const os = [...el.options];
+    return os.find((o) => String(o.value) === String(want)) ||
+      os.find((o) => norm(o.textContent).toLowerCase() === w) ||
+      os.find((o) => o.value && o.value !== '0' && norm(o.textContent).toLowerCase().startsWith(w)) || null;
+  }
+  // ô chọn đang ở đúng lựa chọn "want" chưa
+  const isOpt = (el, want) => { const o = el && findOpt(el, want); return !!o && String(el.value) === String(o.value); };
+
+  async function sel2Search(el, text, log) {
+    must(el, 'dropdown tìm kiếm');
+    const term = low(text);
+    const $ = J();
+    // chỉ bấm “+ Thêm tổ dân phố” khi nút ghi đúng tên đang tìm (vd. Thêm tổ dân phố "Ba Gò")
+    const esc = String(text).normalize('NFC').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const addRe = new RegExp('^\\+?\\s*Thêm\\s+tổ\\s+dân\\s+phố\\s*["“”\']?\\s*' + esc + '\\s*["“”\']?$', 'i');
+    // (3.1.11) chọn gợi ý KHỚP NHẤT, không lấy gợi ý đầu tiên có chứa chữ (ảnh 27/11: gõ “Ngạc” → gợi ý đầu “Ngạc Làng”,
+    // đúng phải là “Thôn Ngạc” ở dưới). Bỏ chữ “Thôn / Tổ dân phố / Xóm…” ở đầu rồi so:
+    // 4 = trùng hẳn (“Thôn Ngạc” = “Ngạc”) · 2 = bắt đầu bằng tên + chữ khác (“Ngạc Làng”) · 1 = chỉ chứa tên
+    const core = (x) => low(x).replace(/^(thôn|tổ dân phố|tdp|tổ|xóm|khu phố|khu|làng|ấp|bản)\s+/, '').trim();
+    const T = core(text);
+    const score = (x) => { const c = core(x); return !T ? 0 : c === T ? 4 : c.startsWith(T + ' ') ? 2 : c.includes(T) ? 1 : 0; };
+    const liOk = (li) => { const d = $(li).data('data'); return d && d.id !== '' && d.id != null && String(d.id) !== '0' ? d : null; };
+    const t0 = Date.now();
+    const pick = (li) => {
+      const d = liOk(li); if (!d) return false;
+      const best = Math.max(0, ...s2Items().map((x) => { const e = liOk(x); return e ? score(e.text) : 0; }));
+      if (!best || score(d.text) !== best) return false;
+      if (best >= 4) return true;
+      // chỉ có gợi ý gần đúng: chờ thêm cho danh sách lọc xong; có nút “+ Thêm tổ dân phố "<đúng tên>"” thì để bấm nút đó
+      if (Date.now() - t0 < 3000 || s2AddBtn(addRe)) return false;
+      return true;
+    };
+    let data = null;
+    try { data = await sel2UI(el, pick, text, { addRe, addAfter: 3200 }); } catch (e) { /* dự phòng */ }
+    if (data && data.added) {
+      if (log) log.push(`Tổ dân phố "${text}" chưa có trong danh sách → bấm “${data.text}”`);
+      const rendered = () => { const c = el.nextElementSibling; const r = c && c.querySelector && c.querySelector('.select2-selection__rendered'); return low(r ? r.textContent : ''); };
+      const okAdd = () => (el.value && el.value !== '0') || low(el.selectedOptions[0] ? el.selectedOptions[0].text : '').includes(term) || rendered().includes(term);
+      // VBDLIS hỏi lại (ảnh 27/11): “Xác nhận – Bạn có thật sự muốn thêm tổ dân phố <b>Ba Gò</b> vào đơn vị hành chính đang chọn hay không?”
+      // [Đồng ý] [Không] → chỉ bấm Đồng ý khi hộp đúng câu hỏi thêm tổ dân phố VÀ có đúng tên đang thêm
+      const jcAdd = () => { const j = openJc(); if (!j) return null; const i = jcInfo(j); return /thêm tổ dân phố/i.test(i.text) && low(i.text).includes(term) ? j : null; };
+      const r1 = await waitFor(() => (okAdd() ? 'ok' : jcAdd()), 6000, 150, 'hỏi xác nhận thêm tổ dân phố').catch(() => null);
+      if (r1 && r1 !== 'ok') {
+        const i = jcInfo(r1);
+        await jcClick(r1, 'ok');
+        if (log) log.push(`Hộp “${i.title}”: ${i.text.slice(0, 120)} → bấm “Đồng ý”`);
+      } else if (!r1 && openJc()) {
+        const i = jcInfo(openJc());
+        throw new Error(`Đã bấm “${data.text}” nhưng hiện hộp thoại lạ “${i.title}: ${i.text.slice(0, 150)}” – xem và bấm tay rồi chạy tiếp`);
+      }
+      try { await waitFor(okAdd, 10000, 200, 'thêm tổ dân phố ' + text); }
+      catch (e) { throw new Error(`Đã bấm “${data.text}” nhưng ô Tổ dân phố chưa nhận "${text}" sau 10 giây – xem trang, chọn tay rồi chạy tiếp`); }
+      if (qa('.select2-container--open .select2-results').length) J()(el).select2('close');
+      if (log) log.push(`Tổ dân phố: "${text}" → ${el.value || '(mới thêm)'} (${norm(el.selectedOptions[0] ? el.selectedOptions[0].text : '') || rendered()})`);
+      return data;
+    }
+    if (!el.value || el.value === '0') {
+      const cand = [...el.options].filter((o) => o.value && o.value !== '0' && score(o.text) > 0).sort((a, b) => score(b.text) - score(a.text));
+      const opt = cand[0];
+      if (!opt) throw new Error(`Không tìm thấy tổ dân phố/thôn "${text}"`);
+      $(el).val(opt.value).trigger('change');
+      $(el).trigger({ type: 'select2:select', params: { data: { id: opt.value, text: opt.text, element: opt } } });
+      data = { id: opt.value, text: opt.text };
+    }
+    await waitFor(() => el.value && el.value !== '0', 6000, 100, 'chọn thôn ' + text);
+    const chon = norm(el.selectedOptions[0] && el.selectedOptions[0].text);
+    if (log) log.push(`Tổ dân phố: "${text}" → ${el.value} (${chon})` + (score(chon) < 4 ? ` ⚠ không có thôn trùng hẳn tên "${text}" – đã chọn gợi ý gần nhất, kiểm tra lại` : ''));
+    return data;
+  }
+
+  function resolveMdsd(sel, text) {
+    const t = norm(text);
+    const opts = [...sel.options].filter((o) => o.value && o.value !== '0');
+    const byVal = opts.find((o) => o.value.toUpperCase() === t.toUpperCase());
+    if (byVal) return byVal.value;
+    const m = t.match(/^([A-ZĐ]{3})\b/i);
+    if (m) { const o = opts.find((x) => x.value.toUpperCase() === m[1].toUpperCase()); if (o) return o.value; }
+    const lt = low(t);
+    const nameOf = (o) => { const mm = norm(o.text).match(/\((.*)\)\s*$/); return low(mm ? mm[1] : o.text); };
+    let hit = opts.filter((o) => nameOf(o) === lt);
+    if (hit.length === 1) return hit[0].value;
+    hit = opts.filter((o) => nameOf(o).includes(lt) || lt.includes(nameOf(o)));
+    if (hit.length === 1) return hit[0].value;
+    return null;
+  }
+
+  // ---------- cây jsTree trong popup Nhập đơn đăng ký ----------
+  function panelTree(btnSel) {
+    const b = q(btnSel); if (!b) return null;
+    let c = b.parentElement;
+    for (let i = 0; i < 8 && c; i++, c = c.parentElement) { const t = q('.jstree', c); if (t) return t; }
+    return null;
+  }
+  function taiSanNodes() {
+    const t = panelTree('#btnThemTaiSan'); if (!t) return [];
+    let lis = qa('li.jstree-node[aria-level="1"]', t);
+    if (!lis.length) lis = qa(':scope > ul > li', t);
+    return lis.map((li) => norm((li.querySelector(':scope > a') || li).textContent))
+      .filter((x) => !/Không có dữ liệu/i.test(x));
+  }
+  // Số biên nhận khớp chính xác (không để .160.21 khớp nhầm .160.212)
+  const hasSoBN = (text, soBN) => new RegExp(String(soBN).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\d.])').test(text);
+  // CCCD xuất hiện đúng dãy số (không dính chữ số khác) trong text; đếm số lần (phát hiện thêm trùng)
+  const cccdCount = (text, cccd) => (String(text || '').match(new RegExp(`(^|\\D)${cccd}(?=\\D|$)`, 'g')) || []).length;
+  const hasCccd = (text, cccd) => cccdCount(text, cccd) > 0;
+  // Chủ không có CCCD (Bắc Lũng cho để trống): nhận theo họ tên, không dính chữ cái trước/sau
+  const nameCount = (text, name) => {
+    const n = norm(name).normalize('NFC');
+    if (!n) return 0;
+    const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // sau tên không được là chữ, kể cả sau dấu cách: "Trần Thị Thu" không khớp trong "Trần Thị Thu Hà"
+    const re = new RegExp('(^|[^\\p{L}])' + esc + '(?!\\s*\\p{L})', 'giu');
+    return (norm(text).normalize('NFC').match(re) || []).length;
+  };
+  const personCount = (text, p) => (p.cccd ? cccdCount(text, p.cccd) : nameCount(text, p.hoTen));
+  const hasPerson = (text, p) => personCount(text, p) > 0;
+  const idOf = (p) => (p.cccd ? `CCCD ${p.cccd}` : 'không CCCD');
+  const parcelKey = (thua, to) => `${norm(thua)} (${norm(to)})`;
+  const nodeHas = (n, thua, to) => n.includes(' ' + parcelKey(thua, to) + ' ') || n.includes('_ ' + parcelKey(thua, to)) || n.includes(parcelKey(thua, to) + ' -');
+  function parseNode(n) {
+    const m = n.match(/(\S+)\s+\((\S+)\)\s*-\s*Diện tích:\s*([\d.,]+)/);
+    return m ? { thua: m[1], to: m[2], dienTich: m[3].replace(/[.,]+$/, '') } : null;
+  }
+  // Diện tích trên cây có thể là 1445.3 / 1445,3 / 1.445,3 / 1,445.3 → thử mọi cách đọc
+  function numCands(s) {
+    s = String(s || '').trim();
+    const out = new Set();
+    [s.replace(/,/g, ''), s.replace(/\./g, '').replace(',', '.'), s.replace(',', '.')]
+      .forEach((x) => { const v = parseFloat(x); if (!isNaN(v)) out.add(v); });
+    return [...out];
+  }
+  const sameArea = (shown, excel) => numCands(shown).some((v) => Math.abs(v - parseFloat(excel)) < 1e-6);
+
+  // Dữ liệu 1 dòng DataTables → {khóa: chữ} phẳng (để app ghép họ tên / số thửa) – chỉ đọc
+  const flatData = (d) => {
+    const out = {};
+    const put = (k, v) => { if (v == null || typeof v === 'object' || typeof v === 'function') return; const s = norm(v); if (s) out[k] = s.slice(0, 300); };
+    Object.keys(d || {}).forEach((k) => {
+      const v = d[k];
+      if (v && typeof v === 'object' && !Array.isArray(v)) Object.keys(v).forEach((k2) => put(k + '.' + k2, v[k2]));
+      else if (Array.isArray(v)) v.slice(0, 20).forEach((x, i) => { if (x && typeof x === 'object') Object.keys(x).forEach((k2) => put(`${k}[${i}].${k2}`, x[k2])); else put(`${k}[${i}]`, x); });
+      else put(k, v);
+    });
+    return out;
+  };
+
+  // ---------- Quy trình xử lý ----------
+  const QT = '#modalQuyTrinhXuLy';
+  async function ensureTicks(codes, log) {
+    const m = await waitFor(() => { const x = q(QT); return vis(x) ? x : null; }, 15000, 200, 'popup Quy trình xử lý');
+    await sleep(DELAY);
+    for (const code of codes) {
+      const cb = await waitFor(() => q(`input[type="checkbox"][data-actioncode="${code}"]`, m), 15000, 200, 'ô Đã xử lý ' + code);
+      if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 4000, 100, 'tick ' + code); log && log.push('Đã tick Đã xử lý: ' + code); }
+    }
+    return qa('tbody tr', m).map((r) => norm(r.cells[1] && r.cells[1].textContent) + (q('input[type=checkbox]', r) && q('input[type=checkbox]', r).checked ? ' [x]' : ' [ ]'));
+  }
+
+  // =====================================================================
+  const STEPS = {
+    async ping() { return { url: location.href, jq: !!J(), title: document.title }; },
+
+    // ---------- Giai đoạn A: Tiếp nhận ----------
+    async A_fill(a, log) {
+      await waitFor(() => q('select[name="xaId"]') && q('select[name="quytrinh"]') && q('#hoTenNguoiNopHoSo'), 25000, 200, 'form Tiếp nhận hồ sơ');
+      await sleep(500);
+      const xa = q('select[name="xaId"]');
+      if (!isOpt(xa, a.xaId)) { await sel2(xa, a.xaId); log.push('Chọn phường/xã ' + a.xaId); await sleep(800); }
+      const hasRow = () => qa('#tblDanhSachQuyTrinh tbody tr').some((r) => r.cells.length > 2 && !/Vui lòng/i.test(r.textContent));
+      if (!hasRow()) {
+        await sel2(q('select[name="quytrinh"]'), a.quyTrinh, { verify: hasRow });
+        log.push('Chọn quy trình ' + a.quyTrinh);
+      }
+      const n = qa('#tblDanhSachQuyTrinh tbody tr').filter((r) => r.cells.length > 2).length;
+      if (n !== 1) throw new Error('Bảng quy trình có ' + n + ' dòng (mong đợi 1)');
+      const start = q('#tblDanhSachQuyTrinh input.chkIsStartFirst');
+      if (start && !start.checked) click(start);
+      await fill(q('input[name="soBienNhan"]'), a.soBN, { label: 'Số biên nhận' });
+      setVal(q('#hoTenNguoiNopHoSo'), a.hoTen);
+      if (a.giayChungMinh) { const g = q('input[name="giayChungMinh"]'); if (g) await fill(g, a.giayChungMinh, { label: 'Số giấy tờ người nộp' }); }
+      if (a.diaChiNguoiNop) { const d = q('input[name="diachi"]'); if (d) setVal(d, a.diaChiNguoiNop); }
+      await sleep(300);
+      // trang kiểm tra số biên nhận ngay khi rời ô (ảnh 24/11: "Số biên nhận … đã được sử dụng cho hồ sơ khác") → chờ tối đa 3 giây
+      { const t0 = Date.now(); while (Date.now() - t0 < 3000) { await throwIfDupDialog(); await sleep(250); } }
+      if (q('input[name="soBienNhan"]').value !== a.soBN) throw new Error('Không ghi được Số biên nhận');
+      if (norm(q('#hoTenNguoiNopHoSo').value) !== norm(a.hoTen)) throw new Error('Không ghi được Họ tên người nộp');
+      return { henTra: (q('input[name="ngayhenTra"]') || {}).value };
+    },
+
+    // Việt Yên: Thông tin tài sản → "+ Thêm thửa đất" → popup Thêm thửa đất (Số thứ tự thửa, Số hiệu tờ bản đồ, Diện tích) → Lưu
+    async A_addThua(a, log) {
+      // DOM thật (đọc 24/11, Việt Yên): nút a#btnOpenFormAddThuaDat → #modalAddThuaDat > form#frmAddThuaDat
+      //   input[name=soThua], [name=soTo], [name=dienTich] (inputmask .area), [name=diaChi] (sẵn) → button#btnAddThuaDat "Lưu"
+      //   bảng #tbThuaDat (DataTables): STT | Số thửa | Số tờ | Diện tích | Địa chỉ | Xóa
+      await throwIfDupDialog();
+      const tbl = q('#tbThuaDat');
+      const hasRow = () => !!tbl && qa('tbody tr', tbl).some((r) => r.cells.length > 3 && norm(r.cells[1].textContent) === String(+a.thua) && norm(r.cells[2].textContent) === String(+a.to));
+      if (hasRow()) { log.push(`Thửa ${a.thua} tờ ${a.to} đã có trong Thông tin tài sản – bỏ qua`); return { skipped: true }; }
+      click(must(q('#btnOpenFormAddThuaDat'), 'nút + Thêm thửa đất'));
+      const f = await waitFor(() => { const x = q('#frmAddThuaDat'); return vis(x) ? x : null; }, 15000, 200, 'popup Thêm thửa đất');
+      await sleep(500);
+      await fill(must(q('input[name="soThua"]', f), 'ô Số thứ tự thửa'), a.thua, { label: 'Số thứ tự thửa' });
+      await fill(must(q('input[name="soTo"]', f), 'ô Số hiệu tờ bản đồ'), a.to, { label: 'Số hiệu tờ bản đồ' });
+      await fill(must(q('input[name="dienTich"]', f), 'ô Diện tích'), String(a.dienTich), { numeric: true, label: 'Diện tích' });
+      // Địa chỉ: theo dữ liệu (Địa chỉ thửa đất trong Excel; trống thì Địa chỉ người SDĐ); không có thì giữ giá trị trang điền sẵn
+      const dc = must(q('input[name="diaChi"]', f), 'ô Địa chỉ (Thêm thửa đất)');
+      if (a.diaChi) { setVal(dc, a.diaChi); await sleep(200); if (norm(dc.value) !== norm(a.diaChi)) throw new Error('Không ghi được Địa chỉ của thửa'); }
+      if (!norm(dc.value)) throw new Error('Ô Địa chỉ của thửa trống');
+      await sleep(300);
+      if (norm(q('input[name="soThua"]', f).value) !== String(a.thua) || norm(q('input[name="soTo"]', f).value) !== String(a.to)) throw new Error('Không ghi được Số thửa / Số tờ vào popup Thêm thửa đất');
+      click(must(q('#btnAddThuaDat', f), 'nút Lưu (Thêm thửa đất)'));
+      const t0 = Date.now();
+      while (Date.now() - t0 < 20000) {
+        const j = openJc();
+        if (j) {
+          const info = jcInfo(j); log.push(`Hộp thoại: ${info.title} – ${info.text}`);
+          if (/thửa/i.test(info.title + ' ' + info.text) && /đã tồn tại|trùng|đã có/i.test(info.title + ' ' + info.text) && !/số biên nhận/i.test(info.text)) {
+            // "Thửa đất đã tồn tại" (1 nút ĐỒNG Ý) → Đồng ý → Hủy bỏ cửa sổ thửa → bỏ qua thửa này
+            await jcClick(j, 'ok').catch(() => {});
+            for (let k = 0; k < 3 && vis(f); k++) { const c = q('#btnCancelAddThuaDat', f) || q('.close, [data-dismiss="modal"]', q('#modalAddThuaDat')); if (!c) break; click(c); await sleep(600); const j2 = openJc(); if (j2) await jcClick(j2, 'ok').catch(() => {}); }
+            if (vis(f)) throw new Error('Thửa đã tồn tại nhưng không đóng được cửa sổ Thêm thửa đất');
+            log.push(`Thửa ${a.thua} tờ ${a.to}: ${info.title} – ${info.text} → bỏ qua thửa này`);
+            return { dupParcel: true, notice: info };
+          }
+          if (DUP_RE.test(info.title + ' ' + info.text)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`TRÙNG: ${info.title} – ${info.text}`); }
+          if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`Thêm thửa đất: ${info.title} – ${info.text}`); }
+          await jcClick(j, 'ok');   // vd. "Cập nhật địa chỉ tài sản" → Đồng ý
+          continue;
+        }
+        const bad = qa('label.error, .field-validation-error', f).filter(vis).map((x) => norm(x.textContent)).filter(Boolean);
+        if (bad.length) throw new Error('Popup Thêm thửa đất báo: ' + bad.join('; '));
+        if (!vis(f) && hasRow()) break;
+        await sleep(250);
+      }
+      if (vis(f)) throw new Error('Popup Thêm thửa đất chưa đóng sau khi Lưu');
+      await sleep(600);
+      const j2 = openJc();
+      if (j2) { const info = jcInfo(j2); log.push(`Hộp thoại: ${info.title} – ${info.text}`); if (DUP_RE.test(info.title + ' ' + info.text)) { await jcClick(j2, 'ok').catch(() => {}); throw new Error(`TRÙNG: ${info.title} – ${info.text}`); } await jcClick(j2, 'ok'); }
+      if (!hasRow()) throw new Error(`Đã Lưu nhưng bảng Thông tin tài sản chưa có thửa ${a.thua} tờ ${a.to}`);
+      const row = qa('#tbThuaDat tbody tr').find((r) => r.cells.length > 3 && norm(r.cells[1].textContent) === String(+a.thua));
+      log.push(`Thêm thửa đất (tiếp nhận): thửa ${a.thua}, tờ ${a.to}, diện tích trên trang ${norm(row.cells[3].textContent)}, địa chỉ "${norm(row.cells[4].textContent)}"`);
+      return { added: true };
+    },
+
+    // Tài khoản đang đăng nhập (chữ "abcct123" / "bgi.xxx" ở thanh trên cùng)
+    async whoAmI() {
+      const x = qa('a, span, b, strong, div, li').filter((e) => e.children.length === 0 && vis(e) && e.getBoundingClientRect().top < 90)
+        .map((e) => norm(e.textContent)).find((t) => /^[a-z][\w.@-]{2,49}$/i.test(t) && /[\d._@]/.test(t));
+      return { user: x || '' };
+    },
+
+    // Ô "Địa chỉ tài sản" (mục Thông tin tài sản) = địa chỉ theo dữ liệu
+    async A_taiSanAddr(a, log) {
+      const inp = inputByLabel(document, /^Địa chỉ tài sản$/i);
+      if (!inp) { log.push('Không thấy ô Địa chỉ tài sản – bỏ qua'); return { skipped: true }; }
+      if (norm(inp.value) !== norm(a.diaChi)) { setVal(inp, a.diaChi); await sleep(200); }
+      if (norm(inp.value) !== norm(a.diaChi)) throw new Error('Không ghi được Địa chỉ tài sản');
+      log.push('Địa chỉ tài sản: ' + a.diaChi);
+      return {};
+    },
+
+    // Đối chiếu bảng thửa ở Tiếp nhận: không được có thửa lạ (của hồ sơ khác còn sót trên trang)
+    async A_checkThua(a, log) {
+      const rows = qa('#tbThuaDat tbody tr').filter((r) => r.cells.length > 3).map((r) => ({ thua: norm(r.cells[1].textContent), to: norm(r.cells[2].textContent) }));
+      const mine = new Set(a.parcels.map((t) => `${+t.to}/${+t.thua}`));
+      const foreign = rows.filter((r) => !mine.has(`${+r.to}/${+r.thua}`));
+      if (foreign.length) throw new Error('Bảng thửa ở Tiếp nhận có thửa không thuộc hồ sơ này: ' + foreign.map((r) => `${r.thua}/${r.to}`).join(', ') + ' – mở màn hình Tiếp nhận mới');
+      const dup = rows.filter((r, i) => rows.findIndex((x) => x.to === r.to && x.thua === r.thua) !== i);
+      if (dup.length) throw new Error('Bảng thửa ở Tiếp nhận có thửa bị thêm 2 lần: ' + dup.map((r) => `${r.thua}/${r.to}`).join(', '));
+      return { count: rows.length };
+    },
+
+    // chỉ để kiểm tra hộp "Số biên nhận … đã được sử dụng" (run() bắt và bấm Đồng ý trước khi chạy bước)
+    async ping() { return true; },
+
+    async A_save(a, log) {
+      click(must(q('#btnSaveDKHoSo'), 'nút Lưu hồ sơ'));
+      const j = await waitFor(() => openJc() || (collectNotices().find((n) => n.title === 'validate') ? 'invalid' : null), 15000, 150, 'hộp xác nhận thêm mới');
+      if (j === 'invalid') throw new Error('Form báo thiếu dữ liệu: ' + collectNotices().map((n) => n.text).join('; '));
+      const info = jcInfo(j); log.push('Hộp thoại: ' + info.title);
+      if (!/THÊM MỚI/i.test(info.title)) {
+        if (DUP_RE.test(info.title + ' ' + info.text)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`TRÙNG: ${info.title} – ${info.text}`); }
+        throw new Error(`Hộp thoại không mong đợi: ${info.title} – ${info.text}`);
+      }
+      await jcClick(j, 'ok');
+      return info;
+    },
+
+    async A_openWorkflow(a, log) {
+      const b = await waitFor(() => { const x = q('#btnXuLyHoSo'); return vis(x) ? x : null; }, 20000, 200, 'nút Xử lý hồ sơ');
+      click(b);
+      return await ensureTicks(['TiepNhan'], log);
+    },
+
+    // ---------- Chuyển tiếp ----------
+    async W_chuyenTiep(a, log) {
+      const m = must(q(QT), 'popup Quy trình xử lý');
+      // "Chuyển tiếp" và "Chuyển lại" cùng class → chọn theo chữ
+      const btnCT = qa('button.btnWorkflowCommand', m).find((b) => /^Chuyển tiếp$/i.test(norm(b.textContent)));
+      click(must(btnCT, 'nút Chuyển tiếp'));
+      const um = await waitFor(() => topModal('modalSelectUser-') || openJc(), 20000, 200, 'popup Chọn người xử lý');
+      if (um.classList && um.classList.contains('jconfirm')) { const i = jcInfo(um); throw new Error(`Chuyển tiếp bị chặn: ${i.title} – ${i.text}`); }
+      await sleep(DELAY);
+      { // danh sách trống ("Không có dữ liệu") quá 1,5 giây → bấm "Tải lại danh sách tài khoản" (tối đa 3 lần), như tiện ích
+        const rows = () => qa('#frmChuyenTiepHoSo_tbUsers tbody tr', um);
+        const umBusy = () => qa('.dataTables_processing, .blockUI.blockOverlay', um).some(vis);
+        const isEmpty = () => { if (umBusy()) return false; const r = rows().filter(vis); return r.length === 1 && r[0].cells.length === 1 && /^(khong co du lieu|khong tim thay)/.test(fold(r[0].textContent)); };
+        let t0 = Date.now(), emptyAt = 0, reloads = 0;
+        for (;;) {
+          if (rows().some((r) => r.cells.length > 2)) break;
+          if (isEmpty()) {
+            if (!emptyAt) emptyAt = Date.now();
+            else if (Date.now() - emptyAt >= 1500) {
+              const link = qa('a, button, span, label', um).find((x) => vis(x) && !q('a, button', x) && /^tai lai danh sach tai khoan$/.test(fold(x.textContent)));
+              if (!link) throw new Error('Danh sách cán bộ trống và không thấy nút "Tải lại danh sách tài khoản"');
+              if (reloads >= 3) throw new Error('Danh sách cán bộ vẫn trống sau 3 lần "Tải lại danh sách tài khoản"');
+              reloads++;
+              log.push(`Danh sách cán bộ trống – bấm "Tải lại danh sách tài khoản" (lần ${reloads})`);
+              click(link); emptyAt = 0; t0 = Date.now();
+              await sleep(800);
+              continue;
+            }
+          } else emptyAt = 0;
+          if (Date.now() - t0 > 20000) throw new Error('Hết thời gian chờ: danh sách cán bộ');
+          await sleep(200);
+        }
+      }
+      const act = q('#cbbActivity', um);
+      const actText = norm(act && act.selectedOptions[0] && act.selectedOptions[0].text);
+      if (a.expectActivity && !actText.includes(a.expectActivity)) throw new Error(`Bước tiếp theo là "${actText}", không phải "${a.expectActivity}"`);
+      { const st = fold(actText); if (!/\(tiep theo\)/.test(st) || /tra ve|\(truoc\)/.test(st)) throw new Error(`Ô bước nhận đang là "${actText || 'trống'}", không phải bước "(Tiếp theo)" – tool không chuyển`); }
+      // danh sách phải đứng yên (không còn tải / thay đổi) rồi mới chọn
+      const sig = () => qa('#frmChuyenTiepHoSo_tbUsers tbody tr', um).map((r) => norm(r.textContent)).join('|');
+      { let prev = ''; const t0 = Date.now(); for (;;) { const x = sig(); if (x && x === prev) break; prev = x; if (Date.now() - t0 > 15000) break; await sleep(700); } }
+      const acc = (x) => norm(x).toLowerCase();
+      let hits = qa('#frmChuyenTiepHoSo_tbUsers tbody tr', um).filter((r) => [...r.cells].some((c) => acc(c.textContent) === acc(a.username)));
+      let who = a.username;
+      if (hits.length === 0 && a.expectActivity === 'Trả kết quả') {
+        // như tiện ích: không có tài khoản đã đặt mà bảng chỉ có đúng 1 tài khoản → chọn dòng đó
+        const data = qa('#frmChuyenTiepHoSo_tbUsers tbody tr', um).filter((r) => r.cells.length > 2);
+        if (data.length === 1) {
+          hits = data;
+          who = norm([...data[0].cells].map((c) => norm(c.textContent)).filter(Boolean).slice(0, 3).join(' ')).slice(0, 80) || '1 dòng';
+          log.push(`Không có tài khoản ${a.username} – bảng chỉ có 1 tài khoản (${who}), chọn dòng đó (như tiện ích)`);
+        }
+      }
+      if (hits.length !== 1) throw new Error(hits.length ? `Thấy ${hits.length} dòng tài khoản ${a.username}` : `Không có tài khoản ${a.username} trong danh sách người nhận (${actText})`);
+      const row = hits[0];
+      if (!vis(row)) throw new Error(`Dòng tài khoản ${a.username} đang bị ẩn (ô tìm kiếm đang lọc?)`);
+      // không gõ vào ô tìm kiếm (Enter có thể làm trang chạy lệnh) – chỉ bấm đúng dòng
+      if (!row.classList.contains('selectUser')) { click(row.cells[1] || row); await waitFor(() => row.classList.contains('selectUser'), 5000, 100, 'chọn ' + a.username); }
+      await sleep(800);
+      const sel = qa('#frmChuyenTiepHoSo_tbUsers tbody tr.selectUser', um);
+      if (sel.length !== 1 || sel[0] !== row) throw new Error(`Đang có ${sel.length} dòng được chọn${sel.length ? ' (' + sel.map((r) => norm(r.textContent).slice(0, 40)).join('; ') + ')' : ''} – chỉ được chọn đúng ${a.username}, không Thực thi`);
+      log.push(`Người nhận: ${who} – bước "${actText}"`);
+      return { activity: actText, user: who };
+    },
+
+    async W_execute(a, log) {
+      const um = must(topModal('modalSelectUser-'), 'popup Chọn người xử lý');
+      if (!q('#frmChuyenTiepHoSo_tbUsers tbody tr.selectUser', um)) throw new Error('Chưa chọn người nhận');
+      const notices = [];
+      await actAndSettle(must(q('#btnExecuteCommand', um), 'nút Thực thi'), () => !vis(um), 'Thực thi chuyển tiếp', notices, { timeout: 40000, allow: /chuyển|thực thi|xử lý|tiếp theo/i });
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+      await sleep(DELAY);
+      return { notices };
+    },
+
+    // ---------- Danh sách hồ sơ ----------
+    async L_search(a, log) {
+      const inp = await waitFor(() => q('#txtTraCuuHoSoTiepNhan'), 25000, 200, 'ô Số biên nhận');
+      await sleep(500);
+      setVal(inp, a.soBN, { blur: false });
+      click(must(q('#btnTraCuuHoSoTiepNhan'), 'nút tìm'));
+      await sleep(1200);
+      // "1 lần tìm chắc chắn": bảng không còn đang tải, ô tìm vẫn đúng số đó, mới kết luận có / không
+      const busy = () => qa('.dataTables_processing').some(vis);
+      const r = await waitFor(() => {
+        if (busy() || norm(inp.value) !== norm(a.soBN)) return null;
+        const rows = qa('#tblTraCuuHoSoTiepNhan tbody tr');
+        const hit = rows.find((x) => hasSoBN(x.textContent, a.soBN));
+        if (hit) return { row: hit };
+        if (rows.length === 1 && /Không tìm thấy|Không có dữ liệu/i.test(rows[0].textContent)) return { none: true };
+        return null;
+      }, 25000, 300, 'kết quả tìm kiếm');
+      if (r.none) { await sleep(1200); if (!busy() && qa('#tblTraCuuHoSoTiepNhan tbody tr').some((x) => hasSoBN(x.textContent, a.soBN))) return await this.L_search(a, log); }
+      if (r.none) return { found: false };
+      const txt = norm(r.row.textContent);
+      const m = txt.match(/Bước XL:\s*(.+?)\s*CB chuyển/);
+      return { found: true, buocXL: m ? m[1] : '', text: txt.slice(0, 300) };
+    },
+
+    async L_openWorkflow(a, log) {
+      const row = must(qa('#tblTraCuuHoSoTiepNhan tbody tr').find((x) => hasSoBN(x.textContent, a.soBN)), 'dòng hồ sơ ' + a.soBN);
+      if (!row.classList.contains('selected')) { click(row.cells[2] || row.cells[0] || row); await waitFor(() => row.classList.contains('selected'), 6000, 100, 'chọn dòng hồ sơ'); }
+      await sleep(400);
+      click(must(q('#btnXuly'), 'nút Xử lý hồ sơ'));
+      await waitFor(() => vis(q(QT)) && qa(`${QT} input[type="checkbox"][data-actioncode]`).length, 20000, 200, 'popup Quy trình xử lý');
+      await sleep(DELAY);
+      if (a.waitCode && !q(`${QT} [data-actioncode="${a.waitCode}"]`)) throw new Error('Hồ sơ không có tác vụ ' + a.waitCode + ' (đang ở bước khác?)');
+      return { tasks: qa(`${QT} tbody tr`).map((r) => norm(r.cells[1] && r.cells[1].textContent)) };
+    },
+
+    // ---------- Lãnh đạo: liệt kê hồ sơ theo tiền tố số biên nhận (đi qua mọi trang như bấm ›) ----------
+    async LD_list(a, log) {
+      const t = await waitFor(() => q('#tblTraCuuHoSoTiepNhan'), 25000, 200, 'bảng hồ sơ');
+      const $ = J();
+      await waitFor(() => $ && $.fn.dataTable && $.fn.dataTable.isDataTable(t), 15000, 200, 'bảng DataTables');
+      const api = $(t).DataTable();
+      // Chờ bảng nhận xong dữ liệu lần đầu từ máy chủ (ngay sau khi tải trang bảng còn rỗng)
+      await waitFor(() => api.settings()[0].json !== undefined, 30000, 200, 'bảng hồ sơ tải dữ liệu');
+      await waitIdle(document, 'bảng hồ sơ tải dữ liệu');
+      await sleep(DELAY);
+      const drawn = async (fn, label) => {
+        const d0 = api.settings()[0].iDraw;
+        fn();
+        try { await waitFor(() => api.settings()[0].iDraw > d0, 20000, 200, label); } catch (e) { log.push('Không thấy bảng tải lại: ' + label); }
+        await waitIdle(document, label);
+      };
+      const inp = q('#txtTraCuuHoSoTiepNhan');
+      if (inp && inp.value) await drawn(() => { setVal(inp, '', { blur: false }); click(must(q('#btnTraCuuHoSoTiepNhan'), 'nút tìm')); }, 'bỏ lọc số biên nhận');
+      await sleep(500);
+      if (api.page.info().page !== 0) await drawn(() => api.page('first').draw('page'), 'về trang đầu');
+      const all = [];
+      for (let guard = 0; guard < 50; guard++) {
+        api.rows({ page: 'current' }).data().toArray().forEach((d) => {
+          const x = norm(d && d.soBienNhan);
+          if (!x || all.some((y) => y.soBN === x)) return;
+          all.push({ soBN: x, state: norm(d.StateName || (d.state && d.state.State) || ''), stateTitle: norm(d.state && d.state.Title) });
+        });
+        const info = api.page.info();
+        if (info.page >= info.pages - 1) break;
+        await drawn(() => api.page('next').draw('page'), 'trang ' + (info.page + 2));
+      }
+      const info = api.page.info();
+      if (!all.length && info.recordsDisplay > 0) throw new Error(`Bảng báo ${info.recordsDisplay} hồ sơ nhưng chưa đọc được dòng nào – bấm Quét lại`);
+      const titleRe = a.titleRe ? new RegExp(a.titleRe, 'i') : null;
+      const stepOk = (x) => {
+        if (!a.state && !a.states && !titleRe) return true;
+        if (a.state && x.state === a.state) return true;
+        if (a.states && a.states.includes(x.state)) return true;
+        return !!(titleRe && titleRe.test(x.stateTitle || ''));
+      };
+      const mine = all.filter((x) => x.soBN.startsWith(a.prefix));
+      const list = mine.filter(stepOk).map((x) => x.soBN);
+      log.push(`Danh sách: ${info.recordsDisplay} hồ sơ, ${list.length} hồ sơ khớp "${a.prefix}"${a.states ? ' và bước ' + a.states.join('/') : ''}${titleRe ? ' hoặc tên bước ~ ' + a.titleRe : ''}`);
+      if (mine.length && !list.length) {
+        const seen = [...new Set(mine.map((x) => `${x.state || '?'} = "${x.stateTitle || '?'}"`))].slice(0, 8);
+        log.push('Các bước đang có của hồ sơ khớp tiền tố (mã = tên): ' + seen.join('; '));
+      }
+      return { total: info.recordsDisplay, list, others: all.length - list.length };
+    },
+
+    // ---------- Chỉ đọc: mọi dòng của bảng hồ sơ (số biên nhận, bước, chữ trên dòng, dữ liệu dòng) – không bấm gì ----------
+    async L_rows(a, log) {
+      const t = await waitFor(() => q('#tblTraCuuHoSoTiepNhan'), 25000, 200, 'bảng hồ sơ');
+      const $ = J();
+      await waitFor(() => $ && $.fn.dataTable && $.fn.dataTable.isDataTable(t), 15000, 200, 'bảng DataTables');
+      const api = $(t).DataTable();
+      await waitFor(() => api.settings()[0].json !== undefined, 30000, 200, 'bảng hồ sơ tải dữ liệu');
+      await waitIdle(document, 'bảng hồ sơ tải dữ liệu');
+      const drawn = async (fn, label) => {
+        const d0 = api.settings()[0].iDraw;
+        fn();
+        try { await waitFor(() => api.settings()[0].iDraw > d0, 20000, 200, label); } catch (e) { log.push('Không thấy bảng tải lại: ' + label); }
+        await waitIdle(document, label);
+      };
+      const inp = q('#txtTraCuuHoSoTiepNhan');
+      if (inp && inp.value) log.push('Ô tìm đang lọc "' + inp.value + '" – chỉ đọc các dòng đang hiện');
+      if (api.page.len() < 100) { try { await drawn(() => api.page.len(100).draw(), 'hiện 100 dòng/trang'); } catch (e) { log.push('Không đổi được số dòng/trang'); } }
+      if (api.page.info().page !== 0) await drawn(() => api.page('first').draw('page'), 'về trang đầu');
+      const flat = flatData;
+      const rows = [];
+      const max = Math.max(1, Math.min(Number(a.maxPages) || 60, 200));
+      for (let guard = 0; guard < max; guard++) {
+        const nodes = api.rows({ page: 'current' }).nodes().toArray();
+        api.rows({ page: 'current' }).data().toArray().forEach((d, i) => {
+          const soBN = norm(d && d.soBienNhan);
+          if (soBN && rows.some((y) => y.soBN === soBN)) return;
+          rows.push({ soBN, state: norm((d && (d.StateName || (d.state && d.state.State))) || ''), stateTitle: norm(d && d.state && d.state.Title),
+                      text: norm(nodes[i] && nodes[i].textContent).slice(0, 600), data: flat(d) });
+        });
+        const info = api.page.info();
+        if (info.page >= info.pages - 1) break;
+        if (guard === max - 1) { log.push(`Dừng ở trang ${info.page + 1}/${info.pages} (giới hạn ${max} trang)`); break; }
+        await drawn(() => api.page('next').draw('page'), 'trang ' + (info.page + 2));
+      }
+      const info = api.page.info();
+      log.push(`Đọc ${rows.length}/${info.recordsDisplay} hồ sơ trong danh sách`);
+      return { total: info.recordsDisplay, rows };
+    },
+
+    async B_openTask(a, log) {
+      const m = must(q(QT), 'popup Quy trình xử lý');
+      click(must(q(`a.btnXuLyTacVu[data-actioncode="${a.code}"]`, m), 'Xử lý tác vụ ' + a.code));
+      const R = '#mdlRemoteForm';
+      if (a.code === 'NhapDangKy') {
+        await waitFor(() => vis(q(R)) && vis(q('#btnThemTaiSan')) && q(`${R} input[name="maDon"]`), 30000, 300, 'popup Nhập đơn đăng ký');
+        // Mã đơn được hệ thống điền chậm (có khi vài chục giây) → chờ tới khi có giá trị
+        const maDonEl = () => q(`${R} input[name="maDon"]`);
+        try { await waitFor(() => maDonEl() && norm(maDonEl().value), 60000, 400, 'Mã đơn được điền'); }
+        catch (e) { throw new Error('Sau 60 giây ô Mã đơn vẫn trống – hệ thống chưa tạo đơn đăng ký cho hồ sơ này'); }
+        await waitIdle(q(R), 'tải đơn đăng ký');
+        await sleep(DELAY + 1000);
+        const maDon = maDonEl().value;
+        if (a.soBN && norm(maDon) !== norm(a.soBN)) throw new Error(`Mã đơn "${maDon}" khác số biên nhận "${a.soBN}"`);
+        return { maDon };
+      }
+      await waitFor(() => vis(q(R)) && vis(q('#txtFileName')) && vis(q('#btnNewFile')), 30000, 300, 'popup Giấy tờ đính kèm');
+      await waitIdle(q(R), 'tải danh sách giấy tờ');
+      await sleep(DELAY + 1000);
+      await waitIdle(q(R), 'tải danh sách giấy tờ');
+      return {};
+    },
+
+    // ---------- Nhập đơn đăng ký ----------
+    async B_donInfo(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
+      const dk = must(q('select[name="dieuKienCapGiay"]', m), 'Điều kiện cấp giấy');
+      if (!isOpt(dk, a.dieuKienCapGiay)) { await sel2(dk, a.dieuKienCapGiay); log.push('Điều kiện cấp giấy = ' + a.dieuKienCapGiay); }
+      const cb = must(q('#chkdangKyLanDau'), 'ô Đăng ký lần đầu');
+      if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 3000, 100, 'tick Đăng ký lần đầu'); }
+      return { chu: norm((panelTree('#btnThemChuSuDung') || {}).textContent || ''), thua: taiSanNodes() };
+    },
+
+    async B_addHGD(a, log) {
+      const tree = panelTree('#btnThemChuSuDung');
+      if (tree && hasPerson(norm(tree.textContent), a)) { log.push('Chủ sử dụng đã có – bỏ qua'); return { skipped: true }; }
+      const btn = must(q('#btnThemChuSuDung'), 'nút Thêm chủ sử dụng');
+      click(btn);
+      const item = await waitFor(() => { const x = btn.parentElement.querySelector(`.dropdown-menu a[data-value="${a.loaiChu}"]`); return vis(x) ? x : null; }, 5000, 100, 'menu Hộ gia đình');
+      click(item);
+      const hm = await waitFor(() => topModal('mdlChiTietChuSuDung-'), 20000, 200, 'popup Hộ gia đình');
+      await sleep(700);
+      await sel2Search(q('select[name="toDanPhoId"]', hm), a.thon, log);
+
+      // nút + của mục Chủ hộ
+      let plus = null;
+      const label = qa('*', hm).find((e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() === 'Chủ hộ');
+      for (let c = label, i = 0; c && i < 4 && !plus; c = c.parentElement, i++) {
+        plus = qa('.btn-green, .btn-success', c).find((x) => vis(x) && !/^btnSave/.test(x.id || ''));
+      }
+      if (!plus) plus = qa('.btn-green, .btn-success', hm).find((x) => vis(x) && !/^btnSave/.test(x.id || ''));
+      click(must(plus, 'nút + Chủ hộ'));
+
+      const cm = await waitFor(() => topModal('mdlCaNhanChiTiet-'), 20000, 200, 'popup Thông tin cá nhân');
+      await fillCaNhan(cm, a, log, 'chủ hộ');
+      const notices = [];
+      await saveCaNhan(cm, notices, log);
+      await waitFor(() => vis(hm) && hasPerson(norm(hm.textContent), a), 20000, 200, 'chủ hộ hiện trong Hộ gia đình');
+      const chuLine = (norm(hm.textContent).match(/Cá nhân[^:]*:\s*(Ông|Bà)?/) || [])[1] || '';
+      if (chuLine && (chuLine === 'Ông') !== a.gioiTinhNam) log.push(`CẢNH BÁO: danh xưng "${chuLine}" không khớp giới tính`);
+
+      await actAndSettle(must(q('[id^="btnSaveHoGiaDinh-"]', hm), 'nút Lưu Hộ gia đình'), () => !vis(hm), 'Lưu Hộ gia đình', notices, { timeout: 25000 });
+      await waitFor(() => { const t = panelTree('#btnThemChuSuDung'); return t && hasPerson(norm(t.textContent), a); }, 20000, 200, 'cây Chủ sử dụng');
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+      return { added: true };
+    },
+
+    // ---------- Chung quyền: người đồng sử dụng thứ 2, 3… = mỗi người một lần "Thêm → Cá nhân" trong đơn ----------
+    // Bước 1: mở cửa sổ Cá nhân và điền (chưa Lưu). Đã có CCCD trong cây Chủ sử dụng → bỏ qua (chạy lại không thêm trùng)
+    async B_addCoOwner(a, log) {
+      const treeText = () => norm((panelTree('#btnThemChuSuDung') || {}).textContent || '');
+      if (hasPerson(treeText(), a)) { log.push(`${a.hoTen} (${idOf(a)}) đã có trong đơn – bỏ qua`); return { skipped: true }; }
+      const open = caNhanModal();
+      if (open) throw new Error('Đang mở một cửa sổ Thông tin cá nhân khác – Lưu hoặc Đóng cửa sổ đó rồi chạy tiếp');
+      const btn = must(q('#btnThemChuSuDung'), 'nút Thêm chủ sử dụng');
+      click(btn);
+      // mục "Cá nhân" trong danh sách thả xuống: so theo chữ, phải duy nhất (không đoán data-value)
+      const item = await waitFor(() => {
+        const box = btn.closest('.dropdown, .btn-group') || btn.parentElement;
+        const list = box && box.querySelector('.dropdown-menu, [role="menu"]');
+        if (!list) return null;
+        const items = qa('a, button, li', list).filter((x) => norm(x.textContent).toLowerCase() === 'cá nhân');
+        const deep = items.filter((x) => !items.some((o) => o !== x && x.contains(o)));
+        return deep.length === 1 && vis(deep[0]) ? deep[0] : null;
+      }, 5000, 100, 'mục "Cá nhân" trong nút Thêm chủ sử dụng');
+      if (item.tagName === 'A' && item.getAttribute('href') && !/^#|^javascript/i.test(item.getAttribute('href')))
+        item.addEventListener('click', (e) => e.preventDefault(), { capture: true, once: true });
+      click(item);
+      const cm = await waitFor(() => caNhanModal(), 30000, 200, 'popup Thông tin cá nhân');
+      await fillCaNhan(cm, a, log, 'người đồng sử dụng');
+      return { filled: true };
+    },
+    // Bước 2: Lưu cửa sổ Cá nhân đang mở (người dùng có thể đã tự Lưu trong lúc tạm dừng) → chờ CCCD hiện trong cây
+    async B_saveCoOwner(a, log) {
+      const treeHas = () => hasPerson(norm((panelTree('#btnThemChuSuDung') || {}).textContent || ''), a);
+      const cm = caNhanModal();
+      const notices = [];
+      if (cm) {
+        const mine = a.cccd ? norm(q('input[name="soGiayTo"]', cm).value) === a.cccd
+          : norm((q('input[name="hoTen"]', cm) || {}).value || '').toLowerCase() === norm(a.hoTen).toLowerCase();
+        if (!mine) throw new Error(`Cửa sổ Cá nhân đang mở không phải của ${a.hoTen} (${a.cccd ? 'CCCD' : 'họ tên'} khác) – kiểm tra tay`);
+        await saveCaNhan(cm, notices, log);
+      } else if (!treeHas()) throw new Error(`Cửa sổ Cá nhân của ${a.hoTen} đã đóng mà đơn chưa có ${a.hoTen} (${idOf(a)}) (bấm Đóng?) – chạy lại bước Nhập đơn để thêm lại`);
+      await waitFor(treeHas, 20000, 200, `${a.hoTen} (${idOf(a)}) hiện trong cây Chủ sử dụng`);
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+      return { added: true };
+    },
+    // Đối chiếu cây Chủ sử dụng: đủ mọi CCCD của hồ sơ, không CCCD nào bị thêm 2 lần
+    async B_checkChu(a) {
+      const t = norm((panelTree('#btnThemChuSuDung') || {}).textContent || '');
+      const problems = [];
+      const nameWarn = [];
+      const fold = (x) => norm(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      const nodes = qa('li.jstree-node', panelTree('#btnThemChuSuDung') || document.createElement('div')).map((l) => norm((l.querySelector(':scope > a') || l).textContent));
+      for (const p of a.people) {
+        const n = personCount(t, p);
+        if (!n) problems.push(`thiếu ${p.hoTen} (${idOf(p)})`);
+        else if (n > 1) problems.push(`${p.hoTen} (${idOf(p)}) có ${n} lần`);
+        else {
+          // "Giấy tờ tùy thân đã tồn tại" → Đồng ý có thể lấy lại thông tin người cũ trên hệ thống: đối chiếu tên
+          const node = nodes.find((x) => personCount(x, p) > 0);
+          if (node && p.cccd && !fold(node).includes(fold(p.hoTen))) nameWarn.push(`CCCD ${p.cccd}: trong đơn là "${node.slice(0, 90)}", Excel ghi ${p.hoTen}`);
+          // Phiếu đối chiếu: nút "Bà: Tên - Năm sinh:1957 - … - Số CCCD:…" – năm sinh trống / khác, giới tính chưa chọn (Ông/Bà) / khác
+          if (node) {
+            const ns = (node.match(/Năm sinh\s*:\s*(\d{0,4})/i) || [])[1];
+            if (ns !== undefined && p.namSinh) { if (!ns) problems.push(`${p.hoTen}: Năm sinh trong đơn đang trống`); else if (ns !== String(p.namSinh)) problems.push(`${p.hoTen}: Năm sinh trong đơn ${ns}, Excel ${p.namSinh}`); }
+            const g = (node.match(/^(Ông\/Bà|Ông|Bà)\s*:/) || [])[1];
+            if (g === 'Ông/Bà') problems.push(`${p.hoTen}: giới tính trong đơn chưa chọn (Ông/Bà)`);
+            else if (g && p.gioiTinhNam != null && (g === 'Ông') !== !!p.gioiTinhNam) problems.push(`${p.hoTen}: trong đơn là "${g}", Excel ghi ${p.gioiTinhNam ? 'Nam' : 'Nữ'}`);
+          }
+        }
+      }
+      return { ok: !problems.length, problems, nameWarn };
+    },
+
+    async B_addParcel(a, log) {
+      if (taiSanNodes().some((n) => nodeHas(n, a.thua, a.to))) { log.push(`Thửa ${parcelKey(a.thua, a.to)} đã có – bỏ qua`); return { skipped: true }; }
+      const btn = must(q('#btnThemTaiSan'), 'nút Thêm tài sản');
+      click(btn);
+      const item = await waitFor(() => { const x = btn.parentElement.querySelector('.dropdown-menu a[data-value="6"]'); return vis(x) ? x : null; }, 5000, 100, 'menu Thửa đất');
+      click(item);
+      const pm = await waitFor(() => topModal('mdlChiTietTaiSan-'), 20000, 200, 'popup Thông tin thửa đất');
+      await sleep(700);
+      const dt = String(a.dienTich);
+      const dts = () => qa('input[name="dienTich"]', pm);
+      await fill(q('input[name="soThuTuThua"]', pm), a.thua, { label: 'Số thửa' });
+      await fill(q('input[name="soHieuToBanDo"]', pm), a.to, { label: 'Số tờ' });
+      // Trang thật: hộp "THÔNG BÁO – Thửa đất đã tồn tại" (1 nút ĐỒNG Ý) có thể hiện ngay lúc điền Số thửa/Số tờ
+      await sleep(600);
+      { const j0 = openJc(); if (j0 && /đã tồn tại|trùng|đã được sử dụng/i.test(jcInfo(j0).title + ' ' + jcInfo(j0).text)) return await parcelDup({ j: j0 }); }
+      await fill(dts()[0], dt, { numeric: true, label: 'Diện tích thửa' });
+      const pl = q('input[name="dienTichPhapLy"]', pm); if (pl) await fill(pl, dt, { numeric: true, label: 'Diện tích PL' });
+
+      const md = must(q('select[name="loaiMucDichSuDungId"]', pm), 'MĐSD cấp giấy');
+      let code = resolveMdsd(md, a.loaiDat);
+      if (code && a.mdsdMap && a.mdsdMap[code]) { const to2 = resolveMdsd(md, a.mdsdMap[code]); if (!to2) throw new Error(`Ô MĐSD không có mã ${a.mdsdMap[code]}`); log.push(`MĐSD ${code} → ${to2} (theo cấu hình phường/xã)`); code = to2; }
+      if (!code) throw new Error(`Không xác định được mã MĐSD cho "${a.loaiDat}"`);
+      let rule = null;
+      if (a.nhomDat.nongNghiep.includes(code)) rule = a.quyTac.nongNghiep;
+      else if (a.nhomDat.datO.includes(code)) rule = a.quyTac.datO;
+      if (!rule) throw new Error(`Mã ${code} không thuộc nhóm nông nghiệp/đất ở đã cấu hình`);
+      await sel2(md, code);
+      await sleep(400);
+      if (dts()[1]) await fill(dts()[1], dt, { numeric: true, label: 'Diện tích MĐSD' });
+      setVal(must(q('input[name="thoiHanSuDung"]', pm), 'Thời hạn SD'), rule.thoiHan);
+      await sel2(must(q('select[name="loaiNguonGocSuDungDatId"]', pm), 'Nguồn gốc đất'), rule.nguonGoc);
+      await sleep(400);
+      if (dts()[2]) await fill(dts()[2], dt, { numeric: true, label: 'Diện tích nguồn gốc' });
+      await sel2Search(q('select[name="toDanPhoId"]', pm), a.thon, log);
+      await sleep(300);
+      // kiểm tra lại toàn bộ
+      const errs = [];
+      const vThua = q('input[name="soThuTuThua"]', pm).value, vTo = q('input[name="soHieuToBanDo"]', pm).value;
+      if (!sameVal(q('input[name="soThuTuThua"]', pm), a.thua, false)) errs.push(`Số thửa "${vThua}" ≠ ${a.thua}`);
+      if (!sameVal(q('input[name="soHieuToBanDo"]', pm), a.to, false)) errs.push(`Số tờ "${vTo}" ≠ ${a.to}`);
+      dts().forEach((x, i) => { if (!sameVal(x, dt, true)) errs.push(`Diện tích #${i + 1} "${x.value}" ≠ ${dt}`); });
+      if (md.value !== code) errs.push('MĐSD');
+      if (!isOpt(q('select[name="loaiNguonGocSuDungDatId"]', pm), rule.nguonGoc)) errs.push('Nguồn gốc');
+      if (norm(q('input[name="thoiHanSuDung"]', pm).value) !== rule.thoiHan) errs.push('Thời hạn');
+      if (errs.length) throw new Error('Popup thửa sai giá trị: ' + errs.join(', '));
+
+      const save = must(byText(pm, 'button, a.btn', 'Lưu'), 'nút Lưu thửa');
+      click(save);
+      const r = await waitFor(() => {
+        const j = openJc(); if (j) return { j };
+        const other = qa('.modal').filter(vis).find((x) => x !== pm && x.id !== 'mdlRemoteForm' && x.id !== 'modalQuyTrinhXuLy');
+        if (other) return { other };
+        if (!vis(pm)) return { closed: true };
+        return null;
+      }, 25000, 200, 'lưu thửa');
+      if (r.closed) {
+        await waitFor(() => taiSanNodes().some((n) => nodeHas(n, a.thua, a.to)), 15000, 200, 'thửa hiện trong cây');
+        log.push(`Đã thêm thửa ${parcelKey(a.thua, a.to)} – ${dt} m² – ${code} – NG ${rule.nguonGoc} – ${rule.thoiHan}`);
+        return { added: true, code };
+      }
+      return await parcelDup(r);
+      async function parcelDup(r) {
+      const info = r.j ? jcInfo(r.j) : { title: 'Popup', text: norm(r.other.textContent).slice(0, 300) };
+      log.push(`Hệ thống báo ở thửa ${parcelKey(a.thua, a.to)}: ${info.title} – ${info.text}`);
+      // đóng thông báo + cửa sổ thửa để quay về Nhập đơn đăng ký (thửa này bỏ qua)
+      let dismissed = false;
+      if (a.dismiss) {
+        try {
+          if (r.j) { await jcClick(r.j, 'ok'); await sleep(500); }
+          else if (r.other) {
+            const x = byText(r.other, 'button, a.btn', 'Đóng') || q('.close, [data-dismiss="modal"]', r.other);
+            if (x) { click(x); await waitFor(() => !vis(r.other), 8000, 150, 'đóng thông báo'); }
+          }
+          for (let k = 0; k < 3 && vis(pm); k++) {
+            const close = byText(pm, 'button, a.btn', 'Đóng') || byText(pm, 'button, a.btn', 'Hủy bỏ') || q('.close, [data-dismiss="modal"]', pm);
+            if (!close) break;
+            click(close);
+            const j2 = await waitFor(() => openJc() || (!vis(pm) ? 'closed' : null), 8000, 150, 'đóng cửa sổ thửa').catch(() => null);
+            if (j2 && j2 !== 'closed') await jcClick(j2, 'ok');
+          }
+          dismissed = !vis(pm) && vis(q('#mdlRemoteForm')) && !openJc();
+        } catch (e) { log.push('Không tự đóng được cửa sổ thửa: ' + e.message); }
+        log.push(dismissed ? `Đã đóng cửa sổ thửa ${parcelKey(a.thua, a.to)} – bỏ qua thửa này` : 'Cửa sổ thửa vẫn mở – cần xử lý tay');
+      }
+      return { duplicate: true, notice: info, dismissed };
+      }
+    },
+
+    async B_treeState() {
+      return { nodes: taiSanNodes(), parsed: taiSanNodes().map(parseNode) };
+    },
+
+    async B_checkTree(a) {
+      const parsed = taiSanNodes().map(parseNode).filter(Boolean);
+      const problems = [];
+      for (const p of a.parcels) {
+        const hit = parsed.filter((x) => x.thua === String(p.thua) && x.to === String(p.to));
+        if (hit.length === 0) problems.push(`thiếu thửa ${parcelKey(p.thua, p.to)}`);
+        else if (hit.length > 1) problems.push(`trùng thửa ${parcelKey(p.thua, p.to)}`);
+        else if (!sameArea(hit[0].dienTich, p.dienTich)) problems.push(`thửa ${parcelKey(p.thua, p.to)} diện tích ${hit[0].dienTich} ≠ ${p.dienTich}`);
+      }
+      const ign = (x) => (a.ignore || []).some((p) => String(+p.thua) === String(+x.thua) && String(+p.to) === String(+x.to));
+      const extra = parsed.filter((x) => !a.parcels.some((p) => String(p.thua) === x.thua && String(p.to) === x.to) && !ign(x));
+      extra.forEach((x) => problems.push(`thừa thửa ${parcelKey(x.thua, x.to)}`));
+      return { ok: problems.length === 0, problems, count: parsed.length };
+    },
+
+    async B_finishDK(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
+      const notices = [];
+      await actAndSettle(must(q('#btnLuuDangKyThongTinDangKy'), 'nút Lưu thông tin đăng ký'), null, 'Lưu thông tin đăng ký', notices, { timeout: 30000, quietMs: 5000 });
+      log.push('Lưu thông tin đăng ký xong' + (notices.length ? ' – ' + notices.map((n) => n.title + ': ' + n.text).join(' | ') : ' (không có thông báo)'));
+      const n2 = [];
+      await actAndSettle(must(q('#btnLuuDangKyThongTinDangKyx'), 'nút Hoàn tất'), () => !vis(m) && vis(q(QT)), 'Hoàn tất', n2, { timeout: 40000 });
+      log.push('Hoàn tất' + (n2.length ? ' – ' + n2.map((n) => n.title + ': ' + n.text).join(' | ') : ''));
+      await sleep(600);
+      const ticks = await ensureTicks(['NhapDangKy'], log);
+      return { notices: notices.concat(n2), ticks };
+    },
+
+    // Bước 5 tác vụ – mở lại Nhập đơn đăng ký (như tiện ích 1.22.3): Điều kiện cấp giấy + Đăng ký lần đầu, Mã đơn = số biên nhận,
+    // chọn thửa đầu của hồ sơ trên cây → Sửa → Lưu (không đổi gì) → Lưu thông tin đăng ký (chờ "… đơn đăng ký thành công") → Đóng.
+    // KHÔNG bấm Hoàn tất.
+    async C_donTask(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
+      const notices = [];
+      // 1. Điều kiện cấp giấy + Đăng ký lần đầu
+      let changed = false;
+      const want = a.dieuKienCapGiay || 'Chưa đủ điều kiện cấp giấy';
+      const dk = must(q('select[name="dieuKienCapGiay"]', m), 'Điều kiện cấp giấy');
+      if (!isOpt(dk, want)) { await sel2(dk, want); changed = true; log.push('Điều kiện cấp giấy = ' + want); }
+      if (!isOpt(dk, want)) throw new Error(`Không chọn được Điều kiện cấp giấy "${want}"`);
+      const cb = must(q('#chkdangKyLanDau', m), 'ô Đăng ký lần đầu');
+      if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 3000, 100, 'tick Đăng ký lần đầu'); changed = true; log.push('Tích Đăng ký lần đầu'); }
+      if (changed) await sleep(800); // trang có thể điền lại Mã đơn sau khi tích Đăng ký lần đầu
+      // 2. Mã đơn phải đúng số biên nhận
+      const maEl = () => q('input[name="maDon"]', m);
+      await waitFor(() => maEl() && norm(maEl().value), 5000, 200, 'Mã đơn').catch(() => null);
+      const ma = norm(maEl() && maEl().value);
+      if (!ma) throw new Error('Không đọc được Mã đơn của cửa sổ đơn – tool không lưu đơn');
+      if (ma !== norm(a.soBN)) throw new Error(`Mã đơn "${ma}" khác số biên nhận "${a.soBN}" – tool không lưu đơn`);
+      // 3. thửa ĐẦU của hồ sơ trên cây "Thửa đất và tài sản" → Sửa
+      const numRe = (v) => { const t = String(v == null ? '' : v).trim(); return /^\d+$/.test(t) ? `0*${parseInt(t, 10)}` : t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+      const idN = (v) => { const t = String(v == null ? '' : v).trim(); return /^\d+$/.test(t) ? String(parseInt(t, 10)) : norm(t); };
+      const ths = (a.parcels || []).filter((p) => p && norm(p.thua) && norm(p.to));
+      if (!ths.length) throw new Error('Hồ sơ không có số thửa / số tờ – tool không sửa thửa');
+      const treeOf = () => q('#treeTaiSan', m) || panelTree('#btnThemTaiSan');
+      const firstParcel = () => {
+        const tree = treeOf();
+        if (!tree || q('.jstree-loading', tree)) return null;
+        let as = qa('a.jstree-anchor', tree);
+        if (!as.length) as = qa('a', tree);
+        for (const el of as.filter(vis)) {
+          const s = norm(el.textContent);
+          const t = ths.find((p) => new RegExp(`(^|[^\\d])${numRe(p.thua)}\\s*\\(\\s*${numRe(p.to)}\\s*\\)`).test(s));
+          if (t) return { a: el, t };
+        }
+        return null;
+      };
+      const picked = (el) => el.classList.contains('jstree-clicked') || el.getAttribute('aria-selected') === 'true' ||
+        (!!el.closest('li') && el.closest('li').getAttribute('aria-selected') === 'true');
+      const fp = await waitFor(firstParcel, 10000, 300, 'thửa trên cây').catch(() => null);
+      if (!fp) throw new Error('Cây "Thửa đất và tài sản" của đơn chưa có thửa của hồ sơ – tool không sửa thửa');
+      for (let k = 0; k < 2 && !picked(fp.a); k++) { click(fp.a); await waitFor(() => picked(fp.a), 3000, 100, 'chọn thửa').catch(() => null); }
+      let sua = qa('#btnSuaTaiSan', m).find(vis) || null;
+      if (!sua) {
+        const tree = treeOf();
+        const box = (tree && tree.closest('fieldset, .panel, .box, .card')) || m;
+        const bs = qa('button, a', box).filter((b) => vis(b) && /^sua$/.test(fold(b.textContent)));
+        sua = bs.length === 1 ? bs[0] : null;
+      }
+      if (!sua) throw new Error('Không thấy (đúng một) nút "Sửa" của khối Thửa đất');
+      if (openJc()) throw new Error('Trang đang hiện hộp – tool không bấm "Sửa"');
+      click(sua);
+      const thuaWin = () => {
+        const x = topModal('mdlChiTietTaiSan-');
+        if (x && x !== m) return x;
+        return qa('.modal').filter((y) => vis(y) && y !== m && !y.matches(QT) && q('input[name="soThuTuThua"]', y)).pop() || null;
+      };
+      const r1 = await waitFor(() => { const j = openJc(); if (j) return { j }; const pm = thuaWin(); return pm ? { pm } : null; }, 15000, 200, 'cửa sổ thửa đất').catch(() => null);
+      if (!r1) throw new Error('Bấm "Sửa" rồi mà chưa thấy cửa sổ thửa đất');
+      if (r1.j) { const i = jcInfo(r1.j); throw new Error(`Bấm "Sửa" thửa, trang hiện hộp lạ "${i.title} – ${i.text}" – kiểm tra tay`); }
+      const pm = r1.pm;
+      const sv = (n) => norm((q(`input[name="${n}"]`, pm) || {}).value);
+      await waitFor(() => sv('soThuTuThua') && sv('soHieuToBanDo'), 10000, 200, 'Số thửa / Số tờ').catch(() => null);
+      const nThua = sv('soThuTuThua'), nTo = sv('soHieuToBanDo');
+      if (!nThua || !nTo) throw new Error('Cửa sổ thửa đất chưa hiện Số thửa / Số tờ (cửa sổ thêm mới?) – tool không bấm Lưu');
+      if (idN(nThua) !== idN(fp.t.thua) || idN(nTo) !== idN(fp.t.to))
+        throw new Error(`Cửa sổ thửa đang mở là thửa ${nThua} tờ ${nTo}, không phải thửa ${fp.t.thua} tờ ${fp.t.to} vừa chọn – tool không bấm Lưu`);
+      await clickSettle(must(byText(pm, 'button, a.btn', 'Lưu'), 'nút Lưu cửa sổ thửa'), () => !vis(pm) && vis(m), 'Lưu cửa sổ thửa', notices, { timeout: 30000, root: pm });
+      log.push(`Sửa thửa ${nThua} tờ ${nTo} → Lưu (không đổi gì)`);
+      // 4. Lưu thông tin đăng ký – phải thấy "Cập nhật đơn đăng ký thành công"
+      await clickSettle(must(q('#btnLuuDangKyThongTinDangKy', m), 'nút Lưu thông tin đăng ký'), null, 'Lưu thông tin đăng ký', notices,
+        { timeout: 90000, okRe: /(cap nhat|luu) (don|thong tin) dang ky thanh cong/, root: m });
+      log.push('Lưu thông tin đăng ký: trang báo thành công');
+      // 5. Đóng cửa sổ đơn (KHÔNG Hoàn tất) → về Quy trình xử lý
+      await clickSettle(must(byText(m, 'button, a.btn', 'Đóng'), 'nút Đóng cửa sổ đơn'), () => !vis(m) && vis(q(QT)), 'Đóng cửa sổ đơn', notices, { timeout: 20000 });
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + String(n.text || '').slice(0, 150)));
+      await sleep(600);
+      const ticks = await ensureTicks(['NhapDangKy'], log);
+      return { notices, ticks, thua: parcelKey(fp.t.thua, fp.t.to) };
+    },
+
+    // ---------- Giấy tờ đính kèm ----------
+    async B_giayTo(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Giấy tờ');
+      const rowsOf = () => qa('table tbody tr', m).filter((r) => r.cells.length > 5);
+      const rowByName = (n) => rowsOf().find((r) => [...r.cells].slice(0, 4).some((c) => norm(c.textContent) === n));
+      for (const d of a.docs) {
+        let r = rowByName(d.name);
+        if (!r) {
+          await waitIdle(m, 'trước khi thêm ' + d.name);
+          setVal(must(q('#txtFileName', m), 'ô Tên tài liệu'), d.name, { blur: false });
+          await sleep(400);
+          click(must(q('#btnNewFile', m), 'nút + Thêm tài liệu'));
+          const rr = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const x = rowByName(d.name); return x ? { x } : null; }, 15000, 200, 'dòng giấy tờ ' + d.name);
+          if (rr.al) throw new Error(`Trang báo lỗi khi thêm dòng ${d.name}: ${rr.al}`);
+          r = rr.x;
+          await waitIdle(m, 'sau khi thêm ' + d.name);
+          await sleep(800);
+          log.push('Thêm dòng giấy tờ ' + d.name);
+        }
+        const hid = () => { const rr = rowByName(d.name); return rr ? q('input[name="tepDinhKem"]', rr) : null; };
+        if (!(hid() && hid().value)) {
+          const fi = must(q('input[type="file"]', rowByName(d.name)), 'ô chọn file dòng ' + d.name);
+          const bin = atob(d.b64); const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const file = new File([bytes], d.fileName, { type: d.mime || 'application/pdf' });
+          const dtf = new DataTransfer(); dtf.items.add(file); fi.files = dtf.files;
+          fi.dispatchEvent(new Event('change', { bubbles: true }));
+          const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return hid() && hid().value ? { ok: true } : null; }, 120000, 400, 'tải lên ' + d.fileName);
+          if (up.al) throw new Error(`Trang báo lỗi khi tải ${d.fileName}: ${up.al}`);
+          if (up.j) {
+            const i = jcInfo(up.j);
+            if (isErrorNotice(i)) throw new Error(`Tải lên ${d.fileName}: ${i.title} – ${i.text}`);
+            log.push(`Thông báo khi tải ${d.name}: ${i.title} – ${i.text}`);
+            await jcClick(up.j, 'ok');
+            await waitFor(() => hid() && hid().value, 60000, 400, 'tải lên ' + d.fileName);
+          }
+          log.push(`Đã tải lên ${d.name}: ${d.fileName}`);
+        }
+        const mc = q('input[name="dongBoLenMotCua"]', rowByName(d.name));
+        if (mc && mc.checked !== !!d.motCua) { click(mc); await waitFor(() => mc.checked === !!d.motCua, 3000, 100, 'Gửi về một cửa ' + d.name); }
+      }
+      // chọn tất cả
+      await waitIdle(m, 'trước khi chọn tất cả');
+      await sleep(DELAY);
+      const sa = must(q('thead input[name="selectAll"]', m), 'ô Chọn tất cả');
+      const allSel = () => rowsOf().length > 0 && rowsOf().every((r) => r.classList.contains('selected'));
+      if (!allSel()) {
+        if (sa.checked) { click(sa); await sleep(400); }
+        click(sa);
+        await waitFor(allSel, 6000, 150, 'chọn tất cả giấy tờ');
+      }
+      // cập nhật
+      const notices = [];
+      await actAndSettle(must(q('#btnUpdateAttactFile', m), 'nút Cập nhật'), () => rowsOf().every((r) => /Nhập thông tin/.test(r.textContent)) && !openJc(), 'Cập nhật giấy tờ', notices, { timeout: Math.max(120000, 12000 * rowsOf().length) });
+      log.push('Cập nhật giấy tờ' + (notices.length ? ' – ' + notices.map((n) => n.title + ': ' + n.text).join(' | ') : ''));
+      // kiểm tra
+      for (const d of a.docs) {
+        const rr = rowByName(d.name);
+        if (!rr || !q('input[name="tepDinhKem"]', rr) || !q('input[name="tepDinhKem"]', rr).value) throw new Error('Giấy tờ ' + d.name + ' chưa có tệp');
+      }
+      // đóng popup
+      const close = must(byText(m, 'button, a.btn', 'Đóng'), 'nút Đóng');
+      click(close);
+      await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+      await sleep(500);
+      const ticks = await ensureTicks(['GiayToDinhKem'], log);
+      return { notices, ticks };
+    },
+
+    // ================= Giai đoạn 2: Chuyên viên hoàn tất hồ sơ (bước 4) =================
+    // Ô «Đã xử lý» của 1 tác vụ trong Quy trình xử lý (để không bấm lại tác vụ đã làm, vd Kết ISO)
+    async QT_ticked(a, log) {
+      const m = await waitFor(() => { const x = q(QT); return vis(x) ? x : null; }, 15000, 200, 'popup Quy trình xử lý');
+      const cb = q(`input[type="checkbox"][data-actioncode="${a.code}"]`, m);
+      return { found: !!cb, checked: !!(cb && cb.checked) };
+    },
+
+    // CHỈ ĐỌC màn hình đang mở (chạy lẻ theo màn hình như tiện ích): Quy trình xử lý (mã + ô Đã xử lý, đọc 2 lần cách
+    // 0,7 giây cho chắc đã tải xong), cửa sổ tác vụ đang mở trên Quy trình, dòng hồ sơ đang chọn trong danh sách.
+    async SCR_detect(a, log) {
+      const R = '#mdlRemoteForm';
+      const readQt = () => {
+        const m = q(QT);
+        if (!vis(m)) return null;
+        return qa('input[type="checkbox"][data-actioncode]', m).map((cb) => {
+          const tr = cb.closest('tr');
+          return { code: cb.getAttribute('data-actioncode') || '', name: norm(tr && tr.cells[1] && tr.cells[1].textContent).slice(0, 120), checked: !!cb.checked };
+        });
+      };
+      let t1 = readQt(), settled = false;
+      for (let i = 0; i < 8 && t1; i++) {
+        await sleep(700);
+        const t2 = readQt();
+        if (t2 && JSON.stringify(t1) === JSON.stringify(t2)) { settled = true; break; }
+        t1 = t2;
+      }
+      const out = { url: location.href, qt: t1 ? { tasks: t1, settled } : null, win: '', winTitle: '', maDon: '',
+                    row: null, selCount: 0, rowCount: 0, jc: null, busy: busy() };
+      const r = q(R);
+      if (vis(r)) {
+        const has = (s) => vis(q(s, r));
+        const tt0 = qa('.modal-title, .modal-header h4, .modal-header h3', r).find(vis);
+        const lk = has('#btnAddHoSoQuet') || (!!q('#btnAddHoSoQuet', r) && /lưu kho hồ sơ quét/i.test(norm(tt0 && tt0.textContent)));
+        out.win = has('#btnCapNhatDuLieuPhapLy') ? 'CapNhatDuLieuPhapLy' : lk ? 'LuuKhoHoSoQuet'
+          : has('#btnLuuKetISO') ? 'KetISO' : has('#btnLuuTraHoSo') ? 'TraHoSo'
+          : (has('#btnThemTaiSan') && q('input[name="maDon"]', r)) ? 'NhapDangKy'
+          : (has('#txtFileName') && has('#btnNewFile')) ? 'GiayToDinhKem' : 'khac';
+        const tt = qa('.modal-title, .modal-header h4, .modal-header h3', r).find(vis);
+        out.winTitle = norm(tt && tt.textContent).slice(0, 120);
+        const md = q('input[name="maDon"]', r);
+        out.maDon = md ? norm(md.value) : '';
+      }
+      const t = q('#tblTraCuuHoSoTiepNhan');
+      if (t) {
+        const trs = qa('tbody tr', t).filter((x) => x.cells.length > 1);
+        out.rowCount = trs.length;
+        const sel = trs.filter((x) => x.classList.contains('selected'));
+        out.selCount = sel.length;
+        if (sel.length === 1) {
+          let d = null;
+          try { const $ = J(); if ($ && $.fn.dataTable && $.fn.dataTable.isDataTable(t)) d = $(t).DataTable().row(sel[0]).data(); } catch (e) { d = null; }
+          out.row = { soBN: norm(d && d.soBienNhan), state: norm((d && (d.StateName || (d.state && d.state.State))) || ''),
+                      stateTitle: norm(d && d.state && d.state.Title), text: norm(sel[0].textContent).slice(0, 600), data: flatData(d) };
+        }
+      }
+      // trang Cập nhật hồ sơ (sau Lưu hồ sơ ở Tiếp nhận): số biên nhận nằm trong ô của trang
+      { const sb = q('input[name="soBienNhan"]'); out.pageSBN = (/CapNhatHoSo/i.test(location.href) && sb) ? norm(sb.value).replace(/\D/g, '') : ''; }
+      const j = openJc(); if (j) out.jc = jcInfo(j);
+      return out;
+    },
+
+    // Đóng cửa sổ tác vụ đang mở (không lưu) – về lại Quy trình xử lý. Hiện hộp hỏi → để người dùng trả lời.
+    async W_closeRemote(a, log) {
+      const R = q('#mdlRemoteForm');
+      if (!vis(R)) return { closed: false };
+      const btn = byText(R, 'button, a.btn', 'Đóng') || qa('.close, [data-dismiss="modal"]', R).find(vis);
+      click(must(btn, 'nút Đóng cửa sổ tác vụ'));
+      await waitFor(() => !vis(q('#mdlRemoteForm')) || openJc(), 15000, 200, 'đóng cửa sổ tác vụ');
+      const j = openJc();
+      if (j) { const i = jcInfo(j); throw new Error(`Đóng cửa sổ tác vụ hiện hộp "${i.title} – ${i.text}" – trả lời tay rồi bấm lại`); }
+      await sleep(DELAY);
+      log.push('Đã đóng cửa sổ tác vụ');
+      return { closed: true };
+    },
+
+    async HT_openTask(a, log) {
+      const m = must(q(QT), 'popup Quy trình xử lý');
+      click(must(q(`a.btnXuLyTacVu[data-actioncode="${a.code}"]`, m), 'Xử lý tác vụ ' + a.code));
+      const R = '#mdlRemoteForm';
+      const marker = { CapNhatDuLieuPhapLy: '#btnCapNhatDuLieuPhapLy', LuuKhoHoSoQuet: '#btnAddHoSoQuet', KetISO: '#btnLuuKetISO', TraHoSo: '#btnLuuTraHoSo' }[a.code];
+      const ready = a.code === 'LuuKhoHoSoQuet'
+        ? () => vis(q(R)) && (!!q(marker, q(R)) || !!q('#lstDonDangKy', q(R)))
+        : () => vis(q(R)) && vis(q(marker, q(R)));
+      await waitFor(ready, 30000, 300, 'popup ' + a.code);
+      await waitIdle(q(R), 'tải popup ' + a.code);
+      await sleep(DELAY);
+      return {};
+    },
+
+    // Cập nhật dữ liệu pháp lý (như tiện ích 1.22.3): Thực hiện → Đồng ý câu hỏi → chờ tới 180 giây báo thành công / cửa sổ đóng.
+    // Trang báo "Không thể cập nhật dữ liệu pháp lý" / "chưa đáp ứng nhóm N" / "không có … để cập nhật" bằng hộp 1 nút
+    // → Đồng ý, đóng cửa sổ, tích Đã xử lý, ghi chú rồi làm tiếp (plNone của tiện ích)
+    async HT_phapLy(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Cập nhật dữ liệu pháp lý');
+      const ngay = q('input[name="ngayGioCapNhatDuLieuPhapLy"]', m);
+      if (ngay && !ngay.value) throw new Error('Ô Ngày giờ cập nhật dữ liệu pháp lý đang trống');
+      const PL_HOAN = /khong the cap nhat du lieu phap ly|chua dap ung nhom \d|khong co .{0,40}(de|can) cap nhat/;
+      const BAD = /loi|khong thanh cong|that bai|vui long|chua chon|khong the|khong duoc|khong co/;
+      const jcAll = (j) => { const i = jcInfo(j); return fold(i.title + ' ' + i.text); };
+      const why = (f) => {
+        const g = f.match(/chua dap ung nhom (\d+)/);
+        if (g) return 'chưa đáp ứng nhóm ' + g[1];
+        if (/ma dinh danh/.test(f)) return 'không có mã định danh cá nhân';
+        if (/khong co .{0,40}(de|can) cap nhat/.test(f)) return 'không có gì để cập nhật';
+        return 'không thể cập nhật';
+      };
+      const notices = [];
+      const stray = (where) => { const j = openJc(); if (!j) return; const i = jcInfo(j); throw new Error(`Cập nhật dữ liệu pháp lý: ${where} trang hiện hộp lạ "${i.title} – ${i.text}" – kiểm tra tay`); };
+      const plNothing = async (j) => {
+        const f = jcAll(j);
+        const one = jcSole(j);
+        if (!one) throw new Error('Cập nhật dữ liệu pháp lý: trang báo không cập nhật được nhưng hộp có câu hỏi / nhiều nút – kiểm tra tay');
+        click(one);
+        await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thoại');
+        await sleep(DELAY);
+        if (vis(m)) {
+          const x = byText(m, 'button, a.btn', 'Đóng') || byText(m, 'button, a.btn', 'Thoát') ||
+            qa('.close, [data-dismiss="modal"]', m).find(vis) || qa('button, a', m).find((b) => vis(b) && /^[×x]$/.test(norm(b.textContent)));
+          let shut = false;
+          if (x) { click(x); shut = await waitFor(() => !vis(m) || openJc(), 15000, 200, '').then(() => true, () => false); }
+          stray('khi đóng cửa sổ,');
+          if (!shut && vis(m)) throw new Error('Cập nhật dữ liệu pháp lý: trang báo không cập nhật được, đã Đồng ý nhưng chưa đóng được cửa sổ – '
+            + 'bạn bấm «Đóng» giúp, tích «Đã xử lý» tác vụ này rồi chọn «Đã kiểm»');
+        }
+        await waitFor(() => (!vis(m) && vis(q(QT))) || openJc(), 15000, 200, 'quay về Quy trình xử lý');
+        stray('khi về Quy trình xử lý,');
+        await sleep(600);
+        const ticks = await ensureTicks(['CapNhatDuLieuPhapLy'], log);
+        // không chép chữ của hộp (có thể có họ tên, số giấy tờ) – chỉ ghi lý do chung
+        const note = `Cập nhật dữ liệu pháp lý: trang báo "Không thể cập nhật" (${why(f)}) – đã Đồng ý, đóng cửa sổ, tích Đã xử lý, làm tiếp`;
+        log.push(note);
+        return { notices: [], ticks, nothing: true, note };
+      };
+      { const j0 = openJc(); if (j0) { if (PL_HOAN.test(jcAll(j0))) return await plNothing(j0); stray('trước khi bấm Thực hiện,'); } }
+      const seen = new Set(toastEls());
+      click(must(q('#btnCapNhatDuLieuPhapLy', m), 'nút Thực hiện'));
+      const t0 = Date.now();
+      let answered = false, okToast = false, done = false;
+      while (Date.now() - t0 < 180000) {
+        const j = openJc();
+        if (j) {
+          const info = jcInfo(j); const f = fold(info.title + ' ' + info.text); const bad = BAD.test(f);
+          if (PL_HOAN.test(f)) return await plNothing(j);
+          const yes = jcBtns(j).find((b) => /^dong y$/.test(fold(b.textContent)));
+          if (!answered && yes && !bad && (/phap ly|cap nhat/.test(f) || /\?/.test(info.title + ' ' + info.text))) {
+            notices.push(info); click(yes); answered = true; await sleep(800); continue;
+          }
+          const one = jcSole(j);
+          if (one && !bad && /thanh cong/.test(f)) {
+            notices.push(info); click(one);
+            await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thoại').catch(() => null);
+            okToast = true; done = true; break;
+          }
+          if (answered && !bad) { await sleep(500); continue; }
+          notices.push(info);
+          if (bad || isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`Cập nhật dữ liệu pháp lý: hệ thống báo "${info.title} – ${info.text}"${errHint(info)}`); }
+          throw new Error(`Cập nhật dữ liệu pháp lý: trang hiện hộp lạ "${info.title} – ${info.text}" – tool không bấm, kiểm tra tay`);
+        }
+        for (const x of newToasts(seen)) {
+          notices.push(x);
+          if (toastBad(x)) throw new Error(`Cập nhật dữ liệu pháp lý: trang báo "${x.text}"${errHint({ title: '', text: x.text })}`);
+          if (toastOk(x) && /phap ly/.test(fold(x.text))) okToast = true;
+        }
+        if (okToast) { done = true; break; }
+        if (!vis(m) && vis(q(QT)) && !busy(document) && Date.now() - t0 > 1500) { done = true; break; }
+        await sleep(400);
+      }
+      if (!done) {
+        const jx = openJc(); const ix = jx && jcInfo(jx);
+        throw new Error('Hết thời gian chờ: Cập nhật dữ liệu pháp lý (180 giây chưa thấy báo thành công)'
+          + (ix ? ` – trang đang hiện hộp "${ix.title} – ${String(ix.text || '').slice(0, 150)}"` : '') + ' – xem trên VBDLIS');
+      }
+      const back = await waitFor(() => !vis(m) && vis(q(QT)), 20000, 300, '').then(() => true, () => false);
+      if (!back) {
+        stray('sau khi cập nhật,');
+        const x = vis(m) && (byText(m, 'button, a.btn', 'Đóng') || qa('.close, [data-dismiss="modal"]', m).find(vis));
+        if (x) click(x);
+        await waitFor(() => (!vis(m) && vis(q(QT))) || openJc(), 15000, 200, 'quay về Quy trình xử lý');
+        stray('khi đóng cửa sổ,');
+      }
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + String(n.text || '').slice(0, 150)));
+      await sleep(600);
+      return { notices, ticks: await ensureTicks(['CapNhatDuLieuPhapLy'], log), ok: okToast };
+    },
+
+    // Lưu kho hồ sơ quét: chọn đơn → kiểm tra có thửa → Thêm mới → thêm 2 dòng tập tin, gán ĐK/TB → Cập nhật → Đóng
+    async HT_luuKho(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Lưu kho hồ sơ quét');
+      const greens = () => qa('#vModuleHoSoQuetChon span.value.green', m).filter(vis).map((x) => norm(x.textContent));
+      const allGreen = () => a.docs.every((d) => greens().includes(d.moTa));
+      if (!allGreen()) {
+        // 1. chọn đơn đăng ký đúng mã đơn
+        const item = await waitFor(() => qa('#lstDonDangKy .dondangky-item', m).find((x) => hasSoBN(norm(x.textContent), a.soBN)), 20000, 300, 'đơn đăng ký mã ' + a.soBN + ' trong Danh sách đơn đăng ký');
+        if (!item.classList.contains('selected')) { click(item); await waitFor(() => item.classList.contains('selected'), 8000, 150, 'chọn đơn đăng ký'); }
+        await waitIdle(m, 'tải thông tin đăng ký');
+        await sleep(DELAY);
+        if (allGreen()) log.push('Hồ sơ quét đã có đủ tập tin');
+      }
+      if (!allGreen()) {
+        // 2. phải có thửa đất
+        const thua = () => qa('#treeThongTinDangKy li.jstree-node', m).map((l) => norm((l.querySelector(':scope > a') || l).textContent)).filter((t) => /^Thửa đất\s/.test(t));
+        try { await waitFor(() => thua().length > 0, 15000, 300, 'thửa đất trong Thông tin đăng ký'); }
+        catch (e) { return { noParcel: true }; }
+        log.push('Thửa đất: ' + thua().map((t) => t.slice(0, 60)).join(' | '));
+        if (greens().length) throw new Error('Hồ sơ quét đã có một phần tập tin (' + greens().join(', ') + ') – cần xử lý tay');
+        // 3. Thêm mới hồ sơ quét
+        const plus = await waitFor(() => { const b = q('#btnAddHoSoQuet', m); return vis(b) ? b : null; }, 60000, 300, 'nút + Thêm mới hồ sơ quét');
+        click(plus);
+        const am = await waitFor(() => topModal('mdlAddHoSoQuet-'), 20000, 200, 'popup Hồ sơ quét');
+        await waitIdle(am, 'tải popup Hồ sơ quét');
+        await sleep(DELAY);
+        const rowsOf = () => qa('#tbDanhSachFile tbody tr', am).filter((r) => r.cells.length > 3);
+        const rowOf = (moTa) => rowsOf().find((r) => norm(r.cells[0].textContent) === moTa);
+        const hasFile = (r) => !!(r && qa('a[id="btnReviewFileHoSoQuet"]', r).some(vis));
+        for (const d of a.docs) {
+          // 3a. thêm dòng tập tin
+          if (!rowOf(d.moTa)) {
+            click(must(q('#btnAddFileHoSoQuet', am), 'nút Thêm tập tin'));
+            const cm = await waitFor(() => topModal('mdlChiTietHoSoQuet-'), 15000, 200, 'popup Thông tin hồ sơ quét');
+            await sleep(500);
+            await sel2(must(q('select[name="loaiHoSoQuet"]', cm), 'Loại giấy tờ'), d.loai);
+            setVal(must(q('input[name="moTa"]', cm), 'Mô tả'), d.moTa);
+            setVal(must(q('input[name="tenGiayTo"]', cm), 'Tên giấy tờ'), d.tenGiayTo);
+            await sleep(200);
+            if (!isOpt(q('select[name="loaiHoSoQuet"]', cm), d.loai) || norm(q('input[name="moTa"]', cm).value) !== d.moTa) throw new Error('Không ghi được thông tin giấy tờ ' + d.moTa);
+            const n1 = [];
+            await actAndSettle(must(q('#btnLuuHoSoQuet', cm), 'nút Lưu giấy tờ'), () => !vis(cm) && !!rowOf(d.moTa), 'Lưu giấy tờ ' + d.moTa, n1, { timeout: 20000 });
+            n1.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+            log.push(`Thêm tập tin: ${d.moTa} (loại ${d.loai})`);
+            await sleep(400);
+          }
+          // 3b'. Việt Yên: tải file từ máy lên ngay tại dòng này (nút "Tải lên")
+          if (a.upload && !hasFile(rowOf(d.moTa))) {
+            if (!d.b64) throw new Error('Không có file để tải lên cho ' + d.moTa);
+            const row = rowOf(d.moTa);
+            const btn = qa('[id="btnUploadFile"]', row).find(vis);
+            const how = await pickFileVia(btn || null, b64File(d), () => q('input[type="file"]', rowOf(d.moTa)));
+            const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return hasFile(rowOf(d.moTa)) ? { ok: true } : null; }, 120000, 400, 'tải lên ' + d.fileName);
+            if (up.al) throw new Error(`Trang báo lỗi khi tải ${d.fileName}: ${up.al}`);
+            if (up.j) {
+              const i = jcInfo(up.j);
+              if (isErrorNotice(i)) throw new Error(`Tải lên ${d.fileName}: ${i.title} – ${i.text}`);
+              log.push(`Thông báo khi tải ${d.moTa}: ${i.title} – ${i.text}`);
+              await jcClick(up.j, 'ok');
+              await waitFor(() => hasFile(rowOf(d.moTa)), 60000, 400, 'tải lên ' + d.fileName);
+            }
+            log.push(`Tải lên ${d.fileName} → ${d.moTa} (${how === 'button' ? 'nút Tải lên' : 'ô file'})`);
+            await sleep(400);
+          }
+          // 3b. gán file đã đính kèm (ĐK/TB)
+          if (!a.upload && !hasFile(rowOf(d.moTa))) {
+            click(must(qa('a[id="btnSelectFile"]', rowOf(d.moTa)).find(vis), 'nút Chọn tập tin dòng ' + d.moTa));
+            const fm = await waitFor(() => topModal('mdlChonFileHoSoQuet-'), 15000, 200, 'popup Chọn file hồ sơ quét');
+            await waitIdle(fm, 'tải danh sách file');
+            const frows = await waitFor(() => { const r = qa('tbody tr', fm).filter((x) => x.cells.length > 2 && q('input[type="checkbox"]', x)); return r.length ? r : null; }, 15000, 200, 'danh sách file đính kèm');
+            const nameOf = (r) => norm(r.cells[1].textContent);
+            if (!frows.some((r) => nameOf(r) === d.file)) throw new Error(`Popup Chọn file không có giấy tờ "${d.file}" (đang có: ${frows.map(nameOf).join(', ') || 'trống'})`);
+            for (const r of frows) {
+              const cb = q('input[type="checkbox"]', r); const want = nameOf(r) === d.file;
+              if (cb.checked !== want) { click(cb); await waitFor(() => cb.checked === want, 3000, 100, 'tick ' + nameOf(r)); }
+            }
+            const n2 = [];
+            await actAndSettle(must(q('#btnChonFileHoSoQuet', fm), 'nút Chọn'), () => !vis(fm) && hasFile(rowOf(d.moTa)), 'Gán ' + d.file + ' cho ' + d.moTa, n2, { timeout: 20000 });
+            n2.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+            log.push(`Gán ${d.file} → ${d.moTa}`);
+            await sleep(400);
+          }
+        }
+        const miss = a.docs.filter((d) => !hasFile(rowOf(d.moTa))).map((d) => d.moTa);
+        if (miss.length) throw new Error('Chưa có tập tin cho: ' + miss.join(', '));
+        // 4. Cập nhật
+        const n3 = [];
+        await actAndSettle(must(q('#btnCapNhatHoSoQuet', am), 'nút Cập nhật hồ sơ quét'), () => !vis(am), 'Cập nhật hồ sơ quét', n3, { timeout: Math.max(150000, 12000 * a.docs.length) });
+        n3.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+        try { await waitFor(allGreen, 20000, 300, 'tập tin xanh trong Thông tin hồ sơ quét'); }
+        catch (e) { throw new Error('Sau Cập nhật chưa thấy đủ tập tin xanh – đang có: ' + (greens().join(', ') || 'không có')); }
+      }
+      log.push('Thông tin hồ sơ quét: ' + greens().join(', '));
+      // 5. Đóng
+      click(must(byText(m, 'button, a.btn', 'Đóng'), 'nút Đóng'));
+      await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+      await sleep(500);
+      return { ticks: await ensureTicks(['LuuKhoHoSoQuet'], log) };
+    },
+
+    // Kết ISO (như tiện ích 1.22.3): Trạng thái 0 (Đã kết ISO thành công), không tick "Bỏ qua kiểm tra" → Thực hiện →
+    // Đồng ý "Xác nhận Kết ISO" và cảnh báo "liên kết 3 khối … tiếp tục" (mỗi hộp 1 lần) → báo thành công / cửa sổ đóng.
+    // Trang TỰ tích "Đã xử lý" của Kết ISO – tool không tự tích; chưa tự tích thì ghi chú (bước Chuyển tiếp sẽ dừng)
+    async HT_ketISO(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Kết ISO');
+      const r0 = must(q('input[type="radio"][name="trangThai"][value="0"]', m), 'Trạng thái Đã kết ISO thành công');
+      if (!r0.checked) { click(r0); await waitFor(() => r0.checked, 3000, 100, 'chọn Đã kết ISO thành công'); }
+      const skip = qa('input[type="checkbox"]', m).find((x) => /Bỏ qua kiểm tra/i.test(norm((x.closest('label, div') || {}).textContent)));
+      if (skip && skip.checked) { click(skip); await sleep(200); }
+      const ISO_Q = /^(?!.*(vui long|khong the|khong duoc|that bai|khong thanh cong|(co|bi|gap|xay ra) loi|chua nhap|chua chon|bat buoc|khong co quyen|xoa)).*(xac nhan|ban co|co chac|chac chan|that su|co muon).*(ket iso|thuc hien)/;
+      const notices = [];
+      if (openJc()) { const i = jcInfo(openJc()); throw new Error(`Kết ISO: trang đang hiện hộp "${i.title} – ${i.text}" – tool không bấm Thực hiện`); }
+      const seen = new Set(toastEls());
+      click(must(q('#btnLuuKetISO', m), 'nút Thực hiện Kết ISO'));
+      const t0 = Date.now();
+      let lk3 = false, confirmed = false, good = false, closedAt = 0, done = false;
+      while (Date.now() - t0 < 90000) {
+        for (const x of newToasts(seen)) {
+          notices.push(x);
+          if (toastBad(x)) throw new Error(`Kết ISO: trang báo "${x.text}" (tool không bấm lại)`);
+          if (toastOk(x)) good = true;
+        }
+        const j = openJc();
+        if (j) {
+          const info = jcInfo(j); const f = fold(info.title + ' ' + info.text);
+          notices.push(info);
+          if (!lk3 && /lien ket 3 khoi/.test(f) && /tiep tuc/.test(f) && await jcYes(j)) { lk3 = true; log.push('Cảnh báo "chưa đáp ứng liên kết 3 khối" – Đồng ý, làm tiếp'); continue; }
+          if (!confirmed && ISO_Q.test(f) && await jcYes(j, /^(dong y|co|ok|xac nhan)$/)) { confirmed = true; log.push('Xác nhận Kết ISO – Đồng ý'); continue; }
+          const one = jcSole(j);
+          if (one && /thanh cong|da ket iso/.test(f) && !ERR_W.test(f)) {
+            click(one);
+            await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thoại').catch(() => null);
+            good = true; continue;
+          }
+          if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`Kết ISO: hệ thống báo "${info.title} – ${info.text}"${errHint(info)} (tool không bấm lại)`); }
+          throw new Error(`Kết ISO: trang hiện hộp lạ "${info.title} – ${info.text}" – tool không bấm, kiểm tra tay`);
+        }
+        if (!vis(m)) {
+          if (!closedAt) closedAt = Date.now();
+          if (good || Date.now() - closedAt > 2500) { done = true; break; }
+        }
+        await sleep(300);
+      }
+      if (!done) throw new Error('Hết thời gian chờ: 90 giây cửa sổ Kết ISO chưa đóng – xem trên VBDLIS (tool không bấm lại)');
+      await waitFor(() => vis(q(QT)), 20000, 300, 'quay về Quy trình xử lý');
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + String(n.text || '').slice(0, 150)));
+      const autoTick = await waitFor(() => { const cb = q('input[type="checkbox"][data-actioncode="KetISO"]', q(QT)); return !!(cb && cb.checked); }, 20000, 300, '')
+        .then(() => true, () => false);
+      const note = autoTick ? '' : '⚠ Kết ISO xong mà ô «Đã xử lý» của Kết ISO chưa tự tích – xem trên VBDLIS';
+      if (note) log.push(note);
+      return { notices, autoTick, good, note };
+    },
+
+    // Trả hồ sơ (bước 5): Thực hiện → ĐỒNG Ý → mọi popup tự đóng, hồ sơ rời danh sách
+    async HT_traHoSo(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Trả hồ sơ');
+      const notices = [];
+      // Trang thật: sau Đồng ý trang hiện "Đang xử lý..." có khi vài phút → chờ tới 5 phút
+      const working = () => !!qa('.blockUI, .blockOverlay, .loading, .dataTables_processing, div, span').find((x) =>
+        vis(x) && /^(Đang xử lý|Đang tải|Loading)/i.test(norm(x.textContent)) && norm(x.textContent).length < 40 && ['fixed', 'absolute'].includes(getComputedStyle(x).position));
+      click(must(q('#btnLuuTraHoSo', m), 'nút Thực hiện Trả hồ sơ'));
+      const t0 = Date.now(); let quietAt = 0;
+      while (Date.now() - t0 < 300000) {
+        const j = openJc();
+        if (j) {
+          const info = jcInfo(j); notices.push(info);
+          if (isErrorNotice(info)) throw new Error(`Trả hồ sơ: hệ thống báo "${info.title} – ${info.text}"`);
+          // chỉ Đồng ý đúng hộp hỏi trả hồ sơ, hoặc Đóng hộp báo thành công; hộp lạ (vd. "Hồ sơ chưa được ký số") → dừng
+          if (!/trả hồ sơ|thành công/i.test(info.title + ' ' + info.text)) throw new Error(`Trả hồ sơ: hộp lạ "${info.title} – ${info.text}" – kiểm tra tay`);
+          await jcClick(j, 'ok'); quietAt = 0; continue;
+        }
+        if (!vis(m) && !working()) { if (!quietAt) quietAt = Date.now(); else if (Date.now() - quietAt > 2000) break; }
+        else quietAt = 0;
+        await sleep(300);
+      }
+      if (vis(m) || working()) throw new Error('Trả hồ sơ: quá 5 phút trang vẫn đang xử lý – kiểm tra trên VBDLIS');
+      notices.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
+      await sleep(DELAY);
+      if (vis(q(QT))) {
+        const cb = q('input[type="checkbox"][data-actioncode="TraHoSo"]', q(QT));
+        log.push('Quy trình xử lý vẫn mở – Trả hồ sơ ' + (cb && cb.checked ? 'đã tick' : 'CHƯA tick'));
+      }
+      return {};
+    },
+
+    async HT_ticks() {
+      const m = must(q(QT), 'popup Quy trình xử lý');
+      return Object.fromEntries(qa('input[type="checkbox"][data-actioncode]', m).map((x) => [x.getAttribute('data-actioncode'), x.checked]));
+    },
+
+    async B_ensureTicks(a, log) { return { ticks: await ensureTicks(a.codes, log) }; },
+
+    // ================= Xã Bắc Lũng – Tiếp nhận theo video «Nhập bước 1» (app Python) =================
+    // Phường/Xã + Quy trình (không điền Số biên nhận – hệ thống tự cấp khi Lưu hồ sơ)
+    async A_quyTrinhBL(a, log) {
+      await waitFor(() => q('select[name="xaId"]') && q('select[name="quytrinh"]') && q('#hoTenNguoiNopHoSo'), 30000, 200, 'form Tiếp nhận hồ sơ');
+      await sleep(500);
+      const xa = q('select[name="xaId"]');
+      if (!isOpt(xa, a.xaId)) { await sel2(xa, a.xaId); log.push('Chọn phường/xã ' + a.xaId); await sleep(800); }
+      if (!isOpt(xa, a.xaId)) throw new Error('Không chọn được Phường/Xã ' + a.xaId);
+      const hasRow = () => qa('#tblDanhSachQuyTrinh tbody tr').some((r) => r.cells.length > 2 && !/Vui lòng/i.test(r.textContent));
+      if (!hasRow()) {
+        await sel2(q('select[name="quytrinh"]'), a.quyTrinh, { verify: hasRow });
+        log.push('Chọn quy trình ' + a.quyTrinh);
+      }
+      await waitIdle(document.body, 'tải quy trình');
+      const n = qa('#tblDanhSachQuyTrinh tbody tr').filter((r) => r.cells.length > 2).length;
+      if (n !== 1) throw new Error('Bảng quy trình có ' + n + ' dòng (mong đợi 1)');
+      const start = q('#tblDanhSachQuyTrinh input.chkIsStartFirst');
+      if (start && !start.checked) click(start);
+      const opt = xa.selectedOptions && xa.selectedOptions[0];
+      return { xa: norm(opt && opt.text) };
+    },
+
+    async A_nguoiNopBL(a, log) {
+      const el = must(q('#hoTenNguoiNopHoSo'), 'ô Họ tên người nộp');
+      setVal(el, a.hoTen);
+      if (a.giayChungMinh) { const g = q('input[name="giayChungMinh"]'); if (g) await fill(g, a.giayChungMinh, { label: 'Số giấy tờ người nộp' }); }
+      if (a.diaChi) { const d = q('input[name="diachi"]'); if (d) setVal(d, a.diaChi); }
+      await sleep(300);
+      if (norm(el.value) !== norm(a.hoTen)) throw new Error('Không ghi được Họ tên người nộp');
+      log.push('Người nộp: ' + a.hoTen);
+      return {};
+    },
+
+    // Giấy tờ: gõ «Tên tài liệu muốn thêm» → nút + → dòng mới → Tải lên PDF → tick «Đã ký số»
+    async A_giayToBL(a, log) {
+      const nameInp = q('#txtFileName') ||
+        qa('input[type="text"], input:not([type])').filter(vis).find((x) => /tên tài liệu/i.test(x.placeholder || '')) ||
+        inputByLabel(document, /tên tài liệu/i);
+      must(nameInp, 'ô «Tên tài liệu muốn thêm»');
+      const tables = () => qa('table').filter((t) => /Đã ký số/i.test(norm((t.tHead || t).textContent)) && /Tên giấy tờ/i.test(norm((t.tHead || t).textContent)));
+      const tbl = () => tables().find(vis) || tables()[0] || null;
+      const rowsOf = () => qa('tbody tr', tbl()).filter((r) => r.cells.length > 4);
+      const cellTxt = (c) => norm(c.textContent) || qa('input[type="text"], textarea', c).map((x) => norm(x.value)).join(' ');
+      const rowByName = (nm) => rowsOf().find((r) => [...r.cells].slice(0, 4).some((c) => low(cellTxt(c)) === low(nm)));
+      must(tbl(), 'bảng Giấy tờ (cột «Đã ký số»)');
+      let r = rowByName(a.name);
+      if (!r) {
+        setVal(nameInp, a.name, { blur: false });
+        await sleep(400);
+        let plus = q('#btnNewFile');
+        for (let c = nameInp.parentElement, i = 0; c && i < 4 && !plus; c = c.parentElement, i++) {
+          plus = qa('button, a.btn', c).filter(vis).find((x) => x !== nameInp && (q('.fa-plus, .glyphicon-plus', x) || /^\+$/.test(norm(x.textContent)) || /btn-(success|green)/.test(x.className)));
+        }
+        click(must(plus, 'nút + thêm giấy tờ'));
+        const rr = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const x = rowByName(a.name); return x ? { x } : null; }, 15000, 200, 'dòng giấy tờ ' + a.name);
+        if (rr.al) throw new Error(`Trang báo lỗi khi thêm giấy tờ ${a.name}: ${rr.al}`);
+        r = rr.x;
+        await sleep(600);
+        log.push('Thêm giấy tờ ' + a.name);
+      }
+      const stem = norm(a.fileName).replace(/\.pdf$/i, '');
+      const hasFile = () => {
+        const x = rowByName(a.name); if (!x) return false;
+        const hid = q('input[name="tepDinhKem"]', x);
+        if (hid && hid.value) return true;
+        const t = norm(x.textContent);
+        return !!stem && t.includes(stem);
+      };
+      if (!hasFile()) {
+        const row = rowByName(a.name);
+        const btn = qa('button, a.btn, label', row).filter(vis).find((x) => /tải lên/i.test(norm(x.textContent)));
+        const how = await pickFileVia(btn || null, b64File(a), () => q('input[type="file"]', rowByName(a.name)));
+        const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return hasFile() ? { ok: true } : null; }, 120000, 400, 'tải lên ' + a.fileName);
+        if (up.al) throw new Error(`Trang báo lỗi khi tải ${a.fileName}: ${up.al}`);
+        if (up.j) {
+          const i = jcInfo(up.j);
+          if (isErrorNotice(i)) throw new Error(`Tải lên ${a.fileName}: ${i.title} – ${i.text}`);
+          log.push(`Thông báo khi tải ${a.name}: ${i.title} – ${i.text}`);
+          await jcClick(up.j, 'ok');
+          await waitFor(hasFile, 60000, 400, 'tải lên ' + a.fileName);
+        }
+        log.push(`Đã tải lên ${a.fileName} (${how === 'button' ? 'nút Tải lên' : 'ô file'})`);
+        await sleep(500);
+      }
+      if (a.daKySo) {
+        const heads = qa('thead th, thead td', tbl());
+        const idx = heads.findIndex((h) => /Đã ký số/i.test(norm(h.textContent)));
+        const row = rowByName(a.name);
+        let cb = idx >= 0 && row.cells[idx] ? q('input[type="checkbox"]', row.cells[idx]) : null;
+        if (!cb) cb = qa('input[type="checkbox"]', row).find((x) => /ky ?so|kyso|daky/i.test((x.name || '') + ' ' + (x.id || '')));
+        must(cb, 'ô «Đã ký số» của ' + a.name);
+        if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 3000, 100, 'tick Đã ký số'); }
+        log.push('Đã tick «Đã ký số»');
+      }
+      return { file: hasFile() };
+    },
+
+    // Sau «Lưu hồ sơ → ĐỒNG Ý»: trang chuyển sang CapNhatHoSo?id=…, ô Số biên nhận có số do hệ thống cấp
+    async A_readSBN(a, log) {
+      const r = await waitFor(() => {
+        const j = openJc();
+        if (j) { const i = jcInfo(j); if (isErrorNotice(i)) return { err: i }; }
+        const s = q('input[name="soBienNhan"]');
+        const v = s ? norm(s.value).replace(/\D/g, '') : '';
+        if (/CapNhatHoSo/i.test(location.href) && v.length >= 10) return { v };
+        return null;
+      }, 60000, 300, 'Số biên nhận sau khi Lưu hồ sơ');
+      if (r.err) throw new Error(`Lưu hồ sơ: hệ thống báo "${r.err.title} – ${r.err.text}"`);
+      const j = openJc();
+      if (j && /thành công/i.test(jcInfo(j).title + ' ' + jcInfo(j).text)) await jcClick(j, 'ok').catch(() => {});
+      log.push('Số biên nhận: ' + r.v);
+      return { soBN: r.v, url: location.href };
+    },
+
+    async notices() { return collectNotices(); },
+  };
+
+  window.__vbdBl = {
+    version: VERSION,
+    async run(step, args) {
+      const log = [];
+      const NODUP = step === 'SCR_detect';     // đọc màn hình: tuyệt đối không bấm (kể cả hộp «đã được sử dụng»)
+      if (args && args.__delay != null) DELAY = Number(args.__delay) || 0;
+      takeAlert(); hookAlert(true);
+      try {
+        if (!STEPS[step]) throw new Error('Bước không tồn tại: ' + step);
+        const READONLY = new Set(['ping', 'whoAmI', 'SCR_detect', 'HT_ticks', 'notices', 'LD_list', 'L_rows', 'B_treeState', 'B_checkChu', 'B_checkTree', 'A_checkThua']);
+        if (!NODUP) { const d = await dupSoBN(0); if (d) throw new Error(d); }
+        if (!READONLY.has(step)) {
+          // người dùng vừa bấm / gõ trên trang → chờ họ ngừng 3 giây (tối đa 2 phút) rồi mới làm
+          const t0 = Date.now(); let said = false;
+          while (Date.now() - (window.__vbdBlUserAt || 0) < 3000 && Date.now() - t0 < 120000) { if (!said) { log.push('Bạn đang thao tác trên trang – chờ bạn ngừng 3 giây'); said = true; } await sleep(300); }
+          // hộp thông báo lạ đang mở từ trước (không phải bước này tạo ra) → không làm gì trên trang
+          if (!['A_addThua', 'A_save', 'A_fill', 'A_readSBN'].includes(step)) {
+            const j = openJc();
+            if (j) { const i = jcInfo(j); throw new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – trả lời / đóng hộp đó trước`); }
+          }
+        }
+        const data = await STEPS[step](args || {}, log);
+        if (!NODUP) { const d = await dupSoBN(/^A_/.test(step) && step !== 'A_save' ? 800 : 0); if (d) throw new Error(d); }
+        const al = takeAlert(); if (al) log.push('CẢNH BÁO – trang hiện alert: ' + al);
+        return { ok: true, data, log };
+      } catch (e) {
+        if (!NODUP && !/^TRÙNG:/.test(String((e && e.message) || e))) {
+          try { const d = await dupSoBN(0); if (d) e = new Error(d); } catch (x) {}
+        }
+        let notices = [];
+        try { notices = collectNotices(); } catch (x) {}
+        const al = takeAlert(); if (al) notices.push({ title: 'alert', text: al });
+        return { ok: false, error: String((e && e.message) || e), log, notices };
+      } finally { hookAlert(false); }
+    },
+  };
+})();
+'''
+"""
 
 # ==============================================================================
 # MODULE: vbdlis_auto.engine (engine.py)
@@ -2309,15 +5148,30 @@ import threading
 import time
 from datetime import datetime
 
-from . import catalog
+from . import catalog, config
 from .models import (ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY, ST_LOI,
                      ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo, Issue)
 
 STAGE_STATUS = {"A": ST_TIEPNHAN, "B": ST_CHUYENLD, "C": ST_XONG}
-STAGE_NAME = {"A": "Tiếp nhận", "B": "Nhập đơn", "C": "Trả hồ sơ"}
+STAGE_NAME = {"A": "Tiếp nhận", "B": "Nhập đơn", "C": "Hoàn tất"}
 DONE_LEVEL = {ST_TIEPNHAN: 1, ST_CHUYENLD: 2, ST_XONG: 3}
 STAGE_LEVEL = {"A": 1, "B": 2, "C": 3}
+# Giai đoạn C (Quy trình 5 tác vụ): bước ⚠ → mã tác vụ; ô «Đã xử lý» đã tích thì bỏ qua bước đó
+# (theo tiện ích 1.22.3: Lưu lại Nhập đơn KHÔNG bấm Hoàn tất – chỉ Sửa thửa → Lưu → Lưu thông tin đăng ký → Đóng)
+QT_CODE_C = {"⚠ Lưu lại Nhập đơn": "NhapDangKy", "⚠ Cập nhật dữ liệu pháp lý": "CapNhatDuLieuPhapLy",
+             "⚠ Giấy tờ đính kèm": "GiayToDinhKem", "⚠ Lưu kho hồ sơ quét": "LuuKhoHoSoQuet", "⚠ Kết ISO": "KetISO"}
 REQUEUE_CODES = {"S-DANGXUAT", "K-CRASH"}
+# TB thiếu file / chưa tới lượt: tạm hoãn nhưng không tính vào cầu dao 5 TB lỗi liền (W-5TB-LIEN)
+NO_BREAKER = {"W-THIEUFILE", "W-KHONGTHAYHS"}
+# Chạy lẻ ở màn hình đang mở (như tiện ích): Quy trình xử lý → giai đoạn; cửa sổ tác vụ đang mở → chỉ làm tác vụ đó
+C5_CODES = frozenset(QT_CODE_C.values())
+VARIANT_STAGE = {"tn": "A", "cv": "B", "kq": "C", "ds": "C"}     # ds = danh sách, app tự bấm Xử lý hồ sơ
+VARIANT_NAME = {"tn": "Tiếp nhận hồ sơ", "cv": "Chuyên viên – 2 tác vụ (Nhập đơn)",
+                "kq": "Chuyên viên – 5 tác vụ (Hoàn tất)", "tra": "Trả hồ sơ",
+                "ds": "Danh sách Xử lý công việc – app bấm «Xử lý hồ sơ» rồi làm 5 tác vụ", "la": "Quy trình lạ", "": "(không có)"}
+WIN_NAME = {"NhapDangKy": "Nhập đơn đăng ký", "GiayToDinhKem": "Giấy tờ đính kèm",
+            "CapNhatDuLieuPhapLy": "Cập nhật dữ liệu pháp lý", "LuuKhoHoSoQuet": "Lưu kho hồ sơ quét",
+            "KetISO": "Kết ISO", "TraHoSo": "Trả hồ sơ", "khac": "cửa sổ app không nhận ra", "": ""}
 
 
 class StepError(Exception):
@@ -2326,36 +5180,169 @@ class StepError(Exception):
         self.code, self.detail = code, detail
 
 
-def plan_steps(h: HoSo, stage: str) -> list[tuple[str, str | None]]:
-    """Các bước của 1 giai đoạn. Phần tử 2 = mã khóa M- nếu là nút ⚠ không hoàn tác được."""
+STEP_DA_CO_SBN = "Đã có Số biên nhận – bỏ qua Tiếp nhận"
+STEP_MO_LAI_HS = "Mở lại hồ sơ đã lưu"
+STEP_HERE = "Kiểm hồ sơ đang mở trên màn hình"
+STEP_DOICHIEU = "Đối chiếu chủ sử dụng, số thửa (Nhập đăng ký – chỉ xem)"
+
+
+def qt_variant(codes) -> str:
+    """Loại cửa sổ Quy trình xử lý theo các mã tác vụ (như qtVariant của tiện ích)."""
+    c = {str(x) for x in codes if x}
+    if not c:
+        return ""
+    if c == C5_CODES:
+        return "kq"
+    if c == {"NhapDangKy", "GiayToDinhKem"}:
+        return "cv"
+    if "TiepNhan" in c:
+        return "tn"
+    if "TraHoSo" in c:
+        return "tra"
+    return "la"
+
+
+def read_screen(sc: dict) -> dict:
+    """Kết quả SCR_detect → {variant, stage, win, sbn, maDon, row, tasks, problem}. problem ≠ "" = không chạy được."""
+    from . import parsing as P
+    sc = sc or {}
+    qt = sc.get("qt") or {}
+    tasks = list(qt.get("tasks") or [])
+    variant = qt_variant(t.get("code") for t in tasks)
+    win = str(sc.get("win") or "")
+    row = sc.get("row") or {}
+    sbn = P.norm(row.get("soBN", "")) if sc.get("selCount") == 1 and row else ""
+    if not sbn and not sc.get("rowCount"):
+        sbn = P.norm(sc.get("pageSBN") or "")       # trang Cập nhật hồ sơ (sau Lưu Tiếp nhận), không có danh sách
+    if not sc.get("qt") and not win and sc.get("selCount") == 1 and sbn:
+        variant = "ds"                              # chỉ chọn dòng ở danh sách → app tự bấm Xử lý hồ sơ (5 tác vụ)
+    out = {"variant": variant, "stage": VARIANT_STAGE.get(variant, ""), "win": win, "sbn": sbn,
+           "maDon": str(sc.get("maDon") or ""), "row": row, "tasks": tasks, "problem": ""}
+    jc = sc.get("jc") or {}
+    if jc:
+        why = (f"Trang đang hiện hộp «{jc.get('title', '')} – {str(jc.get('text', ''))[:120]}» – "
+               "trả lời / đóng hộp đó rồi bấm lại")
+    elif variant == "ds":
+        why = ""
+    elif not sc.get("qt"):
+        why = ("Chưa mở cửa sổ Quy trình xử lý – trong danh sách Xử lý công việc chọn hồ sơ, bấm Xử lý hồ sơ "
+               "(có thể mở thêm 1 tác vụ) rồi bấm lại")
+    elif not qt.get("settled"):
+        why = "Cửa sổ Quy trình xử lý đang tải – chờ xong rồi bấm lại"
+    elif variant == "tra":
+        why = "Hồ sơ đang ở bước Trả hồ sơ – app chưa làm bước này"
+    elif not out["stage"]:
+        codes = ", ".join(str(t.get("code", "")) for t in tasks) or "trống"
+        why = (f"Quy trình xử lý có tác vụ app không làm ({codes}) – app làm Tiếp nhận, "
+               "Nhập đơn (2 tác vụ), Hoàn tất (5 tác vụ)")
+    elif win == "khac":
+        why = "Đang mở 1 cửa sổ app không nhận ra – đóng nó (để lại Quy trình xử lý) rồi bấm lại"
+    elif not sbn:
+        why = (f"Không thấy đúng 1 dòng hồ sơ đang chọn (đang chọn {sc.get('selCount', 0)}) – mở Quy trình từ "
+               "danh sách Xử lý công việc để app biết hồ sơ nào")
+    else:
+        why = ""
+    out["problem"] = why
+    return out
+
+
+def here_plan(h: HoSo, stage: str, win: str = "", ticked=()) -> list[tuple[str, str | None]]:
+    """Các bước khi chạy ở màn hình đang mở. Có cửa sổ tác vụ → chỉ làm tác vụ đó (không chuyển bước);
+    chỉ có Quy trình xử lý → làm hết giai đoạn (bỏ bước tìm hồ sơ). Không làm được → ValueError(lý do).
+    ticked = mã tác vụ đã tích «Đã xử lý» trên Quy trình: Nhập đăng ký đã tích → không nhập lại (trùng chủ/thửa)."""
+    first = [(STEP_HERE, None)]
+    ticked = set(ticked or ())
+    wname = WIN_NAME.get(win, win)
+    if stage == "C":
+        full = plan_steps(h, "C")
+        if win:
+            st = [(x, m) for x, m in full if QT_CODE_C.get(x) == win]
+            if not st:
+                raise ValueError(f"Cửa sổ «{wname}» không thuộc 5 tác vụ – đóng nó (để lại Quy trình xử lý) rồi bấm lại")
+            return first + st
+        return first + [(STEP_DOICHIEU, None)] + full[1:]
+    if stage == "B":
+        full = plan_steps(h, "B")
+        if "NhapDangKy" in ticked:
+            if win:
+                raise ValueError("Nhập đăng ký đã tích «Đã xử lý» – app không nhập lại (tránh trùng chủ / thửa). "
+                                 "Đóng cửa sổ tác vụ (để lại Quy trình xử lý) nếu chỉ cần chuyển Lãnh đạo")
+            return first + [(x, m) for x, m in full if x.startswith(("Chuyển tiếp", "⚠ Thực thi"))]
+        if win == "NhapDangKy":
+            i = next(k for k, (x, _) in enumerate(full) if x.startswith("Mở Nhập đơn"))
+            j = next(k for k, (x, _) in enumerate(full) if x.startswith("⚠ Lưu đơn"))
+            return first + full[i:j + 1]
+        if win:
+            raise ValueError(f"App chưa làm tác vụ «{wname}» ở bước 2 tác vụ – đóng cửa sổ đó (để lại Quy trình "
+                             "xử lý: app nhập đơn rồi chuyển Lãnh đạo) hoặc mở Nhập đơn đăng ký")
+        return first + full[1:]
+    if stage == "A":
+        if win:
+            raise ValueError(f"Tiếp nhận không có tác vụ «{wname}» – đóng cửa sổ đó rồi bấm lại")
+        if not h.so_bien_nhan:
+            raise ValueError("Tiếp nhận: chưa biết số biên nhận của hồ sơ đang mở")
+        return first + plan_steps(h, "A", sau_luu=True)[1:]
+    raise ValueError("Quy trình đang mở không phải bước app làm được")
+
+
+def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, str | None]]:
+    """Các bước của 1 giai đoạn theo quy trình Xã Bắc Lũng (3 video «Nhập bước 1», «Nhập bước 2», «Bước 4»).
+
+    Phần tử 2 = mã khóa M- nếu là nút ⚠ không hoàn tác được (chạy thử dừng trước bước đó).
+    A – Tiếp nhận (video 1): Phường/Xã + Quy trình → người nộp → giấy tờ «Đơn đăng ký+GT» → Lưu (VBDLIS tự cấp
+        Số biên nhận) → Xử lý hồ sơ → Chuyển tiếp «2. Chuyên viên».
+    B – Nhập đơn (video 2): tìm theo Số biên nhận → Nhập đăng ký (thông tin đơn, chủ, thửa) → Lưu → Hoàn tất →
+        Chuyển tiếp «3. Lãnh đạo».
+    C – Hoàn tất (video 4): lưu lại Nhập đơn → Cập nhật dữ liệu pháp lý → Giấy tờ đính kèm (file đã ký số) →
+        Lưu kho hồ sơ quét → Kết ISO → Chuyển tiếp «5. Trả kết quả».
+
+    sau_luu: lần trước app đã Lưu hồ sơ (VBDLIS đã cấp Số biên nhận) nhưng Tiếp nhận chưa xong → chỉ còn mở lại
+    hồ sơ, Chuyển tiếp, Thực thi (không Lưu lần nữa, cũng không nhảy sang Nhập đơn khi hồ sơ còn ở Tiếp nhận).
+    """
     thua = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
     if stage == "A":
-        return ([("Mở Tiếp nhận hồ sơ", None), ("Điền Phường/Xã, Quy trình", None),
-                 ("Điền Số biên nhận", None), ("Điền người nộp", None)]
-                + [(f"Thêm thửa {p}", None) for p in thua]
-                + [("⚠ Lưu hồ sơ", "M-LUUHOSO"), ("⚠ Thực thi → Nhập đơn", "M-THUCTHI")])
+        if h.so_bien_nhan and sau_luu:
+            return [(STEP_MO_LAI_HS, None), ("Chuyển tiếp → Chuyên viên", None),
+                    ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")]
+        if h.so_bien_nhan:
+            return [(STEP_DA_CO_SBN, None)]
+        return [("Mở Tiếp nhận hồ sơ", None), ("Điền Phường/Xã, Quy trình", None),
+                ("Điền người nộp", None), ("Đính kèm giấy tờ", None),
+                ("⚠ Lưu hồ sơ", "M-LUUHOSO"), ("Mở Xử lý hồ sơ", None),
+                ("Chuyển tiếp → Chuyên viên", None), ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")]
     if stage == "B":
-        return ([("Mở Nhập đơn đăng ký", None), ("Kiểm Mã đơn", None)]
+        return ([("Tìm hồ sơ", None), ("Mở Nhập đơn đăng ký – kiểm Mã đơn", None), ("Thông tin đơn", None)]
                 + [(f"Chủ {i}", None) for i in range(1, len(h.chu) + 1)]
                 + [(f"Thửa {p}", None) for p in thua]
-                + [("Đối chiếu", None), ("⚠ Lưu đơn", "M-LUUHOSO"), ("⚠ Thực thi → Lãnh đạo", "M-THUCTHI")])
+                + [("Đối chiếu", None), ("⚠ Lưu đơn – Hoàn tất", "M-LUUHOSO"),
+                   ("Chuyển tiếp → Lãnh đạo", None), ("⚠ Thực thi → Lãnh đạo", "M-THUCTHI")])
     if stage == "C":
-        return [("Tìm hồ sơ thụ lý", None), ("Lưu kho hồ sơ quét", None),
-                ("⚠ Kết ISO", "M-KETISO"), ("⚠ Trả hồ sơ", "M-TRAHOSO")]
+        return [("Tìm hồ sơ thụ lý", None), ("⚠ Lưu lại Nhập đơn", "M-LUUHOSO"),
+                ("⚠ Cập nhật dữ liệu pháp lý", "M-PHAPLY"), ("⚠ Giấy tờ đính kèm", "M-GIAYTO"),
+                ("⚠ Lưu kho hồ sơ quét", "M-LUUKHO"), ("⚠ Kết ISO", "M-KETISO"),
+                ("Chuyển tiếp → Trả kết quả", None), ("⚠ Thực thi → Trả kết quả", "M-THUCTHI")]
     return []
 
 
 def ordered_scan_files(h: HoSo) -> list[dict]:
-    """Danh sách file ký số của TB theo thứ tự đẩy: DDK trước, TBXN sau (mỗi loại lấy file đầu)."""
-    out, picked = [], set()
-    for kind in ("DDK", "TBXN"):
-        for f in h.files:
-            if f.get("kind") == kind and kind not in picked:
-                out.append(f)
-                picked.add(kind)
-                break
+    """File của TB theo thứ tự đẩy lên: Đơn đăng ký, Giấy tờ, Thông báo từng thửa (theo thứ tự thửa),
+    TBXN (dạng cũ), rồi file khác. Mỗi chỗ lấy 1 file (ưu tiên bản ký số)."""
+    from . import parsing as P
+    pick = P.chon_file(h.files, h.thua)
+    want = [pick["ddk"], pick["gt"]] + [pick["tb"][k] for k in
+                                        (f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua) if k in pick["tb"]]
+    out, seen = [], set()
+    for path in want:
+        f = next((x for x in h.files if x.get("path") == path), None)
+        if f is not None and path not in seen:
+            out.append(f)
+            seen.add(path)
+    tbxn = [f for f in h.files if f.get("kind") == "TBXN"]
+    if tbxn:
+        out.append(tbxn[0])
+        seen.add(tbxn[0].get("path"))
     for f in h.files:
-        if f.get("kind") not in ("DDK", "TBXN"):
+        if f.get("kind") not in ("DDK", "GT", "TBT", "TBXN") and f.get("path") not in seen:
             out.append(f)
     return out
 
@@ -2365,14 +5352,16 @@ def ordered_scan_files(h: HoSo) -> list[dict]:
 class DemoRunner:
     """Mô phỏng: không mở trang nào, chỉ ngủ và tung lỗi giả theo bảng lỗi thật."""
     FAULTS = [  # (mã, giai đoạn, tiền tố tên bước)
-        ("W-THUA-TONTAI", "A", "Thêm thửa"),
         ("K-TIMEOUT", "A", "Điền người nộp"),
-        ("W-TOAST-LOI", "A", "Điền Số biên nhận"),
+        ("W-TOAST-LOI", "A", "Đính kèm giấy tờ"),
         ("M-LUUHOSO", "A", "⚠ Lưu hồ sơ"),
+        ("W-CHONNGUOI", "A", "Chuyển tiếp"),
+        ("W-MADON", "B", "Mở Nhập đơn"),
         ("W-GTTT-TONTAI", "B", "Chủ"),
+        ("W-TONTAI-MOITHUA", "B", "Thửa"),
         ("W-DOICHIEU", "B", "Đối chiếu"),
-        ("W-MADON", "B", "Kiểm Mã đơn"),
-        ("W-KYSO", "C", "Lưu kho"),
+        ("M-PHAPLY", "C", "⚠ Cập nhật dữ liệu pháp lý"),
+        ("W-KETISO-LK3", "C", "⚠ Kết ISO"),
     ]
 
     def __init__(self, n: int, settings, run_seed: int = 0):
@@ -2397,9 +5386,12 @@ class DemoRunner:
     def show_for_captcha(self) -> None:
         pass
 
-    def do(self, h: HoSo, stage: str, step: str, attempt: int) -> None:
+    def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
         time.sleep(random.uniform(0.15, 0.5) * self.s.demo_toc_do)
         f = self.fault
+        if stage == "A" and step.startswith("⚠ Lưu hồ sơ") and not (f and f[1] == "A" and step.startswith(f[2])):
+            digits = "".join(c for c in h.tb if c.isdigit()) or "0"
+            return {"so_bien_nhan": f"749812026{int(digits) % 1000000:06d}"}   # VBDLIS tự cấp – giả lập
         if f and f[1] == stage and step.startswith(f[2]):
             if f[0] == "K-TIMEOUT" and attempt > 0:
                 return  # lần thử lại thành công
@@ -2416,6 +5408,8 @@ class DemoRunner:
 
 class RealRunner:
     """Gắn vào Chrome đã đăng nhập của luồng. Các bước VBDLIS chưa port → K-CHUAPORT."""
+    # Nhập đơn xong → hồ sơ nằm ở Lãnh đạo tới khi ký: cùng lượt chạy không làm tiếp 5 tác vụ (lượt sau làm)
+    CHO_LD = True
 
     def __init__(self, n: int, settings, run_seed: int = 0):
         from .chrome import Session
@@ -2450,7 +5444,8 @@ class RealRunner:
         self.sess.bring_to_front()
 
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
-        """Đẩy lần lượt từng file DDK rồi TBXN. Nếu phát hiện iframe / phần tử CAPTCHA:
+        """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
+        Nếu phát hiện iframe / phần tử CAPTCHA:
         đưa Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất
         hoặc người dùng bấm «Tiếp tục», rồi mới đẩy file tiếp theo."""
         uploaded: list[str] = []
@@ -2475,7 +5470,417 @@ class RealRunner:
                     raise
         return uploaded
 
-    def do(self, h: HoSo, stage: str, step: str, attempt: int) -> None:
+    # ---- chạy thật: gọi các bước của np_lib (thư viện của tiện ích Bắc Lũng) trong trang VBDLIS
+    def _driver(self):
+        d = getattr(self.sess, "driver", None)
+        if d is None:
+            raise StepError("K-CRASH", "chưa gắn Chrome")
+        return d
+
+    def _url(self, path: str) -> str:
+        base = self.s.base_url if self.s.base_url.endswith("/") else self.s.base_url + "/"
+        return base + path
+
+    def _goto(self, path: str) -> None:
+        d = self._driver()
+        try:
+            d.get(self._url(path))
+        except Exception as e:
+            raise StepError("K-TIMEOUT", f"mở {path}: {type(e).__name__}") from e
+
+    def _js(self, step: str, args: dict | None = None, timeout: int = 300) -> dict:
+        from . import np_lib
+        d = self._driver()
+        a = dict(args or {})
+        a["__delay"] = int(getattr(self.s, "tre_thao_tac_ms", 1500) or 0)
+        try:
+            ver = None
+            for _ in range(20):          # trang vừa chuyển → chờ có jQuery / document sẵn sàng
+                try:
+                    ver = d.execute_script("return document.readyState === 'complete' ? "
+                                           "(window.__vbdBl ? window.__vbdBl.version : 0) : null")
+                except Exception:
+                    ver = None
+                if ver is not None:
+                    break
+                time.sleep(0.5)
+            if ver != np_lib.VERSION:
+                d.execute_script(np_lib.JS)
+            d.set_script_timeout(timeout)
+            r = d.execute_async_script(
+                "var cb = arguments[arguments.length - 1];"
+                "window.__vbdBl.run(arguments[0], arguments[1]).then(cb, function (e) {"
+                "  cb({ok: false, error: String((e && e.message) || e), log: []}); });", step, a)
+        except StepError:
+            raise
+        except Exception as e:
+            name = type(e).__name__
+            raise StepError("K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI", f"{step}: {name}") from e
+        if not isinstance(r, dict):
+            raise StepError("K-TRANG-LAI", f"{step}: trang không trả kết quả")
+        self.last_log = list(r.get("log") or [])
+        if not r.get("ok"):
+            err = str(r.get("error") or "lỗi không rõ")
+            raise StepError(self._code_of(err), err[:300])
+        return r.get("data") or {}
+
+    @staticmethod
+    def _code_of(err: str) -> str:
+        e = err.lower()
+        if err.startswith(("TRÙNG:", "TRÙNG_DLG")) or "đã được sử dụng" in e:
+            return "W-SBN-DUNG"
+        if "mã đơn" in e:
+            return "W-MADON"
+        if "tài khoản" in e or "chưa chọn người nhận" in e or "bước tiếp theo là" in e:
+            return "W-CHONNGUOI"
+        if "hết thời gian" in e or "quá " in e and "giây" in e:
+            return "K-TIMEOUT"
+        if "không tìm thấy" in e or "không thấy" in e:
+            return "K-KHONGTHAY"
+        if "trang đang hiện hộp" in e or "hộp lạ" in e or "hộp thoại không mong đợi" in e:
+            return "W-HOPLA"
+        return "W-TOAST-LOI"
+
+    def _need_sbn(self, h: HoSo) -> str:
+        if not h.so_bien_nhan:
+            raise StepError("W-SBN-THIEU", "chưa có Số biên nhận (chạy Tiếp nhận trước hoặc ghi vào Excel)")
+        return h.so_bien_nhan
+
+    @staticmethod
+    def _b64(path: str) -> dict:
+        import base64
+        import os
+        if not path or not os.path.isfile(path):
+            raise StepError("W-THIEUFILE", f"không thấy file {path or '(chưa gán)'}")
+        with open(path, "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+        return {"b64": data, "fileName": os.path.basename(path), "mime": "application/pdf"}
+
+    @staticmethod
+    def _thon(*addrs: str) -> str:
+        import re
+        for a in addrs:
+            s = str(a or "").split(",")[0]
+            s = re.sub(r"^\s*(thôn|tổ dân phố|tdp|xóm|khu phố|làng)\s+", "", s, flags=re.I)
+            s = re.sub(r"\s+", " ", s).strip()
+            if s:
+                return s
+        return ""
+
+    @staticmethod
+    def _person(p: dict) -> dict:
+        import re
+        return {"hoTen": p.get("ho_ten", ""), "namSinh": str(p.get("nam_sinh") or ""), "ngaySinh": "",
+                "gioiTinhNam": p.get("gioi_tinh") == "Nam", "cccd": re.sub(r"\D", "", str(p.get("so_giay_to") or ""))}
+
+    def _rule(self, t: dict) -> dict:
+        from . import parsing as P
+        if (t.get("mdsd") or "").split("+")[0].strip().upper() in ("ONT", "ODT"):   # «ONT+CLN» → đất ở
+            th = t.get("thoi_han") or self.s.thoi_han_dat_o
+            ng = t.get("nguon_goc") or ""
+            ng = self.s.nguon_goc_dat_o if ng in ("", P.NGUON_GOC_DAT_O) else ng
+        else:
+            th = t.get("thoi_han") or ""
+            th = self.s.thoi_han_nn if th in ("", P.THOI_HAN_MAC_DINH) else th
+            ng = t.get("nguon_goc") or ""
+            ng = self.s.nguon_goc_nn if ng in ("", P.NGUON_GOC_MAC_DINH) else ng
+        return {"thoiHan": th, "nguonGoc": ng}
+
+    def rows_xu_ly(self) -> tuple[list[dict], int]:
+        """CHỈ ĐỌC danh sách «Xử lý công việc» của tài khoản đang đăng nhập (mọi trang) – để dò Số biên nhận."""
+        self._goto("dc/Home/XuLyCongViec")
+        data = self._js("L_rows", {}, timeout=300)
+        rows = list(data.get("rows") or [])
+        return rows, int(data.get("total") or len(rows))
+
+    def detect_screen(self) -> dict:
+        """CHỈ ĐỌC màn hình đang mở (Quy trình xử lý, cửa sổ tác vụ, dòng hồ sơ đang chọn) – không bấm gì."""
+        return self._js("SCR_detect", {}, timeout=60)
+
+    def _check_here(self, h: HoSo, stage: str) -> None:
+        """Chạy ở màn hình đang mở: màn hình vẫn đúng hồ sơ / Quy trình / cửa sổ như lúc người dùng bấm."""
+        from . import parsing as P
+        here = getattr(self, "here", None)
+        if not isinstance(here, dict):
+            raise StepError("K-CHUAPORT", STEP_HERE)
+        win = str(here.get("win") or "")
+        rs = read_screen(self.detect_screen())
+        if here.get("ds") and rs["variant"] == "ds" and not rs["problem"]:
+            if rs["sbn"] != P.norm(h.so_bien_nhan):
+                raise StepError("W-MANHINH", f"dòng đang chọn là {rs['sbn']}, không phải {h.so_bien_nhan} của TB {h.tb}")
+            self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
+            self._js("L_openWorkflow", {"soBN": h.so_bien_nhan, "waitCode": "CapNhatDuLieuPhapLy"})
+            rs = read_screen(self.detect_screen())
+        if rs["problem"]:
+            why = rs["problem"]
+        elif rs["stage"] != stage:
+            why = f"Quy trình đang mở là «{VARIANT_NAME.get(rs['variant'], rs['variant'])}», khác lúc bấm"
+        elif rs["win"] != win:
+            why = (f"cửa sổ đang mở là «{WIN_NAME.get(rs['win'], rs['win']) or 'chỉ Quy trình'}», "
+                   f"khác lúc bấm «{WIN_NAME.get(win, win) or 'chỉ Quy trình'}»")
+        elif rs["sbn"] != P.norm(h.so_bien_nhan):
+            why = f"hồ sơ đang mở là {rs['sbn']}, không phải {h.so_bien_nhan} của TB {h.tb}"
+        elif stage == "B" and not here.get("nd_ticked") and any(
+                t.get("code") == "NhapDangKy" and t.get("checked") for t in rs["tasks"]):
+            why = "Nhập đăng ký đã tích «Đã xử lý» – app không nhập lại (tránh trùng chủ / thửa)"
+        else:
+            why = ""
+        if why:
+            raise StepError("W-MANHINH", why)
+        here["maDon"], here["used"] = rs["maDon"], False
+        if stage == "C" and win in ("", "GiayToDinhKem", "LuuKhoHoSoQuet"):
+            self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
+        if stage == "A":
+            self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
+
+    def _doi_chieu_nd(self, h: HoSo, sbn: str) -> dict:
+        """Mở Nhập đăng ký (CHỈ XEM): chủ sử dụng + số thửa (đúng tờ/thửa) trên đơn khớp dữ liệu mới làm tiếp 5 tác vụ.
+        Lệch → W-DOICHIEU (chưa bấm nút ⚠ nào). Khớp → để cửa sổ mở cho «Lưu lại Nhập đơn» (đã tích thì đóng)."""
+        from . import parsing as P
+        rs = read_screen(self.detect_screen())
+        if rs["problem"] or rs["stage"] != "C":
+            raise StepError("W-MANHINH", rs["problem"] or "không còn ở Quy trình xử lý 5 tác vụ")
+        if rs["sbn"] != P.norm(sbn):
+            raise StepError("W-MANHINH", f"hồ sơ đang mở là {rs['sbn']}, không phải {sbn} của TB {h.tb}")
+        if rs["win"] == "NhapDangKy":
+            if P.norm(rs["maDon"]) != P.norm(sbn):
+                raise StepError("W-MADON", f"Mã đơn «{rs['maDon'] or 'trống'}» trên cửa sổ đang mở khác số biên nhận {sbn}")
+        elif rs["win"]:
+            raise StepError("W-MANHINH", f"đang mở cửa sổ «{WIN_NAME.get(rs['win'], rs['win'])}» – đóng nó rồi bấm lại")
+        else:
+            self._js("B_openTask", {"code": "NhapDangKy", "soBN": sbn}, timeout=150)
+        r1 = self._js("B_checkChu", {"people": [self._person(p) for p in h.chu]})
+        r2 = self._js("B_checkTree", {"parcels": [
+            {"thua": str(t.get("so_thua")), "to": str(t.get("so_to")),
+             "dienTich": str(t.get("dien_tich") or t.get("dien_tich_raw") or "")} for t in h.thua]})
+        bad, warn = [], list(r1.get("nameWarn") or [])
+        for p in r1.get("problems") or []:
+            (bad if p.startswith("thiếu ") or p.endswith(" lần") else warn).append(p)
+        for p in r2.get("problems") or []:
+            (bad if p.startswith(("thiếu thửa", "thừa thửa", "trùng thửa")) else warn).append(p)
+        cnt = int(r2.get("count") or 0)
+        if cnt != len(h.thua):
+            bad.insert(0, f"đơn trên VBDLIS có {cnt} thửa, dữ liệu TB {h.tb} có {len(h.thua)} thửa")
+        if bad:
+            raise StepError("W-DOICHIEU", "; ".join(bad)[:300])
+        here = getattr(self, "here", None)
+        if self._js("QT_ticked", {"code": "NhapDangKy"}).get("checked") or not isinstance(here, dict):
+            self._js("W_closeRemote")
+        else:                                # «⚠ Lưu lại Nhập đơn» dùng luôn cửa sổ đang mở (đã kiểm Mã đơn)
+            here.update(win="NhapDangKy", used=False, maDon=sbn)
+        return {"note": f"đối chiếu khớp: {len(h.chu)} chủ sử dụng, {cnt} thửa"
+                        + (" – lưu ý: " + "; ".join(warn)[:200] if warn else "")}
+
+    def _open_task(self, js_step: str, code: str, timeout: int = 300, **args) -> dict:
+        """Mở 1 tác vụ trong Quy trình xử lý – trừ khi người dùng đã mở sẵn đúng cửa sổ đó (chạy ở màn hình đang mở)."""
+        here = getattr(self, "here", None)
+        if isinstance(here, dict) and here.get("win") == code and not here.get("used"):
+            here["used"] = True
+            sbn = args.get("soBN")
+            if code == "NhapDangKy" and sbn:
+                from . import parsing as P
+                md = str(here.get("maDon") or "")
+                if P.norm(md) != P.norm(sbn):
+                    raise StepError("W-MADON", f"Mã đơn «{md or 'trống'}» trên cửa sổ đang mở khác số biên nhận {sbn}")
+            return {}
+        return self._js(js_step, {"code": code, **args}, timeout=timeout)
+
+    def _tim_ho_so(self, h: HoSo, wait_code: str) -> None:
+        sbn = self._need_sbn(h)
+        self._goto("dc/Home/XuLyCongViec")
+        r = self._js("L_search", {"soBN": sbn})
+        if not r.get("found"):
+            raise StepError("W-KHONGTHAYHS", f"không thấy hồ sơ {sbn} trong Xử lý công việc")
+        self._js("L_openWorkflow", {"soBN": sbn, "waitCode": wait_code})
+
+    def _chuyen(self, user: str, expect: str) -> None:
+        if not (user or "").strip():     # ô trống sẽ khớp dòng có ô rỗng → không bao giờ chuyển khi chưa điền tài khoản
+            raise StepError("W-CHONNGUOI", f"Chưa điền tài khoản nhận cho bước «{expect}» ở tab Cài đặt – tool không chuyển")
+        self._js("W_chuyenTiep", {"username": user, "expectActivity": expect})
+
+    def _docs_giay_to(self, h: HoSo) -> list[dict]:
+        """Giấy tờ đính kèm / Lưu kho (video Bước 4): ĐƠN ĐĂNG KÝ, GIẤY TỜ, THÔNG BÁO THỬA tờ_thửa."""
+        from . import parsing as P
+        pick = P.chon_file(h.files, h.thua)
+        if pick["thieu"]:
+            raise StepError("W-THIEUFILE", "; ".join(pick["thieu"]))
+        out = [("ĐƠN ĐĂNG KÝ", pick["ddk"], self.s.loai_hsq_don)]
+        if pick["gt"]:                   # không có file Giấy tờ (đợt 2) → bỏ qua chỗ này
+            out.append(("GIẤY TỜ", pick["gt"], self.s.loai_hsq_giay_to))
+        for t in h.thua:
+            k = f"{t.get('so_to')}.{t.get('so_thua')}"
+            out.append((f"THÔNG BÁO THỬA {t.get('so_to')}_{t.get('so_thua')}", pick["tb"][k], self.s.loai_hsq_thong_bao))
+        return [{"name": n, "path": p, "loai": loai} for n, p, loai in out]
+
+    def precheck(self, h: HoSo, stage: str, step: str) -> bool:
+        """Trước khi bấm nút ⚠ (chưa đánh dấu «đã bấm»): True = việc đã làm trước đó → bỏ qua bước.
+        Lỗi ở đây không khoá TB (chưa bấm gì trên VBDLIS)."""
+        code = QT_CODE_C.get(step) if stage == "C" else None
+        if not code:
+            return False
+        r = self._js("QT_ticked", {"code": code})
+        if not r.get("found"):
+            raise StepError("K-KHONGTHAY", f"Không thấy tác vụ {step.lstrip('⚠ ')} trong cửa sổ Quy trình xử lý")
+        return bool(r.get("checked"))       # đã tích «Đã xử lý» (lần chạy trước / làm tay) → không làm lại, như tiện ích
+
+    def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
+        s = self.s
+        if stage == "A":
+            if step == STEP_DA_CO_SBN:
+                return None
+            if step == STEP_HERE:
+                self._check_here(h, "A")
+                return None
+            if step == "Mở Tiếp nhận hồ sơ":
+                self._goto("dc/TiepNhanHoSo")
+            elif step.startswith("Điền Phường/Xã"):
+                self._js("A_quyTrinhBL", {"xaId": s.phuong_xa, "quyTrinh": s.quy_trinh})
+            elif step == "Điền người nộp":
+                nn = h.nguoi_nop or (h.chu[0] if h.chu else {})
+                if not nn.get("ho_ten"):
+                    raise StepError("W-TOAST-LOI", "không có họ tên người nộp")
+                self._js("A_nguoiNopBL", {"hoTen": nn["ho_ten"]})
+            elif step == "Đính kèm giấy tờ":
+                from . import parsing as P
+                f = self._b64(P.chon_file(h.files, h.thua)["tiep_nhan"])
+                self._js("A_giayToBL", {"name": s.ten_giay_to_tn, "daKySo": True, **f}, timeout=300)
+            elif step == "⚠ Lưu hồ sơ":
+                self._js("A_save")
+                d = self._driver()
+                t0 = time.time()
+                while time.time() - t0 < 60:     # trang chuyển sang CapNhatHoSo?id=…
+                    try:
+                        if "CapNhatHoSo" in (d.current_url or ""):
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.5)
+                r = self._js("A_readSBN", timeout=120)
+                return {"so_bien_nhan": r.get("soBN", "")}
+            elif step == "Mở Xử lý hồ sơ":
+                self._js("A_openWorkflow")
+            elif step == STEP_MO_LAI_HS:     # chạy lại sau lỗi: tìm theo Số biên nhận → Quy trình xử lý
+                self._tim_ho_so(h, "TiepNhan")
+                self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
+            elif step.startswith("Chuyển tiếp"):
+                self._chuyen(s.tk_chuyen_vien, "Chuyên viên")
+            elif step.startswith("⚠ Thực thi"):
+                self._js("W_execute")
+            else:
+                raise StepError("K-CHUAPORT", step)
+            return None
+
+        if stage == "B":
+            if step == STEP_HERE:
+                self._check_here(h, "B")
+            elif step == "Tìm hồ sơ":
+                self._tim_ho_so(h, "NhapDangKy")
+            elif step.startswith("Mở Nhập đơn"):
+                self._open_task("B_openTask", "NhapDangKy", timeout=150, soBN=self._need_sbn(h))
+            elif step == "Thông tin đơn":
+                self._js("B_donInfo", {"dieuKienCapGiay": s.dieu_kien_cap_giay})
+            elif step.startswith("Chủ "):
+                i = int(step.split()[1]) - 1
+                p = h.chu[i]
+                a = self._person(p)
+                if i == 0:          # chủ 1 = Thêm → Hộ gia đình → + Chủ hộ (Tổ dân phố theo thôn)
+                    thon = self._thon(p.get("dia_chi"), h.dia_chi)
+                    if not thon:
+                        raise StepError("W-TOAST-LOI", f"chủ 1 ({a['hoTen']}) không có địa chỉ / thôn")
+                    self._js("B_addHGD", {**a, "loaiChu": "2", "thon": thon})
+                else:               # người đồng sử dụng = Thêm → Cá nhân
+                    a["thon"] = self._thon(p.get("dia_chi"), h.dia_chi)   # Tổ dân phố như chủ 1
+                    r = self._js("B_addCoOwner", a)
+                    if not r.get("skipped"):
+                        self._js("B_saveCoOwner", a)
+            elif step.startswith("Thửa "):
+                key = step.split(" ", 1)[1]
+                t = next(x for x in h.thua if f"{x.get('so_to')}.{x.get('so_thua')}" == key)
+                rule = self._rule(t)
+                r = self._js("B_addParcel", {
+                    "thua": str(t.get("so_thua")), "to": str(t.get("so_to")),
+                    "dienTich": str(t.get("dien_tich") or t.get("dien_tich_raw") or ""),
+                    "loaiDat": t.get("mdsd") or "", "mdsdMap": {},
+                    "nhomDat": {"nongNghiep": ["LUC", "LUK", "LUN", "BHK", "NHK", "HNK", "CLN", "RSX", "RPH",
+                                               "RDD", "NTS", "NKH", "LMU"], "datO": ["ONT", "ODT"]},
+                    "quyTac": {"nongNghiep": rule, "datO": rule},
+                    "thon": self._thon(t.get("dia_chi"), h.dia_chi), "dismiss": True})
+                if r.get("duplicate"):
+                    n = r.get("notice") or {}
+                    raise StepError("W-TONTAI-MOITHUA", f"thửa {key}: {n.get('title', '')} – {n.get('text', '')}")
+            elif step == "Đối chiếu":
+                problems = []
+                bo = {(i.where or "").split(" ", 1)[1] for i in h.issues     # thửa đã bỏ vì «đã tồn tại»
+                      if i.code == "W-TONTAI-MOITHUA" and (i.where or "").startswith("Thửa ")}
+                r1 = self._js("B_checkTree", {"parcels": [
+                    {"thua": str(t.get("so_thua")), "to": str(t.get("so_to")),
+                     "dienTich": str(t.get("dien_tich") or t.get("dien_tich_raw") or "")} for t in h.thua
+                    if f"{t.get('so_to')}.{t.get('so_thua')}" not in bo]})
+                problems += r1.get("problems") or []
+                r2 = self._js("B_checkChu", {"people": [self._person(p) for p in h.chu]})
+                problems += r2.get("problems") or []
+                if problems:
+                    raise StepError("W-DOICHIEU", "; ".join(problems)[:300])
+            elif step.startswith("⚠ Lưu đơn"):
+                self._js("B_finishDK", timeout=150)
+            elif step.startswith("Chuyển tiếp"):
+                self._chuyen(s.tk_lanh_dao, "Lãnh đạo")
+            elif step.startswith("⚠ Thực thi"):
+                self._js("W_execute")
+            else:
+                raise StepError("K-CHUAPORT", step)
+            return None
+
+        if stage == "C":
+            sbn = self._need_sbn(h)
+            if step == STEP_HERE:
+                self._check_here(h, "C")
+            elif step == STEP_DOICHIEU:
+                return self._doi_chieu_nd(h, sbn)
+            elif step == "Tìm hồ sơ thụ lý":
+                self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
+                self._tim_ho_so(h, "CapNhatDuLieuPhapLy")
+            elif step.startswith("⚠ Lưu lại Nhập đơn"):
+                self._open_task("B_openTask", "NhapDangKy", timeout=150, soBN=sbn)
+                self._js("C_donTask", {"soBN": sbn, "dieuKienCapGiay": s.dieu_kien_cap_giay,
+                                       "parcels": [{"thua": str(t.get("so_thua") or ""), "to": str(t.get("so_to") or "")}
+                                                   for t in h.thua]}, timeout=240)
+            elif step == "⚠ Cập nhật dữ liệu pháp lý":
+                self._open_task("HT_openTask", "CapNhatDuLieuPhapLy")
+                r = self._js("HT_phapLy", {"soBN": sbn}, timeout=260) or {}
+                if r.get("note"):             # trang báo "Không thể cập nhật" → đã Đồng ý, tích, làm tiếp (như tiện ích)
+                    return {"note": r["note"], "warn": r["note"], "warn_code": "W-PHAPLY"}
+            elif step == "⚠ Giấy tờ đính kèm":
+                docs = [{"name": d["name"], "motCua": True, **self._b64(d["path"])} for d in self._docs_giay_to(h)]
+                self._open_task("B_openTask", "GiayToDinhKem")
+                self._js("B_giayTo", {"docs": docs}, timeout=600)
+            elif step == "⚠ Lưu kho hồ sơ quét":
+                docs = [{"moTa": d["name"], "tenGiayTo": d["name"], "file": d["name"], "loai": d["loai"]}
+                        for d in self._docs_giay_to(h)]          # như tiện ích: Đơn + Giấy tờ (nếu có) + từng TB
+                self._open_task("HT_openTask", "LuuKhoHoSoQuet")
+                r = self._js("HT_luuKho", {"soBN": sbn, "upload": False, "docs": docs}, timeout=600 + 15 * len(docs))
+                if r.get("noParcel"):
+                    raise StepError("W-TOAST-LOI", "Lưu kho: Thông tin đăng ký chưa có thửa đất")
+            elif step == "⚠ Kết ISO":           # đã tick sẵn thì precheck() bỏ qua bước này trước khi tới đây
+                self._open_task("HT_openTask", "KetISO")
+                r = self._js("HT_ketISO", timeout=150) or {}
+                if r and not r.get("autoTick"):  # không tự tích thay trang – bước Chuyển tiếp sẽ dừng (M-KETISO)
+                    note = r.get("note") or "Kết ISO xong mà ô «Đã xử lý» của Kết ISO chưa tự tích – xem trên VBDLIS"
+                    return {"note": note, "warn": note, "warn_code": "W-KETISO-TICK"}
+            elif step.startswith("Chuyển tiếp"):
+                t = self._js("HT_ticks") or {}
+                need = [c for c, v in t.items() if c != "KetISO" and not v]
+                if need:                         # như tiện ích: tích nốt ô «Đã xử lý» còn thiếu trước khi chuyển
+                    self._js("B_ensureTicks", {"codes": need})
+                if t and "KetISO" in t and not t["KetISO"]:
+                    raise StepError("M-KETISO", "Kết ISO: trang chưa tự tích «Đã xử lý» – xem trên VBDLIS; "
+                                                "đã Kết ISO thật thì tích tay rồi chạy lại")
+                self._chuyen(s.tk_chuyen_vien, "Trả kết quả")   # cùng 1 chuyên viên
+            elif step.startswith("⚠ Thực thi"):
+                self._js("W_execute")
+            else:
+                raise StepError("K-CHUAPORT", step)
+            return None
         raise StepError("K-CHUAPORT", step)
 
     def screenshot(self, path: str) -> str:
@@ -2489,9 +5894,13 @@ class RealRunner:
 
 class Engine:
     def __init__(self, ds: Dataset, settings, events: queue.Queue, store, runner_cls=None, shot_dir: str = "",
-                 only: set[str] | None = None):
+                 only: set[str] | None = None, here: dict | None = None):
         self.ds, self.s, self.events, self.store = ds, settings, events, store
         self.only = set(only) if only else None   # chỉ chạy các TB này (chạy riêng / chạy dòng đã chọn)
+        # chạy ở màn hình đang mở: {n, tb, stage, win, sbn} – 1 TB, 1 luồng, làm đúng bước trên màn hình
+        self.here = dict(here) if here else None
+        if self.here:
+            self.only = {self.here["tb"]}
         self.runner_cls = runner_cls or (DemoRunner if settings.mode == "demo" else RealRunner)
         self.shot_dir = shot_dir
         self.q: queue.Queue = queue.Queue()
@@ -2508,6 +5917,8 @@ class Engine:
         self.fails: dict[int, int] = {}   # số TB lỗi liền nhau hiện tại của từng luồng (cầu dao)
         self.total = 0
         self.finished = 0
+        self._sbn_lock = threading.Lock()
+        self._sbn_rows: dict[int, tuple[list[dict], int]] = {}   # luồng → danh sách «Xử lý công việc» đã đọc
 
     # ---- điều khiển (gọi từ luồng giao diện)
     def eligible(self) -> list[HoSo]:
@@ -2518,7 +5929,9 @@ class Engine:
                 continue
             if h.status == ST_KIEMTAY or self.store.pending_marks(h.tb):
                 continue
-            if DONE_LEVEL.get(self._base_status(h), 0) >= last:
+            if self.here is None and self.store.get(h.tb).get("hoan"):
+                continue                 # ⏸ Tạm hoãn (người dùng đặt) – không chạy tới khi đổi trạng thái
+            if self.here is None and DONE_LEVEL.get(self._base_status(h), 0) >= last:
                 continue
             out.append(h)
         # TB chưa làm bước nào chạy trước, TB đã qua một phần (○, ◐) chạy sau – không làm lẫn lộn.
@@ -2533,9 +5946,13 @@ class Engine:
             self._emit_tb(h)
             self.q.put(h)
         self.total = len(jobs)
-        n = max(1, min(self.s.workers, len(jobs))) if jobs else 0
+        ids = config.parse_luong(getattr(self.s, "chi_luong", ""), self.s.workers)[0] or [1]
+        if self.here:
+            ids = [int(self.here["n"])]
+        ids = ids[:len(jobs)]
+        n = len(ids)
         self.alive = n
-        for i in range(1, n + 1):
+        for i in ids:
             t = threading.Thread(target=self._worker, args=(i,), name=f"luong-{i}", daemon=True)
             self.threads.append(t)
             t.start()
@@ -2586,7 +6003,10 @@ class Engine:
         self.events.put(("hidden", n, False))
         ctx = detail or step
         msg = f"Vui lòng giải CAPTCHA ({ctx})" if ctx else "Vui lòng giải CAPTCHA"
-        print(f"[L{n} TB {h.tb}] {msg}", flush=True)
+        try:                              # console cp1252 / pythonw (không có stdout) → bỏ qua, không làm chết luồng
+            print(f"[L{n} TB {h.tb}] {msg}", flush=True)
+        except (UnicodeEncodeError, OSError, AttributeError, ValueError):
+            pass
         self._log("⚠", f"L{n} TB {h.tb}: {msg}")
         self._w(n, "captcha", msg, h.tb)
         self._set(h, step=f"⚠ {msg}")
@@ -2648,12 +6068,15 @@ class Engine:
                     break
                 self._w(n, "chạy", f"TB {h.tb}", h.tb)
                 res = self._run_tb(n, runner, h)
-                if res in ("ok", "fail", "lock", "skip", "fail_stop"):  # R8: include fail_stop
+                if res in ("ok", "fail", "fail_soft", "lock", "skip", "fail_stop"):  # R8: include fail_stop
                     with self._lock:
                         self.finished += 1
                         done = self.finished
                     self.events.put(("progress", None, {"done": done, "total": self.total}))
-                fails = fails + 1 if res in ("fail", "lock", "fail_stop") else 0  # R7
+                if res in ("fail", "lock", "fail_stop"):        # R7
+                    fails += 1
+                elif res != "fail_soft":                     # thiếu file / chưa tới lượt: không tính, không xoá chuỗi
+                    fails = 0
                 self.fails[n] = fails
                 if res in ("stop_worker", "fail_stop"):  # R8: fail_stop also stops this worker
                     self._w(n, "lỗi", h.errors[-1] if h.errors else "Dừng luồng")
@@ -2694,6 +6117,11 @@ class Engine:
         st = self.store.get(h.tb).get("done", "")
         return st if st in DONE_LEVEL else ST_CHUA
 
+    def _done_after(self, h: HoSo, stage: str) -> str:
+        """Giai đoạn đã xong sau khi làm xong `stage` – không hạ mức đã ghi (chạy lẻ 1 giai đoạn trước đó)."""
+        cur = self._base_status(h)
+        return cur if DONE_LEVEL.get(cur, 0) > STAGE_LEVEL[stage] else STAGE_STATUS[stage]
+
     def _fail(self, n: int, h: HoSo, code: str, detail: str, status: str, step: str) -> None:
         msg = catalog.describe(code) + (f" ({detail})" if detail else "")
         h.errors.append(f"{code} – {msg.split(' – ', 1)[-1]}")
@@ -2702,25 +6130,106 @@ class Engine:
         self.store.update(h.tb, status=status, step=step, errors=h.errors[-5:], worker=f"L{n}")
         self._log("⛔" if status != ST_KIEMTAY else "⚠", f"L{n} TB {h.tb}: {code} ở bước «{step}»")
 
+    def _skip(self, n: int, h: HoSo, code: str, issue: str, msg: str) -> str:
+        h.issues.append(Issue(code, WARN, issue, tb=h.tb))
+        self._set(h, status=self._base_status(h), step="")
+        with self._lock:
+            self.counts["skip"] = self.counts.get("skip", 0) + 1
+        self._log("⚠", f"L{n} TB {h.tb}: {msg}")
+        return "skip"
+
+    def _do_sbn(self, n: int, runner, h: HoSo) -> str:
+        """Dữ liệu cũ (đã qua 2 bước, Excel không có Số biên nhận): đọc danh sách «Xử lý công việc» (CHỈ ĐỌC)
+        và ghép theo họ tên chủ / người nộp + số tờ_thửa. Chỉ nhận khi đúng 1 dòng chắc chắn – không đoán.
+        Trả "" nếu đã gán được Số biên nhận, ngược lại là lý do bỏ qua TB."""
+        fn = getattr(runner, "rows_xu_ly", None)
+        if not callable(fn):
+            return "chạy Tiếp nhận trước hoặc ghi vào Excel"
+        from . import parsing as P
+        from . import sbn_match
+        with self._sbn_lock:             # các luồng không nhận trùng 1 dòng
+            got = self._sbn_rows.get(n)
+            if got is None:
+                self._log("ℹ", f"L{n}: đọc danh sách «Xử lý công việc» để dò Số biên nhận (chỉ đọc)…")
+                got = self._sbn_rows[n] = fn()
+                self._log("ℹ", f"L{n}: đọc {len(got[0])}/{got[1]} hồ sơ trong «Xử lý công việc»")
+            rows, total = got
+            if total > len(rows):
+                return f"chỉ đọc được {len(rows)}/{total} hồ sơ trong «Xử lý công việc», không chắc"
+            taken, cands = {}, []
+            for x in self.ds.hoso:
+                v = x.so_bien_nhan or str(self.store.get(x.tb).get("so_bien_nhan") or "")
+                if v and x.tb != h.tb:
+                    taken[P.norm(v)] = x.tb      # TB đã có số: giữ dòng của nó, không tranh dòng khác
+                else:
+                    cands.append(x)
+            m = next((m for m in sbn_match.match(cands, rows, taken) if m.tb == h.tb), None)
+            if m is None or m.result != sbn_match.SURE or not m.sbn:
+                res = m.result if m else sbn_match.NONE
+                return f"dò trong «Xử lý công việc»: {res}" + (f" – {m.note}" if m and m.note else "")
+            h.so_bien_nhan = str(m.row.get("soBN") or m.sbn) if m.row else m.sbn
+        self.store.update(h.tb, so_bien_nhan=h.so_bien_nhan)
+        self._emit_tb(h)
+        self._log("✓", f"L{n} TB {h.tb}: dò được Số biên nhận {h.so_bien_nhan} "
+                       f"({sbn_match.row_label(m.row)[:140] if m.row else ''})" + (f" – {m.note}" if m.note else ""))
+        return ""
+
     def _run_tb(self, n: int, runner, h: HoSo) -> str:
         h.errors = []
         h.issues = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
         self._set(h, status=ST_DANG, worker=f"L{n}", step="Kiểm phiên")
+        sbn_app = str(self.store.get(h.tb).get("so_bien_nhan") or "")   # số app đọc được sau Lưu hồ sơ
+        if not h.so_bien_nhan:           # Số biên nhận VBDLIS đã cấp ở lần chạy trước (Excel để trống)
+            h.so_bien_nhan = sbn_app
+        here = self.here
+        if here:
+            if not h.so_bien_nhan and here.get("sbn"):    # số đọc trên màn hình (người dùng đã xác nhận)
+                h.so_bien_nhan = str(here["sbn"])
+                self.store.update(h.tb, so_bien_nhan=h.so_bien_nhan)
+                self._emit_tb(h)
+            runner.here = {"win": str(here.get("win") or ""),
+                           "nd_ticked": "NhapDangKy" in (here.get("ticked") or ()),
+                           "ds": here.get("variant") == "ds"}
         try:
             runner.begin_tb(h)
         except StepError as e:
             return self._handle(n, h, e, "Kiểm phiên", None)
         level = DONE_LEVEL.get(self._base_status(h), 0)
-        for stage in self.s.stages:
+        if here:
+            try:
+                plans = [(here["stage"], here_plan(h, here["stage"], str(here.get("win") or ""),
+                                                   here.get("ticked") or ()))]
+            except ValueError as e:
+                return self._handle(n, h, StepError("W-MANHINH", str(e)), STEP_HERE, None)
+        else:
+            plans = None
+        if not here and "C" in self.s.stages and level == STAGE_LEVEL["C"] - 1 and not h.so_bien_nhan:
+            try:
+                why = self._do_sbn(n, runner, h)
+            except StepError as e:
+                return self._handle(n, h, e, "Dò số biên nhận", None)
+            if why:
+                return self._skip(n, h, "W-SBN-THIEU", f"TB {h.tb}: chưa có Số biên nhận – {why}",
+                                  f"bỏ qua – chưa có Số biên nhận ({why}); dùng «Dò số biên nhận» để chọn tay")
+        if plans is None:
+            plans = [(st, None) for st in self.s.stages]
+        ran_b = False
+        for stage, steps in plans:
             idx = STAGE_LEVEL[stage]
-            if level >= idx:
+            if stage == "C" and ran_b and not here and getattr(runner, "CHO_LD", False):
+                # vừa chuyển Lãnh đạo: hồ sơ chưa về «Xử lý công việc» → dừng ở ◐, lượt sau tự làm 5 tác vụ
+                self._log("ℹ", f"L{n} TB {h.tb}: đã chuyển Lãnh đạo – chờ ký, lượt chạy sau làm 5 tác vụ")
+                break
+            if here:
+                pass                     # người dùng đã mở đúng bước trên VBDLIS → không xét giai đoạn đã xong / còn thiếu
+            elif level >= idx:
                 continue
-            if level < idx - 1:
-                h.issues.append(Issue("W-THIEUBUOC", WARN, f"TB {h.tb}: chưa qua giai đoạn trước "
-                                      f"{STAGE_NAME.get('ABC'[idx - 2], '')} – bật giai đoạn đó", tb=h.tb))
-                self._set(h, status=self._base_status(h), step="")
-                return "skip"
-            for step, mcode in plan_steps(h, stage):
+            elif level < idx - 1:
+                prev = STAGE_NAME.get('ABC'[idx - 2], '')
+                return self._skip(n, h, "W-THIEUBUOC", f"TB {h.tb}: chưa qua giai đoạn trước {prev}",
+                                  f"bỏ qua – chưa qua {prev} (đã làm trên VBDLIS thì đặt Trạng thái ở ô «Hồ sơ đang chọn»)")
+            sau_luu = stage == "A" and bool(sbn_app) and h.so_bien_nhan == sbn_app
+            for step, mcode in (steps if steps is not None else plan_steps(h, stage, sau_luu)):
                 self._pause.wait()
                 if self._stop.is_set():
                     self._set(h, status=self._base_status(h), step=f"Dừng trước «{step}»")
@@ -2741,18 +6250,37 @@ class Engine:
                         return "stopped"
                     self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
                 attempt = 0
+                pre = getattr(runner, "precheck", None)
                 while True:
+                    pressed = False
                     try:
+                        if mcode and callable(pre) and pre(h, stage, step):
+                            self._log("✓", f"L{n} TB {h.tb}: «{step}» đã làm trước đó – bỏ qua")
+                            break
                         if mcode:
                             self.store.mark(h.tb, "bam", step)
-                        runner.do(h, stage, step, attempt)
+                            pressed = True
+                        res = runner.do(h, stage, step, attempt)
+                        sbn = res.get("so_bien_nhan") if isinstance(res, dict) else None
+                        if sbn:                  # Bắc Lũng: VBDLIS cấp Số biên nhận lúc Lưu hồ sơ → ghi lại ngay
+                            h.so_bien_nhan = str(sbn)
+                            self.store.update(h.tb, so_bien_nhan=h.so_bien_nhan)
+                            self._emit_tb(h)
+                            self._log("✓", f"L{n} TB {h.tb}: Số biên nhận {h.so_bien_nhan}")
+                        note = res.get("note") if isinstance(res, dict) else None
+                        if note:
+                            self._log("ℹ", f"L{n} TB {h.tb}: {note}")
+                        warn = res.get("warn") if isinstance(res, dict) else None
+                        if warn:                 # ghi chú vào TB (cột lỗi/ghi chú) rồi làm tiếp
+                            h.issues.append(Issue(res.get("warn_code") or "W-GHICHU", WARN, warn, tb=h.tb, where=step))
+                            self._emit_tb(h)
                         if mcode:
                             self.store.mark(h.tb, "xacnhan", step)
                         if self._stop.is_set():
                             return "stopped"
                         break
                     except StepError as e:
-                        if mcode and e.code[:2] != "M-":
+                        if mcode and pressed and e.code[:2] != "M-":   # lỗi trước khi bấm → không khoá M
                             e = StepError(mcode, f"{e.code} sau khi bấm «{step}»")
                         act = catalog.action_of(e.code)
                         if act == "wait_captcha":
@@ -2769,10 +6297,24 @@ class Engine:
                             self._emit_tb(h)
                             self._log("⚠", f"L{n} TB {h.tb}: {e.code} – {catalog.ACTION_VI[act].lower()}")
                             break
+                        if stage == "C" and not here and e.code == "W-KHONGTHAYHS":
+                            # chưa thấy hồ sơ ở «Xử lý công việc»: thường là Lãnh đạo chưa ký / chưa chuyển về →
+                            # giữ ◐, không tính lỗi, lượt sau tự thử lại
+                            return self._skip(n, h, "W-CHOHOSO-LD",
+                                              f"TB {h.tb}: chưa thấy hồ sơ ở «Xử lý công việc» – có thể Lãnh đạo chưa "
+                                              "ký / chưa chuyển về, hoặc sai Số biên nhận",
+                                              "bỏ qua – chưa thấy hồ sơ ở «Xử lý công việc» (đang chờ Lãnh đạo ký?)")
                         return self._handle(n, h, e, step, runner)
-            level = idx
-            self.store.update(h.tb, status=STAGE_STATUS[stage], done=STAGE_STATUS[stage], step="", worker=f"L{n}")
-            if stage != self.s.stages[-1]:  # R9: only emit for intermediate stages; last stage uses line below
+            if here and here.get("win"):
+                # chỉ làm 1 tác vụ đang mở → giai đoạn chưa xong, không ghi «đã xong»
+                self.store.update(h.tb, status=self._base_status(h), step="", worker=f"L{n}")
+                self._log("✓", f"L{n} TB {h.tb}: xong tác vụ «{WIN_NAME.get(here['win'], here['win'])}» "
+                               "trên màn hình đang mở")
+                continue
+            level = max(level, idx)
+            ran_b = ran_b or stage == "B"
+            self.store.update(h.tb, status=STAGE_STATUS[stage], done=self._done_after(h, stage), step="", worker=f"L{n}")
+            if stage != plans[-1][0]:  # R9: only emit for intermediate stages; last stage uses line below
                 self._set(h, status=STAGE_STATUS[stage], step="")
         self._set(h, status=self._base_status(h), step="", finished_at=f"{datetime.now():%d/%m/%Y %H:%M:%S}")
         self._log("✓", f"L{n} TB {h.tb}: {h.status}")
@@ -2805,8 +6347,7 @@ class Engine:
         self._fail(n, h, e.code, e.detail, ST_LOI, step)
         with self._lock:
             self.counts["fail"] += 1
-        return "fail"
-
+        return "fail_soft" if e.code in NO_BREAKER else "fail"
 '''
 
 # ==============================================================================
@@ -2887,7 +6428,6 @@ def write_samples(folder: str) -> list[str]:
 if __name__ == "__main__":
     import sys
     print("\n".join(write_samples(sys.argv[1] if len(sys.argv) > 1 else ".")))
-
 '''
 
 # ==============================================================================
@@ -2921,10 +6461,11 @@ import threading
 import time
 import tkinter as tk
 from datetime import datetime
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import catalog, cdp, chrome, config, excel_io, scan_dir, validator
-from .engine import DONE_LEVEL, Engine
+from . import catalog, cdp, chrome, config, excel_io, sbn_match, scan_dir, validator
+from . import parsing as P
+from .engine import DONE_LEVEL, QT_CODE_C, STAGE_LEVEL, VARIANT_NAME, WIN_NAME, Engine, here_plan, read_screen
 from .models import (BLOCK, FIX, ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY,
                      ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo)
 from .state import StateStore
@@ -2948,12 +6489,14 @@ def px(n: float) -> int:
 LEVEL_VI = {BLOCK: "⛔ Lỗi", FIX: "🔧 Tự sửa", WARN: "⚠ Cảnh báo"}
 DKCG = ["Chưa đủ điều kiện cấp giấy", "Đủ điều kiện cấp giấy",
         "Không đủ điều kiện cấp giấy", "Không có nhu cầu cấp giấy"]
-STEPS = ["Tiếp nhận", "Chuyển CV", "Nhập đơn", "Chuyển LĐ", "Hồ sơ quét", "Trả hồ sơ"]
+STEPS = ["Tiếp nhận", "Chuyển CV", "Nhập đơn", "Chuyển LĐ", "Pháp lý + Lưu kho", "Kết ISO + Trả KQ"]
+FILE_KIND_LABEL = {"DDK": "Đơn đăng ký", "GT": "Giấy tờ", "TBT": "Thông báo thửa", "TBXN": "Thông báo xác nhận"}
 DONE_STEPS = {ST_TIEPNHAN: 2, ST_CHUYENLD: 4, ST_XONG: 6}
 
 # nhóm trạng thái → (nhãn ô đếm, màu)
 BUCKETS = [("xong", "✓ Xong", GREEN), ("do", "◐ Dở dang", AMBER), ("dang", "▶ Đang chạy", BLUE),
-           ("chua", "○ Chưa chạy", GRAY), ("loi", "⛔ Lỗi", RED), ("kiemtay", "⚠ Kiểm tay", ORANGE)]
+           ("chua", "○ Chưa chạy", GRAY), ("loi", "⛔ Lỗi", RED), ("kiemtay", "⚠ Kiểm tay", ORANGE),
+           ("hoan", "⏸ Tạm hoãn", GRAY)]
 BUCKET_COLOR = {k: c for k, _, c in BUCKETS}
 BUCKET_HINT = {
     "xong": "Đã Trả hồ sơ – xong hẳn",
@@ -2962,6 +6505,7 @@ BUCKET_HINT = {
     "chua": "Chưa chạy hoặc đang chờ trong hàng đợi",
     "loi": "Dữ liệu sai/thiếu (bỏ qua, không nhập) hoặc lỗi lúc chạy",
     "kiemtay": "Đã bấm nút không hoàn tác được mà chưa thấy xác nhận – kiểm tra tay trên VBDLIS",
+    "hoan": "Bạn đặt ⏸ Tạm hoãn – app không chạy tới khi đổi trạng thái",
 }
 
 
@@ -3027,6 +6571,8 @@ ACTIVE: set[str] = set()   # TB đang có luồng giữ (App cập nhật từ s
 
 def bucket(h: HoSo) -> str:
     st = h.status or ST_CHUA
+    if h.hoan and h.tb not in ACTIVE and st != ST_DANG:
+        return "hoan"
     if st == ST_XONG:
         return "xong"
     if st == ST_KIEMTAY:
@@ -3050,12 +6596,12 @@ def step_pos(step: str) -> int | None:
     """Tên bước của engine («Nhập đơn: Chủ 2») → vị trí trên thanh 6 bước."""
     s = step or ""
     if s.startswith("Tiếp nhận:"):
-        return 1 if "Thực thi" in s else 0
+        return 1 if any(k in s for k in ("Thực thi", "Chuyển tiếp", "Xử lý hồ sơ")) else 0
     if s.startswith("Nhập đơn:"):
-        return 3 if "Thực thi" in s else 2
-    if s.startswith("Trả hồ sơ:"):
+        return 3 if any(k in s for k in ("Thực thi", "Chuyển tiếp")) else 2
+    if s.startswith(("Hoàn tất:", "Trả hồ sơ:")):
         rest = s.split(":", 1)[1]
-        return 5 if ("Kết ISO" in rest or "Trả hồ sơ" in rest) else 4
+        return 5 if any(k in rest for k in ("Kết ISO", "Trả hồ sơ", "Chuyển tiếp", "Thực thi")) else 4
     return None
 
 
@@ -3314,11 +6860,15 @@ class DetailWindow(tk.Toplevel):
                               t.get("mdsd", ""), t.get("thoi_han", ""), t.get("nguon_goc", ""),
                               t.get("dia_chi", "") or h.dia_chi) for t in h.thua])
         _fill(self.tv_thua_iss, *_issue_rows(thua_iss))
-        kinds = {f["kind"] for f in h.files}
-        self.l_files.configure(text=(("✓ Có" if "DDK" in kinds else "✗ Thiếu") + " Đơn đăng ký (DDK)    "
-                                     + ("✓ Có" if "TBXN" in kinds else "✗ Thiếu") + " Thông báo xác nhận (TBXN)")
-                               if s.scan_dir or h.files else "Chưa gán thư mục quét – giai đoạn Hồ sơ quét / Trả hồ sơ không chạy")
-        _fill(self.tv_files, [({"DDK": "Đơn đăng ký", "TBXN": "Thông báo xác nhận"}.get(f["kind"], "?"),
+        chon = P.chon_file(h.files, h.thua)
+        n_tb = len(chon["tb"])
+        self.l_files.configure(text=(("✓ Có" if chon["ddk"] else "✗ Thiếu") + " Đơn đăng ký    "
+                                     + ("✓ Có" if chon["gt"] else "✗ Thiếu") + " Giấy tờ    "
+                                     + ("✓" if n_tb == len(h.thua) else "✗") + f" Thông báo thửa {n_tb}/{len(h.thua)}")
+                               if s.scan_dir or h.files else "Chưa gán thư mục file PDF – giai đoạn Hoàn tất (C) không chạy")
+        _fill(self.tv_files, [(FILE_KIND_LABEL.get(f["kind"], "?")
+                               + (f" {f.get('to')}_{f.get('thua')}" if f["kind"] == "TBT" else "")
+                               + (" (ký số)" if f.get("signed") else ""),
                                os.path.basename(f["path"]) or f["path"],
                                "Có" if os.path.isfile(f["path"]) else "Không", len(f["path"])) for f in h.files])
         _fill(self.tv_file_iss, *_issue_rows(f_iss))
@@ -3443,11 +6993,14 @@ class SettingsPanel(ttk.Frame):
         self.app = app
         self.sv = {k: tk.StringVar() for k in
                    ("base_url", "chrome_path", "chromedriver_path", "profiles_dir", "tai_khoan", "phuong_xa",
-                    "quy_trinh", "dieu_kien_cap_giay", "noi_cap", "nhe_chan", "nhe_an")}
-        self.iv = {"workers": tk.IntVar(), "demo_loi_pct": tk.IntVar()}
+                    "quy_trinh", "dieu_kien_cap_giay", "noi_cap", "nhe_chan", "nhe_an",
+                    "ten_giay_to_tn", "tk_chuyen_vien", "tk_lanh_dao",
+                    "thoi_han_nn", "nguon_goc_nn", "thoi_han_dat_o", "nguon_goc_dat_o",
+                    "loai_hsq_don", "loai_hsq_giay_to", "loai_hsq_thong_bao")}
+        self.iv = {"workers": tk.IntVar(), "demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar()}
         self.dv = tk.DoubleVar()
         self.bv = {k: tk.BooleanVar() for k in
-                   ("dry_run", "stage_a", "stage_b", "dang_ky_lan_dau", "hide_chrome", "che_do_nhe")}
+                   ("dry_run", "dang_ky_lan_dau", "hide_chrome", "che_do_nhe")}
         self.mode = tk.StringVar()
         self.login_mode = tk.StringVar()
         self.load()
@@ -3478,20 +7031,36 @@ class SettingsPanel(ttk.Frame):
         row("Chế độ", m)
         row("", ttk.Checkbutton(body, text="Chạy thử – dừng ngay trước nút Lưu / Thực thi đầu tiên",
                                 variable=self.bv["dry_run"]))
-        st = ttk.Frame(body)
-        ttk.Checkbutton(st, text="Tiếp nhận (A)", variable=self.bv["stage_a"]).pack(side="left")
-        ttk.Checkbutton(st, text="Nhập đơn → LĐ (B)", variable=self.bv["stage_b"]).pack(side="left", padx=8)
-        ttk.Label(st, text="Hoàn tất (C): bật khi gán thư mục quét", foreground=MUTED).pack(side="left", padx=8)
-        row("Giai đoạn", st)
+        row("Công đoạn", ttk.Label(body, foreground=MUTED, text=(
+            "Tự xác định theo trạng thái từng TB (○ chưa làm → Tiếp nhận + Nhập đơn; ◐ đã chuyển LĐ → 5 tác vụ khi đã "
+            "gán thư mục TB). Sửa trạng thái ở ô «Hồ sơ đang chọn» bên phải.")))
 
-        head("Hồ sơ VBDLIS")
-        row("Tài khoản chuyên viên (bgi.…)", ttk.Entry(body, textvariable=self.sv["tai_khoan"], width=60))
-        row("Phường/Xã", ttk.Entry(body, textvariable=self.sv["phuong_xa"], width=60))
-        row("Quy trình", ttk.Entry(body, textvariable=self.sv["quy_trinh"], width=60))
+        head("Hồ sơ VBDLIS – Xã Bắc Lũng")
+        row("Tài khoản chuyên viên (đúng chữ ở đầu trang VBDLIS)", ttk.Entry(body, textvariable=self.sv["tai_khoan"], width=60))
+        row("Phường/Xã (mã hoặc chữ đầu)", ttk.Entry(body, textvariable=self.sv["phuong_xa"], width=60))
+        row("Quy trình (mã hoặc chữ đầu)", ttk.Entry(body, textvariable=self.sv["quy_trinh"], width=60))
+        row("Tên giấy tờ lúc Tiếp nhận", ttk.Entry(body, textvariable=self.sv["ten_giay_to_tn"], width=60))
         row("Điều kiện cấp giấy", ttk.Combobox(body, textvariable=self.sv["dieu_kien_cap_giay"], values=DKCG,
                                                 state="readonly", width=58))
         row("Nơi cấp mặc định", ttk.Entry(body, textvariable=self.sv["noi_cap"], width=60))
         row("", ttk.Checkbutton(body, text="Đăng ký lần đầu", variable=self.bv["dang_ky_lan_dau"]))
+
+        head("Chuyển tiếp cho (tên đăng nhập) – 1 chuyên viên, 1 lãnh đạo")
+        row("Chuyên viên (bước 2 và 5. Trả kết quả)", ttk.Entry(body, textvariable=self.sv["tk_chuyen_vien"], width=60))
+        row("Lãnh đạo (3. Lãnh đạo UBND xã)", ttk.Entry(body, textvariable=self.sv["tk_lanh_dao"], width=60))
+
+        head("Thửa đất (áp cho mọi thửa)")
+        row("Nông nghiệp – thời hạn", ttk.Entry(body, textvariable=self.sv["thoi_han_nn"], width=60))
+        row("Nông nghiệp – nguồn gốc", ttk.Entry(body, textvariable=self.sv["nguon_goc_nn"], width=60))
+        row("Đất ở (ONT) – thời hạn", ttk.Entry(body, textvariable=self.sv["thoi_han_dat_o"], width=60))
+        row("Đất ở (ONT) – nguồn gốc (mã/chữ)", ttk.Entry(body, textvariable=self.sv["nguon_goc_dat_o"], width=60))
+
+        head("Lưu kho hồ sơ quét – Loại")
+        row("ĐƠN ĐĂNG KÝ", ttk.Entry(body, textvariable=self.sv["loai_hsq_don"], width=60))
+        row("GIẤY TỜ", ttk.Entry(body, textvariable=self.sv["loai_hsq_giay_to"], width=60))
+        row("THÔNG BÁO THỬA …", ttk.Entry(body, textvariable=self.sv["loai_hsq_thong_bao"], width=60))
+        row("Nghỉ giữa thao tác (ms)",
+            ttk.Spinbox(body, from_=0, to=10000, increment=250, width=7, textvariable=self.iv["tre_thao_tac_ms"]))
 
         head("Chrome")
         row("Địa chỉ VBDLIS", ttk.Entry(body, textvariable=self.sv["base_url"], width=60))
@@ -3553,6 +7122,7 @@ class SettingsPanel(ttk.Frame):
             v.set(getattr(s, k))
         self.iv["workers"].set(s.workers)
         self.iv["demo_loi_pct"].set(s.demo_loi_pct)
+        self.iv["tre_thao_tac_ms"].set(s.tre_thao_tac_ms)
         self.dv.set(s.demo_toc_do)
         self.mode.set(s.mode)
         self.login_mode.set(s.login_mode)
@@ -3581,14 +7151,16 @@ class SettingsPanel(ttk.Frame):
             workers = max(1, min(config.MAX_WORKERS, int(self.iv["workers"].get())))
             loi = max(0, min(100, int(self.iv["demo_loi_pct"].get())))
             toc = max(0.1, min(5.0, float(self.dv.get())))
+            tre = max(0, min(10000, int(self.iv["tre_thao_tac_ms"].get())))
         except (tk.TclError, ValueError):
-            messagebox.showerror("Sai số", "Số luồng / % lỗi / hệ số thời gian phải là số.", parent=self)
+            messagebox.showerror("Sai số", "Số luồng / % lỗi / hệ số thời gian / nghỉ giữa thao tác phải là số.",
+                                 parent=self)
             return False
         for k, v in self.sv.items():
             setattr(s, k, v.get().strip())
         for k, v in self.bv.items():
             setattr(s, k, v.get())
-        s.workers, s.demo_loi_pct, s.demo_toc_do = workers, loi, toc
+        s.workers, s.demo_loi_pct, s.demo_toc_do, s.tre_thao_tac_ms = workers, loi, toc, tre
         s.mode = self.mode.get()
         lm = self.login_mode.get()
         s.login_mode = lm if lm in config.LOGIN_MODES else "manual"
@@ -3868,15 +7440,541 @@ class LoginDialog(tk.Toplevel):
             self.check(n)
 
 
+# ====================================================================== sửa dữ liệu (Thêm / Sửa / Xoá)
+
+DONG_CHOICES = ["Người nộp"] + [f"Chủ {i}" for i in range(1, 7)] + [f"Thửa {i}" for i in range(1, 31)]
+FIELD_CHOICES = {"dong": DONG_CHOICES, "gioi_tinh": ["Nam", "Nữ"],
+                 "loai_gt": ["Căn cước công dân", "Căn cước", "Chứng minh nhân dân", "Hộ chiếu"]}
+LONG_HINT = ("Người nộp: Họ tên (+ Số giấy tờ)   ·   Chủ N: Họ tên, Ngày/Năm sinh, Giới tính, Loại + Số giấy tờ   ·   "
+             "Thửa N: Số tờ, Số thửa, Diện tích, MĐSD")
+
+
+class RowDialog(tk.Toplevel):
+    """Hộp sửa 1 dòng dữ liệu: mỗi cột của file là 1 ô. result = danh sách giá trị mới, None nếu Huỷ."""
+
+    def __init__(self, master, t: excel_io.Table, values: list[str], title: str):
+        super().__init__(master, bg=BG)
+        self.t, self.result = t, None
+        self.title(title)
+        self.transient(master)
+        self.resizable(True, False)
+        key_of = {v - 1: k for k, v in t.cols.items()}
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        self.widgets: list = []
+        per_col = (len(t.header) + 1) // 2
+        for i, name in enumerate(t.header):
+            key = key_of.get(i, "")
+            r, c = (i % per_col, (i // per_col) * 2) if len(t.header) > 8 else (i, 0)
+            ttk.Label(body, text=name or f"Cột {i + 1}").grid(row=r, column=c, sticky="ne", padx=(8, 6), pady=3)
+            v = values[i] if i < len(values) else ""
+            if not t.long and key in ("chu", "thua", "file") or "\n" in v:
+                w = tk.Text(body, width=46, height=3, font=(F, 9), wrap="word", relief="solid", bd=1)
+                w.insert("1.0", v)
+            elif key in FIELD_CHOICES:
+                w = ttk.Combobox(body, values=FIELD_CHOICES[key], width=34)
+                w.set(v)
+            else:
+                w = ttk.Entry(body, width=36)
+                w.insert(0, v)
+            w.grid(row=r, column=c + 1, sticky="we", pady=3)
+            self.widgets.append(w)
+        body.columnconfigure(1, weight=1)
+        body.columnconfigure(3, weight=1)
+        if t.long:
+            ttk.Label(self, text=LONG_HINT, foreground=MUTED, wraplength=px(760), padding=(12, 0)).pack(anchor="w")
+        bar = ttk.Frame(self, padding=(12, 8))
+        bar.pack(fill="x")
+        ttk.Button(bar, text="Huỷ", command=self.destroy).pack(side="right")
+        ttk.Button(bar, text="✓ Đồng ý", command=self._ok).pack(side="right", padx=6)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Return>", lambda e: self._ok() if not isinstance(e.widget, tk.Text) else None)
+        if self.widgets:
+            self.widgets[0].focus_set()
+        self.grab_set()
+        self.wait_window(self)
+
+    def _ok(self):
+        out = []
+        for w in self.widgets:
+            v = w.get("1.0", "end-1c") if isinstance(w, tk.Text) else w.get()
+            out.append(P.nfc(v.strip()))
+        self.result = out
+        self.destroy()
+
+
+class SbnDialog(tk.Toplevel):
+    """Kết quả dò Số biên nhận trên VBDLIS: TB ↔ dòng hồ sơ. Người dùng soát, đổi, rồi bấm Ghi."""
+    COLS = [("TB", 60), ("Họ tên (chủ / người nộp)", 230), ("Kết quả", 90), ("Số biên nhận", 140),
+            ("Bước trên VBDLIS", 170), ("Ghi chú", 380)]
+
+    def __init__(self, app, matches: list, have: dict[str, str], total: int, who: str, dump: str, can_file: bool):
+        super().__init__(app, bg=BG)
+        self.app, self.order = app, [m.tb for m in matches]
+        self.matches = {m.tb: m for m in matches}
+        self.have = have                                   # TB → số biên nhận app đang giữ
+        self.pick: dict[str, str] = {}
+        self.rowof: dict[str, dict] = {}
+        for m in matches:
+            if m.result == sbn_match.SURE:
+                self.pick[m.tb], self.rowof[m.tb] = m.sbn, m.row
+        self.title("Dò số biên nhận trên VBDLIS (chỉ đọc)")
+        self.transient(app)
+        self.geometry(f"{px(1120)}x{px(580)}")
+        top = ttk.Frame(self, padding=(12, 10, 12, 4))
+        top.pack(fill="x")
+        ttk.Label(top, wraplength=px(1080), foreground=MUTED, text=(
+            f"Đã đọc {total} hồ sơ trong «Xử lý công việc» của tài khoản {who or '?'}. Ghép theo họ tên chủ / người nộp; "
+            "trùng tên thì tách bằng số tờ_thửa. Dòng «chắc» đã chọn sẵn, các dòng khác bấm đúp để chọn. "
+            "Soát kỹ trước khi Ghi: số sai thì bước 5 tác vụ sẽ mở nhầm hồ sơ.")).pack(anchor="w")
+        frame, self.tv = _tree(self, self.COLS, height=18, stretch=("Ghi chú",))
+        frame.pack(fill="both", expand=True, padx=12, pady=6)
+        self.tv.tag_configure("ok", foreground=GREEN)
+        self.tv.bind("<Double-1>", self._choose)
+        self.tv.bind("<Return>", self._choose)
+        bar = ttk.Frame(self, padding=(12, 4, 12, 10))
+        bar.pack(fill="x")
+        self.v_file = tk.BooleanVar(value=can_file)
+        cb = ttk.Checkbutton(bar, text="Ghi cả vào cột «Số biên nhận» của file dữ liệu (ô trống, có sao lưu)",
+                             variable=self.v_file)
+        cb.pack(side="left")
+        if not can_file:
+            cb.state(["disabled"])
+        if dump:
+            ttk.Button(bar, text="Mở danh sách đã đọc", command=lambda: os.startfile(dump)).pack(side="left", padx=8)
+        ttk.Button(bar, text="Huỷ", command=self.destroy).pack(side="right")
+        ttk.Button(bar, text="✓ Ghi số đã chọn", command=self._ok).pack(side="right", padx=6)
+        self.l_sum = ttk.Label(bar, foreground=MUTED)
+        self.l_sum.pack(side="right", padx=8)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self._paint()
+        self.grab_set()
+
+    def _paint(self):
+        sel = self.tv.focus()
+        self.tv.delete(*self.tv.get_children())
+        for tb in self.order:
+            m = self.matches[tb]
+            v = self.pick.get(tb, "")
+            row = self.rowof.get(tb)
+            step = (row.get("stateTitle") or row.get("state") or "") if row else ""
+            note = m.note
+            if v and v != m.sbn:
+                note = "chọn tay" + (f" · {note}" if note else "")
+            if self.have.get(tb) and self.have[tb] != v:
+                note = f"app đang giữ {self.have[tb]}" + (f" · {note}" if note else "")
+            res = m.result if not v or v == m.sbn else "chọn tay"
+            self.tv.insert("", "end", iid=tb, values=(tb, "; ".join(m.names), res, v, step, note),
+                           tags=("ok",) if v else ("warn",))
+        if sel and self.tv.exists(sel):
+            self.tv.focus(sel)
+            self.tv.selection_set(sel)
+        self.l_sum.configure(text=f"Đã chọn {sum(1 for t in self.order if self.pick.get(t))}/{len(self.order)} TB")
+
+    def _owner(self, sbn: str, me: str) -> str:
+        return next((t for t, v in self.pick.items() if v == sbn and t != me), "")
+
+    def _choose(self, e=None):
+        tb = self.tv.focus()
+        m = self.matches.get(tb)
+        if m is None:
+            return
+        menu = tk.Menu(self, tearoff=0)
+        for score, r in m.cands[:20]:
+            sbn = P.norm(r.get("soBN", ""))
+            own = self._owner(sbn, tb)
+            menu.add_command(label=(f"{sbn_match.row_label(r)[:110]}  (điểm {score})"
+                                    + (f"  ← đang chọn cho TB {own}" if own else "")),
+                             command=lambda s=sbn, rr=r: self._set(tb, s, rr))
+        if m.cands:
+            menu.add_separator()
+        menu.add_command(label="Nhập tay số biên nhận…", command=lambda: self._manual(tb))
+        menu.add_command(label="Bỏ chọn (để trống)", command=lambda: self._set(tb, "", None))
+        bb = self.tv.bbox(tb, "Số biên nhận") or (0, 0, 0, 0)
+        try:
+            menu.tk_popup(self.tv.winfo_rootx() + bb[0], self.tv.winfo_rooty() + bb[1] + bb[3])
+        finally:
+            menu.grab_release()
+
+    def _set(self, tb: str, sbn: str, row):
+        if sbn:
+            self.pick[tb], self.rowof[tb] = sbn, row
+        else:
+            self.pick.pop(tb, None)
+            self.rowof.pop(tb, None)
+        self._paint()
+
+    def _manual(self, tb: str):
+        v = simpledialog.askstring("Số biên nhận", f"Số biên nhận của TB {tb} (15 chữ số, xem trên VBDLIS):",
+                                   initialvalue=self.pick.get(tb, ""), parent=self)
+        if v is None:
+            return
+        v = re.sub(r"\s+", "", v)
+        if v and not P.sbn_hop_le(v):
+            messagebox.showerror("Số biên nhận", f"«{v}» không đúng dạng số biên nhận (15 chữ số).", parent=self)
+            return
+        self._set(tb, v, None)
+
+    def _ok(self):
+        new = {tb: v for tb, v in self.pick.items() if v}
+        final = dict(self.have)
+        final.update(new)
+        seen: dict[str, str] = {}
+        for tb, v in final.items():
+            if v in seen and (tb in new or seen[v] in new):    # trùng sẵn có từ trước (không do lần dò này) thì bỏ qua
+                messagebox.showerror("Trùng số", f"TB {seen[v]} và TB {tb} cùng mang số {v}. Sửa lại trước khi ghi.",
+                                     parent=self)
+                return
+            seen[v] = tb
+        pick = {tb: v for tb, v in self.pick.items() if v and v != self.have.get(tb)}
+        if not pick:
+            messagebox.showinfo("Dò số biên nhận", "Không có số mới cần ghi.", parent=self)
+            return
+        over = [tb for tb in pick if self.have.get(tb)]
+        if not messagebox.askyesno("Ghi số biên nhận", (
+                f"Ghi {len(pick)} số biên nhận vào tiến độ app"
+                + (" và file dữ liệu" if self.v_file.get() else "") + "?"
+                + (f"\n\n{len(over)} TB đang có số khác sẽ bị thay: {', '.join(over[:10])}" if over else "")),
+                parent=self):
+            return
+        if not self.app.apply_sbn(pick, self.v_file.get()):
+            messagebox.showerror("Dò số biên nhận", "Chưa ghi được: app đang chạy hoặc chưa nạp dữ liệu. "
+                                 "Dừng chạy rồi bấm Ghi lại.", parent=self)
+            return
+        self.destroy()
+
+
+class ChromeProfileDialog(tk.Toplevel):
+    """Chọn 1 hồ sơ Chrome thường (vd «VBDLIS 2») và luồng nhận. result = (thư mục, tên, luồng) hoặc None."""
+
+    def __init__(self, master, profiles: list[tuple[str, str, str]], n: int, workers: int):
+        super().__init__(master, bg=BG)
+        self.result = None
+        self.profiles = profiles
+        self.title("Dùng hồ sơ Chrome có sẵn cho 1 luồng")
+        self.transient(master)
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, wraplength=px(620), foreground=MUTED, text=(
+            "Chép hồ sơ Chrome bạn đang dùng (cookie, trang đã mở…) sang hồ sơ riêng của 1 luồng. Bản gốc chỉ được đọc, "
+            "không sửa. Phải ĐÓNG HẾT cửa sổ Chrome thường trước khi chép. Mật khẩu đã lưu không được chép.")).pack(anchor="w")
+        frame, self.tv = _tree(body, [("Thư mục", 110), ("Tên hồ sơ", 200), ("Tài khoản Google", 260)], height=10)
+        frame.pack(fill="both", expand=True, pady=8)
+        for i, (d, name, user) in enumerate(profiles):
+            self.tv.insert("", "end", iid=str(i), values=(d, name, user))
+        if profiles:
+            self.tv.selection_set("0")
+            self.tv.focus("0")
+        self.tv.bind("<Double-1>", lambda e: self._ok())
+        row = ttk.Frame(body)
+        row.pack(fill="x")
+        ttk.Label(row, text="Chép vào luồng:").pack(side="left")
+        self.v_n = tk.IntVar(value=max(1, min(n, workers)))
+        ttk.Spinbox(row, from_=1, to=max(1, workers), width=5, textvariable=self.v_n).pack(side="left", padx=6)
+        ttk.Button(row, text="Huỷ", command=self.destroy).pack(side="right")
+        ttk.Button(row, text="✓ Chép", command=self._ok).pack(side="right", padx=6)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+        self.wait_window(self)
+
+    def _ok(self):
+        sel = self.tv.selection()
+        try:
+            n = int(self.v_n.get())
+        except (tk.TclError, ValueError):
+            return
+        if not sel or n < 1:
+            return
+        d, name, _user = self.profiles[int(sel[0])]
+        self.result = (d, name, n)
+        self.destroy()
+
+
+class DataEditor(tk.Toplevel):
+    """Cửa sổ Thêm / Sửa / Xoá dữ liệu của file đang nạp; Lưu = ghi lại chính file (có sao lưu) rồi kiểm tra lại."""
+
+    def __init__(self, app: "App", path: str, only_tb: str = ""):
+        t = excel_io.read_table(path)               # ValueError → nơi gọi báo (đọc trước để lỗi không để lại cửa sổ trống)
+        super().__init__(app, bg=BG)
+        self.app, self.dirty, self.t = app, False, t
+        self.title("Sửa dữ liệu – " + os.path.basename(path))
+        self.geometry("1180x620")
+        self.minsize(820, 420)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.bind("<Escape>", lambda e: self._close())
+
+        top = ttk.Frame(self, padding=(10, 8, 10, 4))
+        top.pack(fill="x")
+        kind = ("dạng dọc – mỗi dòng là Người nộp / Chủ N / Thửa N" if self.t.long
+                else "mỗi TB một dòng (dòng để trống TB = dòng nối tiếp của TB trên)")
+        ttk.Label(top, text=f"{_short(path, 60)}   ·   {kind}", foreground=MUTED).pack(side="left")
+        self.v_q = tk.StringVar(value=only_tb)
+        e = ttk.Entry(top, textvariable=self.v_q, width=18)
+        e.pack(side="right", padx=(4, 0))
+        ttk.Label(top, text="Lọc TB / chữ:").pack(side="right")
+        e.bind("<Escape>", lambda ev: (self.v_q.set(""), "break")[1])
+        self.v_q.trace_add("write", lambda *a: self._fill())
+
+        bar = ttk.Frame(self, padding=(10, 0, 10, 6))
+        bar.pack(fill="x")
+        self.ctrls = []
+        for text, cmd, tip in (
+                ("➕ Thêm TB mới", self._add_tb, "Thêm khung 1 TB mới (Người nộp, Chủ 1, Thửa 1) rồi sửa từng dòng"),
+                ("➕ Thêm dòng", self._add_row, "Thêm 1 dòng vào TB đang chọn (Chủ / Thửa tiếp theo)"),
+                ("✎ Sửa dòng", self._edit_row, "Sửa dòng đang chọn (hoặc nháy đúp vào dòng)"),
+                ("🗑 Xoá dòng", self._del_rows, "Xoá các dòng đang chọn (giữ Ctrl/Shift để chọn nhiều)"),
+                ("🗑 Xoá cả TB", self._del_tb, "Xoá mọi dòng của TB đang chọn"),
+                ("📥 Nạp thêm CSV / Excel…", self._import, "Thêm các dòng của file CSV/Excel khác vào cuối file này")):
+            b = ttk.Button(bar, text=text, command=cmd)
+            b.pack(side="left", padx=(0, 4))
+            _Tip.set(b, tip)
+            self.ctrls.append(b)
+        self.b_save = ttk.Button(bar, text="💾 Lưu & kiểm tra lại", style="Run.TButton", command=self._save)
+        self.b_save.pack(side="right")
+        _Tip.set(self.b_save, "Ghi vào chính file (bản cũ được sao lưu trong thư mục dữ liệu app\\sao-luu) "
+                              "rồi nạp lại để kiểm tra")
+        self.l_info = ttk.Label(bar, text="", foreground=MUTED)
+        self.l_info.pack(side="right", padx=8)
+
+        f = ttk.Frame(self, padding=(10, 0, 10, 10))
+        f.pack(fill="both", expand=True)
+        cols = ["#"] + [f"c{i}" for i in range(len(self.t.header))]
+        tv = self.tv = ttk.Treeview(f, columns=cols, show="headings", selectmode="extended")
+        tv.heading("#", text="Hàng", anchor="w")
+        tv.column("#", width=px(56), stretch=False)
+        wide = {"chu": 260, "thua": 200, "dia_chi": 220, "ho_ten": 170, "file": 200, "ghi_chu": 140}
+        key_of = {v - 1: k for k, v in self.t.cols.items()}
+        for i, name in enumerate(self.t.header):
+            tv.heading(f"c{i}", text=name, anchor="w")
+            tv.column(f"c{i}", width=px(wide.get(key_of.get(i, ""), 90)), stretch=False, anchor="w")
+        sy = ttk.Scrollbar(f, orient="vertical", command=tv.yview)
+        sx = ttk.Scrollbar(f, orient="horizontal", command=tv.xview)
+        tv.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        tv.grid(row=0, column=0, sticky="nsew")
+        sy.grid(row=0, column=1, sticky="ns")
+        sx.grid(row=1, column=0, sticky="ew")
+        f.rowconfigure(0, weight=1)
+        f.columnconfigure(0, weight=1)
+        tv.tag_configure("new", background=SOFT[GREEN])
+        tv.tag_configure("edit", background=SOFT[AMBER])
+        tv.tag_configure("first", font=(F, 9, "bold"))
+        tv.bind("<Double-1>", lambda e: self._edit_row() if tv.identify_row(e.y) else None)
+        tv.bind("<Delete>", lambda e: self._del_rows())
+        tv.bind("<Return>", lambda e: self._edit_row())
+        self._fill()
+
+    # ---- hiển thị
+    def _fill(self, keep: list[int] | None = None):
+        tv, t = self.tv, self.t
+        sel = keep if keep is not None else self._sel()
+        tv.delete(*tv.get_children())
+        q = P.norm(self.v_q.get())
+        prev_tb = None
+        for i, r in enumerate(t.rows):
+            tb = t.tb_of(i)
+            if q and not (q == P.norm(tb) or q in P.norm(" ".join(r))):
+                continue
+            tags = ["new"] if t.src[i] == 0 else (["edit"] if t.changed(i) else [])
+            if tb != prev_tb:
+                tags.append("first")
+            prev_tb = tb
+            tv.insert("", "end", iid=str(i), values=[t.src[i] or "mới"] + [c.replace("\n", " ⏎ ") for c in r],
+                      tags=tags)
+        for i in sel:
+            if tv.exists(str(i)):
+                tv.selection_add(str(i))
+                tv.see(str(i))
+        n_new = sum(1 for s in t.src if s == 0)
+        n_edit = sum(1 for i in range(len(t.rows)) if t.src[i] and t.changed(i))
+        self.l_info.configure(text=f"{len(t.tbs())} TB · {len(t.rows)} dòng"
+                                   + (f" · {n_new} mới · {n_edit} sửa – chưa lưu" if self.dirty else ""))
+        self.title(("● " if self.dirty else "") + "Sửa dữ liệu – " + os.path.basename(t.path))
+
+    def _sel(self) -> list[int]:
+        return sorted(int(x) for x in self.tv.selection())
+
+    def _changed(self, keep: list[int] | None = None):
+        self.dirty = True
+        self._fill(keep)
+
+    def _warn_ran(self, tbs) -> bool:
+        """TB đã chạy trên VBDLIS: sửa/xoá ở đây không đổi gì trên VBDLIS → hỏi lại."""
+        ran = []
+        for tb in tbs:
+            h = self.app._hoso(tb)
+            if h and (h.so_bien_nhan or (h.status or ST_CHUA) not in (ST_CHUA, ST_CHO)):
+                ran.append(tb)
+        if not ran:
+            return True
+        return messagebox.askyesno(
+            "TB đã chạy", f"TB {', '.join(ran[:8])} đã chạy/có Số biên nhận trên VBDLIS.\n"
+                          "Sửa hay xoá ở đây KHÔNG sửa hồ sơ trên VBDLIS. Vẫn làm?", parent=self)
+
+    # ---- thao tác
+    def _add_tb(self):
+        tbs = self.t.tbs()
+        nums = [int(x) for x in tbs if x.isdigit()]
+        tb = simpledialog.askstring("Thêm TB mới", "Số TB mới:", parent=self,
+                                    initialvalue=str(max(nums) + 1) if nums else "")
+        tb = P.clean_tb(tb or "")
+        if not tb:
+            return
+        if tb in tbs:
+            messagebox.showwarning("Trùng TB", f"TB {tb} đã có trong file – chọn TB đó rồi bấm «Thêm dòng».", parent=self)
+            return
+        dc = ""
+        sel = self._sel()
+        if sel:
+            dc = self.t.get(self.t.rows[sel[0]], "dia_chi")
+        new = self.t.new_tb_rows(tb, dc)
+        k = 1 if self.t.long and len(new) > 1 else 0   # dạng dọc: sửa ngay dòng Chủ 1
+        r = RowDialog(self, self.t, new[k], f"Thêm TB mới – TB {tb}").result
+        if r is None:                    # bấm Huỷ → không thêm gì
+            return
+        new[k] = r
+        start = len(self.t.rows)
+        self.t.rows.extend(new)
+        self.t.src.extend([0] * len(new))
+        self.v_q.set("")
+        self._changed([start + k])
+
+    def _add_row(self):
+        t, sel = self.t, self._sel()
+        if not sel:
+            if not t.rows:
+                return self._add_tb()
+            messagebox.showinfo("Thêm dòng", "Chọn 1 dòng của TB cần thêm (hoặc bấm «Thêm TB mới»).", parent=self)
+            return
+        tb = t.tb_of(sel[-1])
+        base = t.rows[sel[-1]]
+        row = t.blank()
+        for key in ("tb", "dia_chi"):
+            i = t.col(key)
+            if i is not None:
+                row[i] = t.get(base, key)
+        if t.long and t.col("dong") is not None:
+            cur = P.norm(t.get(base, "dong"))
+            row[t.col("dong")] = t.next_dong(tb, "Thửa" if cur.startswith("thua") else "Chủ")
+        r = RowDialog(self, t, row, f"Thêm dòng – TB {tb}").result
+        if r is None:
+            return
+        pos = (t.rows_of_tb(tb) or [sel[-1]])[-1] + 1
+        t.rows.insert(pos, r)
+        t.src.insert(pos, 0)
+        self.v_q.set("")                 # bỏ lọc để thấy dòng vừa thêm
+        self._changed([pos])
+
+    def _edit_row(self):
+        sel = self._sel()
+        if not sel:
+            return
+        i = sel[0]
+        if not self._warn_ran([self.t.tb_of(i)]):
+            return
+        r = RowDialog(self, self.t, self.t.rows[i], f"Sửa dòng – TB {self.t.tb_of(i)}"
+                                                     + (f" (hàng {self.t.src[i]})" if self.t.src[i] else "")).result
+        if r is not None and r != self.t.rows[i]:
+            self.t.rows[i] = r
+            self._changed([i])
+
+    def _drop(self, idx: list[int]):
+        for i in sorted(idx, reverse=True):
+            del self.t.rows[i]
+            del self.t.src[i]
+        self._changed([])
+
+    def _del_rows(self):
+        sel = self._sel()
+        if not sel:
+            return
+        tbs = {self.t.tb_of(i) for i in sel}
+        if not self._warn_ran(tbs):
+            return
+        if messagebox.askyesno("Xoá dòng", f"Xoá {len(sel)} dòng đang chọn (TB {', '.join(sorted(tbs))[:80]})?\n"
+                                           "Chỉ ghi vào file khi bấm Lưu.", parent=self):
+            self._drop(sel)
+
+    def _del_tb(self):
+        sel = self._sel()
+        if not sel:
+            return
+        tbs = sorted({self.t.tb_of(i) for i in sel} - {""})
+        if not tbs or not self._warn_ran(tbs):
+            return
+        idx = sorted({j for tb in tbs for j in self.t.rows_of_tb(tb)})
+        if messagebox.askyesno("Xoá TB", f"Xoá TB {', '.join(tbs)} ({len(idx)} dòng)?\nChỉ ghi vào file khi bấm Lưu.",
+                               parent=self):
+            self._drop(idx)
+
+    def _import(self):
+        p = filedialog.askopenfilename(parent=self, title="Chọn file CSV / Excel để nạp thêm",
+                                       filetypes=[("CSV / Excel", "*.csv *.xlsx *.xlsm"), ("Tất cả", "*.*")])
+        if not p:
+            return
+        if os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(self.t.path)):
+            messagebox.showwarning("Nạp thêm", "Đây chính là file đang sửa.", parent=self)
+            return
+        try:
+            plan = excel_io.prepare_import(self.t, p)
+        except ValueError as e:
+            messagebox.showerror("Nạp thêm", str(e), parent=self)
+            return
+        if not plan["rows"]:
+            messagebox.showinfo("Nạp thêm", "File không có dòng dữ liệu nào.", parent=self)
+            return
+        msg = f"Thêm {len(plan['rows'])} dòng của {len(plan['tbs'])} TB từ {os.path.basename(p)}."
+        if plan["dup_tbs"]:
+            msg += (f"\n\n⚠ TB đã có sẵn: {', '.join(plan['dup_tbs'][:12])}"
+                    + (" – các dòng sẽ GỘP vào TB đó (thêm chủ/thửa)." if self.t.long else " – sẽ bị báo trùng TB."))
+        if plan["skipped_cols"]:
+            msg += f"\n\nBỏ qua cột không có trong file đang sửa: {', '.join(plan['skipped_cols'][:12])}"
+        if not messagebox.askyesno("Nạp thêm", msg + "\n\nTiếp tục?", parent=self):
+            return
+        start = len(self.t.rows)
+        self.t.rows.extend(plan["rows"])
+        self.t.src.extend([0] * len(plan["rows"]))
+        self.v_q.set("")
+        self._changed(list(range(start, len(self.t.rows))))
+
+    def _save(self) -> bool:
+        if self.app._running():
+            messagebox.showwarning("Đang chạy", "Dừng chạy trước khi lưu dữ liệu.", parent=self)
+            return False
+        if not self.dirty:
+            return True
+        try:
+            bak = excel_io.write_table(self.t)
+        except (ValueError, OSError) as e:
+            messagebox.showerror("Không lưu được", str(e), parent=self)
+            return False
+        self.dirty = False
+        self.app.log_line("ℹ", f"Đã lưu dữ liệu vào {os.path.basename(self.t.path)} (bản cũ: {bak})")
+        if not self.app.ds or os.path.normcase(self.app.ds.path) == os.path.normcase(self.t.path):
+            self.app.load_file(self.t.path)
+        self._fill()
+        return True
+
+    def _close(self):
+        if self.dirty:
+            a = messagebox.askyesnocancel("Chưa lưu", "Lưu các thay đổi vào file trước khi đóng?", parent=self)
+            if a is None or (a and not self._save()):
+                return
+        self.app.editor = None
+        self.destroy()
+
+
 # ====================================================================== cửa sổ chính
 
 LEVEL_NAME = {BLOCK: "⛔ Lỗi cứng", FIX: "🔧 Chuẩn hóa", WARN: "⚠ Cảnh báo"}
 LEVEL_ORDER = {BLOCK: 0, WARN: 1, FIX: 2}
-ROW_TAG = {"xong": "ok", "do": "mid", "loi": "err", "kiemtay": "manual", "dang": "running"}
-ROW_BG = {"ok": "#E8F5E9", "mid": "#FFFDE7", "err": "#FFEBEE", "manual": "#FFF3E0", "running": "#E3F2FD"}
-CHIPS = [("all", "Tất cả"), ("chua", "Chưa chạy"), ("do", "Dở dang"), ("kiemtay", "Cần kiểm tra tay"),
-         ("excel", "Lỗi Excel"), ("chay", "Lỗi lúc chạy")]
+ROW_TAG = {"xong": "ok", "do": "mid", "loi": "err", "kiemtay": "manual", "dang": "running", "hoan": "paused"}
+ROW_BG = {"ok": "#E8F5E9", "mid": "#FFFDE7", "err": "#FFEBEE", "manual": "#FFF3E0", "running": "#E3F2FD",
+          "paused": "#ECEFF1"}
+CHIPS = [("all", "Tất cả"), ("chua", "Chưa chạy"), ("do", "Dở dang"), ("xong", "✓ Xong"), ("hoan", "⏸ Hoãn"),
+         ("kiemtay", "Cần kiểm tra tay"), ("excel", "Lỗi Excel"), ("chay", "Lỗi lúc chạy")]
 CHIP_HINT = {"chua": "Chưa chạy lần nào (không tính TB lỗi Excel)",
+             "xong": "Đã trả kết quả – app không chạy nữa",
+             "hoan": "Bạn đặt ⏸ Tạm hoãn – app không chạy tới khi đổi trạng thái",
              "do": "Đã nhập một phần (○ tiếp nhận / ◐ chuyển LĐ / ◇ chạy thử) – lượt sau làm tiếp",
              "kiemtay": "Đã bấm nút không hoàn tác được mà chưa thấy xác nhận – kiểm tra tay trên VBDLIS",
              "excel": "Sai/thiếu dữ liệu Excel – app bỏ qua, không nhập",
@@ -3888,6 +7986,15 @@ def _strip_tb(text: str) -> str:
     return _TB_PREFIX.sub("", text or "")
 
 
+# Ô «Trạng thái» của TB (như tiện ích): app tự ghi khi chạy, người dùng sửa khi đã làm tay trên VBDLIS
+STATUS_OPTS = [("chua", "○ Chưa làm"), ("tn", "○ Đã tiếp nhận (còn Nhập đơn)"),
+               ("ld", "◐ Đã chuyển LĐ (còn 5 tác vụ)"), ("xong", "✓ Xong (đã trả kết quả)"),
+               ("hoan", "⏸ Tạm hoãn"), ("redo", "↺ Làm lại từ Tiếp nhận (xoá lịch sử)")]
+KEY_LEVEL = {"chua": 0, "tn": 1, "ld": 2, "xong": 3}
+LEVEL_KEY = {v: k for k, v in KEY_LEVEL.items()}
+LEVEL_DONE = {0: "", 1: ST_TIEPNHAN, 2: ST_CHUYENLD, 3: ST_XONG}
+
+
 def _chip_ok(key: str, h: HoSo) -> bool:
     b = bucket(h)
     st = h.status or ST_CHUA
@@ -3895,8 +8002,8 @@ def _chip_ok(key: str, h: HoSo) -> bool:
         return b == "chua" and not h.blocked
     if key == "do":
         return b == "do"
-    if key == "kiemtay":
-        return b == "kiemtay"
+    if key in ("kiemtay", "xong", "hoan"):
+        return b == key
     if key == "excel":
         return h.blocked
     if key == "chay":
@@ -3923,6 +8030,7 @@ class App(tk.Tk):
         self.ds: Dataset | None = None
         self.store: StateStore | None = None
         self.engine: Engine | None = None
+        self.editor: DataEditor | None = None
         self.sessions: dict[int, tuple[str, str]] = {}   # n → (trạng thái, mô tả)
         self.workers_state: dict[int, tuple[str, str, str]] = {}   # n → (trạng thái, TB, ghi chú)
         self.hidden: dict[int, bool] = {}                # n → đã ẩn cửa sổ Chrome (theo lệnh của app)
@@ -4062,6 +8170,10 @@ class App(tk.Tk):
         f.add_command(label="Chọn thư mục TB (file ký số)…", command=self._pick_dir)
         f.add_command(label="Kiểm tra / Nạp lại", command=self._reload)
         f.add_separator()
+        f.add_command(label="Sửa dữ liệu (thêm / sửa / xoá, nạp thêm CSV)…", accelerator="Ctrl+E",
+                      command=self.open_editor)
+        f.add_command(label="Tạo file dữ liệu mới (Excel / CSV)…", command=self._new_data_file)
+        f.add_separator()
         f.add_command(label="Tạo file Excel mẫu (dữ liệu giả)…", command=self._make_sample)
         f.add_command(label="Mở thư mục dữ liệu app", command=lambda: os.startfile(config.data_dir()))
         f.add_command(label="Mở file nhật ký", command=lambda: os.startfile(self.logfile))
@@ -4074,6 +8186,13 @@ class App(tk.Tk):
         r.add_command(label="Chạy", accelerator="F5", command=self._run_click)
         r.add_command(label="Tạm dừng / Chạy tiếp", command=self._pause)
         r.add_command(label="Dừng an toàn", command=self._stop)
+        r.add_command(label="Chạy ở màn hình đang mở trên Chrome (chạy lẻ 1 bước)…", command=self.run_here_ui)
+        r.add_separator()
+        r.add_command(label="Dò số biên nhận trên VBDLIS (chỉ đọc)…", command=self.find_sbn_ui)
+        sm = tk.Menu(r, tearoff=0)
+        for key, label in STATUS_OPTS:
+            sm.add_command(label=label, command=lambda k=key: self.set_status(self._tbs_for_status(), k))
+        r.add_cascade(label="Đặt trạng thái (TB đã tick, hoặc TB đang chọn)", menu=sm)
         m.add_cascade(label="Chạy", menu=r)
         v = tk.Menu(m, tearoff=0)
         v.add_command(label="Nhật ký chạy", command=self._open_log)
@@ -4084,6 +8203,7 @@ class App(tk.Tk):
         m.add_cascade(label="Xem", menu=v)
         self.configure(menu=m)
         self.bind_all("<Control-o>", lambda e: self._load())
+        self.bind_all("<Control-e>", lambda e: self.open_editor())
         self.bind_all("<F5>", lambda e: self._run_click())
 
     # ---- tầng trên: tab dữ liệu + thanh bên
@@ -4091,6 +8211,7 @@ class App(tk.Tk):
         self.side_ctrls: list = []
         self._worker_ctrls: list = []
         self.v_workers = tk.StringVar(value=str(self.settings.workers))
+        self.v_chi_luong = tk.StringVar(value=self.settings.chi_luong)
         self.v_login_mode = tk.StringVar(value=self.settings.login_mode)
         self.v_profiles_show = tk.StringVar(value=config.profiles_root(self.settings))
         self.v_dir = tk.StringVar(value=self.settings.scan_dir or "")
@@ -4360,7 +8481,11 @@ class App(tk.Tk):
         self.b_prof_default = ttk.Button(pbar, text="Mặc định", command=self._reset_profiles_dir_default)
         self.b_prof_default.pack(side="left", padx=(0, 4))
         ttk.Button(pbar, text="Mở thư mục", command=lambda: self.open_profiles_dir()).pack(side="left")
+        b_imp = ttk.Button(pbar, text="Dùng hồ sơ Chrome có sẵn…", command=self.import_profile_ui)
+        b_imp.pack(side="left", padx=(4, 0))
+        _Tip.set(b_imp, "Chép 1 hồ sơ Chrome bạn đang dùng (vd «VBDLIS 2») sang hồ sơ của 1 luồng – chỉ đọc bản gốc")
         self._worker_ctrls.append(b_pdir)
+        self._worker_ctrls.append(b_imp)
         _Tip.set(b_pdir, "Đổi thư mục lưu dữ liệu phiên Chrome (profiles) sang vị trí khác")
         _Tip.set(self.b_prof_default, f"Quay về thư mục mặc định: {os.path.join(config.data_dir(), 'profiles')}")
 
@@ -4470,48 +8595,69 @@ class App(tk.Tk):
         _Tip.set(b1, "Tạo file Excel mẫu (dữ liệu giả) đúng các cột app đọc")
         _Tip.set(self.b_exp_iss, "Xuất toàn bộ lỗi / cảnh báo kiểm tra dữ liệu ra file …_loi_<giờ>.xlsx để sửa Excel")
 
-        # Chạy
+        # Hồ sơ đang chọn – trạng thái từng TB như tiện ích (app tự xác định công đoạn theo trạng thái này)
+        box = self._side_box(p, "Hồ sơ đang chọn")
+        nav = ttk.Frame(box)
+        nav.pack(fill="x")
+        b_prev = ttk.Button(nav, text="‹", width=3, command=lambda: self.move_selection(-1))
+        b_prev.pack(side="left")
+        b_nx = ttk.Button(nav, text="›", width=3, command=lambda: self.move_selection(1))
+        b_nx.pack(side="right")
+        _Tip.set(b_prev, "TB trước trong bảng")
+        _Tip.set(b_nx, "TB sau trong bảng")
+        self.l_tb_cur = ttk.Label(nav, text="(chọn 1 dòng trong bảng)", anchor="center")
+        self.l_tb_cur.pack(side="left", fill="x", expand=True, padx=4)
+        self.v_tb_status = tk.StringVar()
+        self.cb_tb_status = ttk.Combobox(box, textvariable=self.v_tb_status, state="disabled", width=12,
+                                         values=[label for _, label in STATUS_OPTS])
+        self.cb_tb_status.pack(fill="x", pady=(4, 0))
+        self.cb_tb_status.bind("<<ComboboxSelected>>", self._tb_status_picked)
+        _Tip.set(self.cb_tb_status, "App tự ghi: ○ khi tiếp nhận, ◐ khi đã chuyển Lãnh đạo, ✓ khi trả kết quả xong. "
+                                    "Đã làm tay trên VBDLIS hoặc app ghi sai thì sửa ở đây – lượt chạy sau app tự làm "
+                                    "tiếp đúng công đoạn còn lại. Nhiều TB: tick rồi chuột phải ▸ Đặt trạng thái.")
+        self.l_tb_next = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_tb_next.pack(fill="x", pady=(2, 0))
+        b_todo, b_det = self._two_buttons(box, ("→ TB chưa xong", self._goto_todo), ("Chi tiết…", self._open_detail))
+        _Tip.set(b_todo, "Nhảy tới TB kế tiếp còn việc (chưa chạy / dở dang) trong bảng đang lọc")
+
+        # Chạy – không còn ô chọn giai đoạn: app tự xác định công đoạn theo trạng thái từng TB
         box = self._side_box(p, "Chạy")
         s = self.settings
-        self.side_bv = {k: tk.BooleanVar(value=getattr(s, k)) for k in ("stage_a", "stage_b", "dry_run", "hide_chrome")}
-        self.v_stage_c = tk.BooleanVar(value=bool(s.scan_dir))
-
-        def cb(text, var, cmd):
-            w = ttk.Checkbutton(box, text=text, variable=var, command=cmd)
-            w.pack(anchor="w", pady=1)
-            self.side_ctrls.append(w)
-            return w
-        cb("Giai đoạn A: Tiếp nhận", self.side_bv["stage_a"], self._side_changed)
-        cb("Giai đoạn B: Nhập đơn → Lãnh đạo", self.side_bv["stage_b"], self._side_changed)
-        c = cb("Giai đoạn C: Hoàn tất (cần thư mục quét)", self.v_stage_c, self._toggle_c)
-        _Tip.set(c, "Lưu kho hồ sơ quét → Kết ISO → Trả hồ sơ. Bật = chọn thư mục quét, tắt = bỏ thư mục.")
-        dr = ttk.Frame(box)
-        dr.pack(fill="x", padx=(px(20), 0))
-        b_dir = ttk.Button(dr, text="Chọn…", style="Chip.TButton", command=self._pick_dir)
-        b_dir.pack(side="right", anchor="n")
-        self.side_ctrls.append(b_dir)
-        _Tip.set(b_dir, "Chọn / đổi thư mục hồ sơ quét")
-        self.l_dir_hint = ttk.Label(dr, textvariable=self.v_dir_hint, wraplength=px(172), justify="left")
-        self.l_dir_hint.pack(side="left", fill="x", expand=True)
-        self._dir_hint_labels.append(self.l_dir_hint)
-        ttk.Separator(box).pack(fill="x", pady=4)
-        iso = ttk.Checkbutton(box, text="Tự Kết ISO (mặc định tắt)", variable=tk.BooleanVar(value=False))
-        iso.state(["disabled"])
-        iso.pack(anchor="w", pady=1)
-        _Tip.set(iso, "Chưa hỗ trợ trong bản này – bước Kết ISO luôn dừng ở mốc ⚠ để người làm tự kiểm.")
-        cb("Chạy thử (dừng trước nút ⚠)", self.side_bv["dry_run"], self._side_changed)
-        cb("Chạy ẩn (đưa cửa sổ ra ngoài)", self.side_bv["hide_chrome"], self._side_changed)
+        self.side_bv = {k: tk.BooleanVar(value=getattr(s, k)) for k in ("dry_run", "hide_chrome")}
+        self.v_stage_c = tk.BooleanVar(value=bool(s.scan_dir))   # 5 tác vụ bật khi đã gán thư mục TB (chỉ để hiện)
+        ck = ttk.Frame(box)
+        ck.pack(fill="x")
+        w_dry = ttk.Checkbutton(ck, text="Chạy thử", variable=self.side_bv["dry_run"], command=self._side_changed)
+        w_dry.pack(side="left")
+        w_hide = ttk.Checkbutton(ck, text="Chạy ẩn", variable=self.side_bv["hide_chrome"], command=self._side_changed)
+        w_hide.pack(side="left", padx=(12, 0))
+        _Tip.set(w_dry, "Dừng ngay trước nút ⚠ đầu tiên (Lưu / Thực thi) – không bấm thật")
+        _Tip.set(w_hide, "Đưa cửa sổ Chrome ra ngoài màn hình khi chạy")
+        self.side_ctrls += [w_dry, w_hide]
         wr = ttk.Frame(box)
         wr.pack(fill="x", pady=(4, 0))
-        ttk.Label(wr, text=f"Số luồng (1–{config.MAX_WORKERS}):").pack(side="left")
-        sp = ttk.Spinbox(wr, from_=1, to=config.MAX_WORKERS, width=5, textvariable=self.v_workers,
+        ttk.Label(wr, text="Số luồng").pack(side="left")
+        sp = ttk.Spinbox(wr, from_=1, to=config.MAX_WORKERS, width=4, textvariable=self.v_workers,
                          command=self._side_changed)
-        sp.pack(side="right")
+        sp.pack(side="left", padx=(4, 0))
         sp.bind("<Return>", lambda e: self._side_changed())
         sp.bind("<FocusOut>", lambda e: self._side_changed())
         self.side_ctrls.append(sp)
+        cl = wr
+        en = ttk.Entry(cl, width=8, textvariable=self.v_chi_luong)
+        en.pack(side="right")
+        ttk.Label(cl, text="Chỉ luồng").pack(side="right", padx=(0, 4))
+        en.bind("<Return>", lambda e: self._side_changed())
+        en.bind("<FocusOut>", lambda e: self._side_changed())
+        self.side_ctrls.append(en)
+        _Tip.set(en, "Ghi số luồng sẽ chạy, vd 2 (chỉ L2), 2,3 hoặc 2-4. Để trống = chạy mọi luồng từ L1 tới Số luồng.")
         _Tip.set(sp, f"Tối đa {config.MAX_WORKERS} luồng. Mỗi luồng = 1 Chrome riêng (khoảng 300–500 MB RAM), "
                      "đăng nhập một lần cho từng luồng – dùng «Tự đăng nhập tất cả» để điền hộ hàng loạt.")
+        self.l_auto = ttk.Label(box, text="", foreground=MUTED, wraplength=px(262), justify="left")
+        self.l_auto.pack(fill="x", pady=(4, 0))
+        _Tip.set(self.l_auto, "Không còn ô chọn giai đoạn: mỗi TB chạy tiếp đúng phần còn lại theo trạng thái "
+                              "(○ chưa làm → Tiếp nhận + Nhập đơn → chuyển LĐ; ◐ → 5 tác vụ → Trả kết quả). "
+                              "Vừa chuyển LĐ thì dừng ở ◐ chờ ký, lượt sau làm 5 tác vụ.")
 
         # Điều khiển
         box = self._side_box(self.side_fixed, "Điều khiển")
@@ -4526,9 +8672,10 @@ class App(tk.Tk):
 
         # Xuất kết quả
         box = self._side_box(p, "Xuất kết quả")
-        self.b_export = ttk.Button(box, text="Xuất file …_ketqua.xlsx", command=self._export)
-        self.b_export.pack(fill="x")
-        ttk.Button(box, text="Mở thư mục ảnh lỗi", command=self._open_shots).pack(fill="x", pady=(4, 0))
+        self.b_export, b_shot = self._two_buttons(box, ("Xuất …_ketqua", self._export), ("Ảnh lỗi", self._open_shots))
+        self.b_export.master.pack_configure(pady=0)
+        _Tip.set(self.b_export, "Xuất file …_ketqua.xlsx (trạng thái, số biên nhận, lỗi từng TB)")
+        _Tip.set(b_shot, "Mở thư mục ảnh chụp lỗi")
 
     def _build_session_labels(self):
         for w in self.sess_box.winfo_children():
@@ -4630,6 +8777,9 @@ class App(tk.Tk):
         self.b_collapse.pack(side="right", padx=(0, 8))
         self.b_retry = ttk.Button(bar, text="Lỗi K-* (0)", command=self._retry_k)
         self.b_retry.pack(side="right", padx=(0, 4))
+        b_edit = ttk.Button(bar, text="✎ Sửa dữ liệu", command=self.open_editor)
+        b_edit.pack(side="right", padx=(0, 4))
+        _Tip.set(b_edit, "Thêm / sửa / xoá dòng, thêm TB mới, nạp thêm từ CSV/Excel – lưu vào chính file đang nạp (Ctrl+E)")
         _Tip.set(self.b_retry, "Chạy lại các TB lỗi kỹ thuật (K-: hết giờ chờ, mất kết nối…) – không đụng TB lỗi dữ liệu")
 
         self.banner_anchor = ttk.Frame(lf, height=0)
@@ -4821,12 +8971,17 @@ class App(tk.Tk):
             messagebox.showwarning("Đang chạy", "Dừng chạy trước khi nạp lại dữ liệu.")
             return
         s = self.settings
-        s.stage_c = bool(s.scan_dir)
+        self._auto_stages()
         ds = excel_io.load(path)
         self.scan_info = scan_dir.attach(ds, s.scan_dir) if s.scan_dir else {}
-        validator.validate(ds, stage_c=s.stage_c)
-        self.ds = ds
         self.store = StateStore(path)
+        for h in ds.hoso:  # Số biên nhận VBDLIS đã cấp ở lần chạy trước – cần có trước khi kiểm (P11, chạy lại)
+            sbn = self.store.get(h.tb).get("so_bien_nhan")
+            if sbn:
+                h.so_bien_nhan = str(sbn)
+        da_tn = {h.tb for h in ds.hoso if DONE_LEVEL.get(self.store.get(h.tb).get("done", ""), 0) >= 1}
+        validator.validate(ds, stage_c=s.stage_c, stage_a=s.stage_a, da_tiep_nhan=da_tn)
+        self.ds = ds
         for h in ds.hoso:  # khôi phục tiến độ lần chạy trước
             rec = self.store.get(h.tb)
             if self.store.pending_marks(h.tb):
@@ -4836,6 +8991,9 @@ class App(tk.Tk):
                 h.status = rec["status"]
                 h.errors = rec.get("errors", []) if rec["status"] not in DONE_LEVEL else []
             h.worker = rec.get("worker", "")
+            h.hoan = bool(rec.get("hoan"))
+            if not h.so_bien_nhan and rec.get("so_bien_nhan"):   # VBDLIS đã cấp ở lần chạy trước
+                h.so_bien_nhan = str(rec["so_bien_nhan"])
         log.info("Nạp %s: %d TB, %d lỗi cứng", os.path.basename(path), len(ds.hoso), ds.count(BLOCK))
         self.errbox.configure(state="normal")   # thông báo lỗi của file cũ không còn đúng
         self.errbox.delete("1.0", "end")
@@ -4868,6 +9026,8 @@ class App(tk.Tk):
             st = "✗ Bỏ qua (lỗi Excel)"
         elif b == "dang":
             st = "▶ đang chạy"
+        elif b == "hoan":
+            st = "⏸ Tạm hoãn" + (f" · {st}" if st not in (ST_CHUA, ST_CHO) else "")
         if h.step:
             step = h.step
         elif h.blocked and not (h.status or "").startswith("✗") and b == "loi":
@@ -4956,6 +9116,7 @@ class App(tk.Tk):
         if sel:
             self.tv.selection_remove(*sel)
         self._paint_tbchip()
+        self._paint_tbbox()
         self._fill_tab()
 
     def _on_select(self, _e=None):
@@ -4965,6 +9126,7 @@ class App(tk.Tk):
             if self.detail and self.detail.winfo_exists():
                 self.detail.show(self._hoso(self.selected_tb))
             self._paint_tbchip()
+            self._paint_tbbox()
             self._fill_tab()
 
     def _tv_click(self, e):
@@ -5002,7 +9164,8 @@ class App(tk.Tk):
         tb = self.tv.identify_row(e.y)
         if not tb:
             return
-        self.tv.selection_set(tb)
+        if tb not in self.tv.selection():
+            self.tv.selection_set(tb)
         h = self._hoso(tb)
         if h is None:
             return
@@ -5016,12 +9179,28 @@ class App(tk.Tk):
                       command=lambda: self._run(only={tb}))
         m.add_command(label="Chi tiết TB…", command=self._open_detail)
         m.add_separator()
+        m.add_command(label="✎ Sửa dữ liệu TB này…", state="disabled" if running else "normal",
+                      command=lambda: self.open_editor(tb))
+        m.add_command(label="➕ Thêm TB mới…", state="disabled" if running else "normal",
+                      command=lambda: self.open_editor(add_tb=True))
+        m.add_command(label="🗑 Xoá TB này khỏi file…", state="disabled" if running else "normal",
+                      command=lambda: self._delete_tb(tb))
+        m.add_separator()
         m.add_command(label="Đã kiểm — đánh dấu xong bước này" + (f" ({target})" if target else ""),
                       state="normal" if target and not running else "disabled",
                       command=lambda: self._mark_checked(h, target, pend))
         m.add_command(label="Cho chạy lại từ đầu giai đoạn",
                       state="normal" if h.status == ST_KIEMTAY and not running else "disabled",
                       command=lambda: self._allow_rerun(h, pend))
+        m.add_separator()
+        tgt = self._tbs_for_status() if tb in self.checked else [tb]
+        who = f"TB {tb}" if len(tgt) == 1 else f"{len(tgt)} TB đã tick"
+        sm = tk.Menu(m, tearoff=0)
+        for key, label in STATUS_OPTS:
+            sm.add_command(label=label, command=lambda k=key: self.set_status(tgt, k))
+        m.add_cascade(label=f"Đặt trạng thái – {who}", menu=sm, state="disabled" if running else "normal")
+        m.add_command(label="Dò số biên nhận trên VBDLIS (chỉ đọc)…",
+                      state="disabled" if running else "normal", command=self.find_sbn_ui)
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
@@ -5033,12 +9212,22 @@ class App(tk.Tk):
             return "", ""
         pend = self.store.pending_marks(h.tb)
         text = "; ".join(pend)
-        if "Trả hồ sơ" in text:
+        if "Trả hồ sơ" in text or "→ Trả kết quả" in text:
             return ST_XONG, text
-        if "Lãnh đạo" in text:
+        if "→ Lãnh đạo" in text:
             return ST_CHUYENLD, text
-        if "Nhập đơn" in text:
+        if "→ Chuyên viên" in text or "→ Nhập đơn" in text:
             return ST_TIEPNHAN, text
+        # 5 tác vụ (chưa Chuyển tiếp → Trả kết quả): vẫn ◐, lượt sau làm tiếp, bỏ qua tác vụ đã tích «Đã xử lý».
+        # KHÔNG ghi ✓ Xong – hồ sơ chưa chuyển Trả kết quả.
+        if any(k in text for k in QT_CODE_C):
+            return ST_CHUYENLD, text
+        if not pend:
+            rec = self.store.get(h.tb)
+            step = rec.get("step") or h.step or ""
+            errs = h.errors or rec.get("errors") or []
+            if step.startswith("Chuyển tiếp → Trả kết quả") and any(str(e).startswith("M-KETISO") for e in errs):
+                return ST_CHUYENLD, "Kết ISO (ô «Đã xử lý» chưa tự tích)"
         return "", text
 
     def _clear_kiemtay(self, h: HoSo, status: str, done: str):
@@ -5052,9 +9241,13 @@ class App(tk.Tk):
     def _mark_checked(self, h: HoSo, new: str, pend: str):
         if not new or self._running():
             return
+        extra = ""
+        if new == ST_CHUYENLD and (any(k in pend for k in QT_CODE_C) or "Kết ISO" in pend):
+            extra = ("\n\nLượt sau app làm tiếp 5 tác vụ, bỏ qua tác vụ đã tích «Đã xử lý». Tác vụ này mà chưa tích "
+                     "«Đã xử lý» trên VBDLIS thì bạn tích tay trước, nếu không app sẽ làm lại tác vụ đó.")
         if not messagebox.askyesno("Đã kiểm tay", (
                 f"TB {h.tb}: bạn đã mở VBDLIS và thấy bước «{pend}» ĐÃ thực hiện xong?\n\n"
-                f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.")):
+                f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.{extra}")):
             return
         self.store.resolve_marks(h.tb, f"đã kiểm tay → {new}")
         old = self.done_status(h.tb)
@@ -5324,8 +9517,10 @@ class App(tk.Tk):
                 elif b in ("loi", "kiemtay") and not h.blocked:
                     fail[h.worker] += 1
         cnt = collections.Counter()
+        chon = set(config.parse_luong(s.chi_luong, s.workers)[0])
         for n in range(1, s.workers + 1):
             st, tb, note = self.workers_state.get(n, ("", "", ""))
+            ngoai = s.chi_luong and n not in chon and not st
             sst, smsg = self.sessions.get(n, ("", "Chưa kiểm"))
             acc = s.tai_khoan or "—"
             if sst == "ok":
@@ -5340,13 +9535,15 @@ class App(tk.Tk):
                 state = f"⚠ {note or 'Vui lòng giải CAPTCHA'}"
             elif st == "lỗi":
                 state = f"⛔ {note}"
+            elif ngoai:
+                state = "○ Không chạy (ngoài ô Chỉ chạy luồng)"
             else:
                 state = {"xong": "✓ hết việc", "dừng": "đã dừng"}.get(st) or f"● Rảnh ({smsg})"
             hid = self.hidden.get(n)
             bad = st == "lỗi" or sst in ("err", "login", "tabs")
             cap = st == "captcha"
             running = st in ("chạy", "captcha") and bool(tb)
-            cnt["lỗi" if bad else "chạy" if running else "xong" if st == "xong" else "rảnh"] += 1
+            cnt["lỗi" if bad else "chạy" if running else "xong" if st == "xong" else "ngoài" if ngoai else "rảnh"] += 1
             cnt["ẩn"] += bool(hid)
             tb_txt = f"TB {tb}" if running else "—"
             win = "Chưa mở" if sst == "off" else {True: "Ẩn", False: "Hiện"}.get(hid, "—")
@@ -5377,7 +9574,9 @@ class App(tk.Tk):
                     tv.insert("", "end", iid=iid, values=vals, tags=tags if tv is self.tv_wl or tag != "run" else ())
         lm_txt = "Tự động" if s.login_mode == "auto" else "Thủ công"
         self.l_wsum.configure(text=(
-            f"{s.workers} luồng · Đăng nhập: {lm_txt} · ▶ đang làm {cnt['chạy']} · ● rảnh {cnt['rảnh']} · "
+            f"{s.workers} luồng"
+            + (f" (chỉ chạy L{', L'.join(map(str, sorted(chon)))})" if s.chi_luong and chon else "")
+            + f" · Đăng nhập: {lm_txt} · ▶ đang làm {cnt['chạy']} · ● rảnh {cnt['rảnh']} · "
             f"✓ hết việc {cnt['xong']} · ⛔ lỗi {cnt['lỗi']} · cửa sổ ẩn {cnt['ẩn']}/{s.workers}"
             f"   (tự cập nhật – {datetime.now():%H:%M:%S})"))
 
@@ -5415,6 +9614,8 @@ class App(tk.Tk):
         m.add_command(label=f"Xóa dữ liệu phiên (reset hồ sơ) – {who}…",
                       state="disabled" if running else "normal",
                       command=lambda: self.reset_profiles_ui(ns))
+        m.add_command(label=f"Dùng hồ sơ Chrome có sẵn cho L{n}…", state="disabled" if running else "normal",
+                      command=lambda: self.import_profile_ui(n))
         m.add_separator()
         m.add_command(label=f"Xếp lưới kín màn hình – {who}", command=lambda: self.arrange("grid", ns))
         m.add_command(label=f"Xếp lưới 3/5 bên phải – {who}", command=lambda: self.arrange("right", ns))
@@ -5493,6 +9694,8 @@ class App(tk.Tk):
         self.b_stop.configure(text="… đang dừng" if stopping else "■ Dừng an toàn")
         for w in self.side_ctrls:
             w.state(["disabled"] if running else ["!disabled"])
+        self._paint_tbbox()
+        self._paint_auto()
         for w in self._worker_ctrls:
             w.state(["disabled"] if running else ["!disabled"])
         self.b_w_plus.state(["disabled"] if running or s.workers >= config.MAX_WORKERS else ["!disabled"])
@@ -5528,6 +9731,7 @@ class App(tk.Tk):
         hs = self.ds.hoso if self.ds else []
         c = collections.Counter(bucket(h) for h in hs)
         text = (f"Tổng {len(hs)} TB · ✓ {c['xong']} · ◐ {c['do']} · ⚠ {c['kiemtay']} · ✗ {c['loi']} · Chờ {c['chua']}"
+                + (f" · ⏸ {c['hoan']}" if c["hoan"] else "")
                 + (f" · ▶ {c['dang']}" if c["dang"] or self._running() else ""))
         self.l_stat.configure(text=text)
         self.l_mode.configure(text="Chế độ: " + ("Mô phỏng" if s.mode == "demo" else "Thật (VBDLIS)") + " · "
@@ -5644,12 +9848,77 @@ class App(tk.Tk):
         ok, why = validator.can_run(self.ds)
         if ok and s.scan_dir and not os.path.isdir(s.scan_dir):
             return False, "Không thấy thư mục quét đã gán – chọn lại hoặc bấm «Bỏ»"
-        if ok and s.mode == "real":
-            return False, ("Chế độ Thật: bản này mới có Đăng nhập / Kiểm tra phiên; các bước nhập VBDLIS chưa port – "
-                           "vào tab Cài đặt chọn Mô phỏng để thử luồng chạy")
-        if ok and not (s.stage_a or s.stage_b or s.scan_dir):
-            return False, "Chưa bật giai đoạn nào – tick Giai đoạn A / B / C ở mục Chạy"
+        if ok and config.parse_luong(s.chi_luong, s.workers)[1]:
+            return False, config.parse_luong(s.chi_luong, s.workers)[1]
         return ok, why
+
+    def _confirm_real(self, only: set[str] | None) -> bool:
+        """Chạy thật (bấm nút ⚠ không hoàn tác được): hỏi lại, nói rõ bao nhiêu TB sẽ Tiếp nhận / Nhập đơn MỚI."""
+        s = self.settings
+        pending = self.store.pending_marks if self.store else (lambda tb: False)
+        hoan = (lambda tb: bool(self.store.get(tb).get("hoan"))) if self.store else (lambda tb: False)
+        hs = [h for h in (self.ds.hoso if self.ds else [])       # cùng điều kiện như Engine.eligible
+              if not h.blocked and (only is None or h.tb in only)
+              and h.status != ST_KIEMTAY and not pending(h.tb) and not hoan(h.tb)]
+        n_hoan = sum(1 for h in (self.ds.hoso if self.ds else []) if (only is None or h.tb in only) and hoan(h.tb))
+        tn, tn_tiep, nd, ht, thieu, do_sbn, cho_dir = [], [], [], [], [], [], []
+        for h in hs:                                                # mô phỏng Engine._run_tb
+            level = DONE_LEVEL.get(self.done_status(h.tb), 0)
+            if level == STAGE_LEVEL["C"] - 1 and "C" not in s.stages:
+                cho_dir.append(h.tb)
+            sbn_app = str((self.store.get(h.tb).get("so_bien_nhan") if self.store else "") or "")
+            sbn = h.so_bien_nhan or sbn_app
+            if "C" in s.stages and level == STAGE_LEVEL["C"] - 1 and not sbn:
+                do_sbn.append(h.tb)                                 # Engine._do_sbn: tự dò, không chắc thì bỏ qua
+            ran_b = False
+            for stage in s.stages:
+                idx = STAGE_LEVEL[stage]
+                if stage == "C" and ran_b:                          # Engine: CHO_LD – vừa chuyển LĐ thì dừng ở ◐
+                    break
+                if level >= idx:
+                    continue
+                if level < idx - 1:
+                    thieu.append(h.tb)
+                    break
+                ran_b = stage == "B"
+                if stage == "A":
+                    if not sbn:
+                        tn.append(h.tb)
+                    elif sbn_app and sbn == sbn_app:                # Engine: sau_luu → mở lại, Thực thi → Chuyên viên
+                        tn_tiep.append(h.tb)
+                else:
+                    (nd if stage == "B" else ht).append(h.tb)
+                level = idx
+        lines = [f"Chế độ THẬT, không chạy thử – app sẽ bấm thật các nút ⚠ trên VBDLIS (không hoàn tác được).",
+                 f"Công đoạn: tự xác định từng TB · tài khoản {s.tai_khoan or '(chưa điền)'} · "
+                 f"chuyển «Trả kết quả» cho {s.tk_chuyen_vien or '(chưa điền)'}", ""]
+        if tn:
+            lines.append(f"⚠ {len(tn)} TB sẽ TIẾP NHẬN MỚI (VBDLIS cấp số biên nhận mới): {', '.join(tn[:8])}"
+                         + (" …" if len(tn) > 8 else ""))
+        if tn_tiep:
+            lines.append(f"⚠ {len(tn_tiep)} TB đã Lưu Tiếp nhận ở lần trước: mở lại và CHUYỂN «2. Chuyên viên» "
+                         f"(Thực thi): {', '.join(tn_tiep[:8])}" + (" …" if len(tn_tiep) > 8 else ""))
+        if nd:
+            lines.append(f"⚠ {len(nd)} TB sẽ NHẬP ĐƠN và chuyển Lãnh đạo: {', '.join(nd[:8])}" + (" …" if len(nd) > 8 else ""))
+        if tn or nd:
+            lines.append("   TB nào đã làm tay trên VBDLIS thì phải đặt Trạng thái (○ Đã tiếp nhận / ◐ Đã chuyển LĐ) "
+                         "ở ô «Hồ sơ đang chọn» trước, nếu không sẽ tạo hồ sơ TRÙNG.")
+        if nd:
+            lines.append("   Nhập đơn xong → chuyển Lãnh đạo rồi dừng ở ◐ chờ ký; lượt chạy sau mới làm 5 tác vụ.")
+        if s.stage_c:
+            lines.append(f"{len(ht)} TB sẽ làm Hoàn tất (5 tác vụ) → Kết ISO → chuyển Trả kết quả.")
+        if cho_dir:
+            lines.append(f"{len(cho_dir)} TB ◐ chờ làm 5 tác vụ – chưa gán thư mục TB nên lượt này bỏ qua.")
+        if n_hoan:
+            lines.append(f"{n_hoan} TB đang ⏸ Tạm hoãn – không chạy.")
+        if do_sbn:
+            lines.append(f"   {len(do_sbn)} TB chưa có số biên nhận: app tự dò trong «Xử lý công việc» (chỉ đọc) theo "
+                         "họ tên + tờ_thửa; TB không dò chắc được sẽ bị bỏ qua.")
+        if thieu:
+            lines.append(f"{len(thieu)} TB chưa qua giai đoạn trước sẽ bị bỏ qua: {', '.join(thieu[:8])}"
+                         + (" …" if len(thieu) > 8 else ""))
+        lines += ["", "Chạy thật?"]
+        return messagebox.askyesno("Xác nhận chạy THẬT", "\n".join(lines), icon="warning", default="no")
 
     def _k_errors(self) -> list[str]:
         return [h.tb for h in (self.ds.hoso if self.ds else [])
@@ -5673,16 +9942,15 @@ class App(tk.Tk):
                 messagebox.showwarning("Chưa chạy được", why)
             return
         s = self.settings
-        s.stage_c = bool(s.scan_dir)
+        self._auto_stages()
+        if s.mode == "real" and not s.dry_run and not self._confirm_real(only):
+            return
         try:
             config.save_settings(s)
         except OSError:
             pass
         self.workers_state = {}
         self.w_since = {}
-        if s.hide_chrome and s.mode == "real":       # engine tự đưa cửa sổ ra ngoài sau khi gắn phiên
-            for k in range(1, s.workers + 1):
-                self.hidden[k] = True
         ACTIVE.clear()
         self.engine = Engine(self.ds, copy.copy(s), self.events, self.store,  # bản sao cài đặt riêng cho lượt chạy
                              shot_dir=os.path.join(config.data_dir(), "anh-loi"), only=only)
@@ -5690,7 +9958,12 @@ class App(tk.Tk):
         self.prog = (0, n)
         self.run_t0 = time.monotonic()
         nb = sum(1 for h in self.ds.hoso if h.blocked)
-        self.log_line("ℹ", f"Bắt đầu: {n} TB, {min(s.workers, max(n, 1))} luồng, giai đoạn {'+'.join(s.stages)}"
+        ids = config.parse_luong(s.chi_luong, s.workers)[0][:max(n, 1)]   # cùng cách chọn như Engine.start
+        if s.hide_chrome and s.mode == "real" and n:   # engine tự đưa cửa sổ ra ngoài sau khi gắn phiên
+            for k in ids:
+                self.hidden[k] = True
+        self.log_line("ℹ", f"Bắt đầu: {n} TB, {len(ids)} luồng (L{', L'.join(map(str, ids))}), "
+                           f"công đoạn tự xác định từng TB ({'+'.join(s.stages)})"
                            + (f", chỉ {len(only)} TB đã chọn" if only else "")
                            + (", chạy thử" if s.dry_run else "") + (", mô phỏng" if s.mode == "demo" else "")
                            + (f" · bỏ qua {nb} TB lỗi dữ liệu" if nb and not only else ""))
@@ -5794,6 +10067,8 @@ class App(tk.Tk):
                         self._paint_session(key, "ok", data["msg"])
                 elif kind == "log":
                     self.log_line(key, data, stamp=False)
+                elif kind == "call":
+                    key(*data)
                 elif kind == "progress":
                     self.prog = (data["done"], data["total"])
                 elif kind == "hidden":
@@ -5807,7 +10082,8 @@ class App(tk.Tk):
                 elif kind == "done":
                     c = data
                     msg = c.get("msg") or (f"Xong lượt: {c.get('ok', 0)} đạt, {c.get('fail', 0)} lỗi, "
-                                           f"{c.get('lock', 0)} cần kiểm tra tay")
+                                           f"{c.get('lock', 0)} cần kiểm tra tay"
+                                           + (f", {c['skip']} bỏ qua vì chưa qua bước trước" if c.get("skip") else ""))
                     self.log_line("✓", msg)
                     self.after(50, self._after_done)
         except queue.Empty:
@@ -5880,6 +10156,7 @@ class App(tk.Tk):
             v.set(getattr(s, k))
         self.v_stage_c.set(bool(s.scan_dir))
         self.v_workers.set(str(s.workers))
+        self.v_chi_luong.set(s.chi_luong)
         self.v_login_mode.set(s.login_mode)
         self.v_profiles_show.set(config.profiles_root(s))
         self._sync_login_mode_ui()
@@ -5934,6 +10211,7 @@ class App(tk.Tk):
             self.login_dlg.rebuild_rows()
         self.log_line("ℹ", f"Đã đổi số luồng Chrome: {old} → {n} luồng "
                            f"(cổng {config.port_of(1)}–{config.port_of(n)}, lưu tại {config.profiles_root(s)})")
+        self._warn_luong()
         self._refresh()
         return True
 
@@ -6027,6 +10305,15 @@ class App(tk.Tk):
         self.v_workers.set(str(n))
         more = n != s.workers
         s.workers = n
+        want = self.v_chi_luong.get().strip()
+        bad = config.parse_luong(want, n)[1]
+        if bad:
+            self.log_line("⚠", bad + f" – giữ «{s.chi_luong or 'mọi luồng'}»")
+            self.v_chi_luong.set(s.chi_luong)
+        else:
+            s.chi_luong = want
+            if more:
+                self._warn_luong()
         try:
             config.save_settings(s)
         except OSError:
@@ -6039,8 +10326,15 @@ class App(tk.Tk):
         self.settings_panel.load()
         self._refresh()
 
+    def _warn_luong(self) -> None:
+        """Ô «Chỉ chạy luồng» không còn hợp với Số luồng → báo ngay (nút Chạy sẽ bị khoá)."""
+        bad = config.parse_luong(self.settings.chi_luong, self.settings.workers)[1]
+        if bad:
+            self.log_line("⚠", bad)
+
     def settings_changed(self):
         s = self.settings
+        self._warn_luong()
         try:
             config.save_settings(s)
         except OSError:
@@ -6133,6 +10427,566 @@ class App(tk.Tk):
         self._paint_workers()
         if self.login_dlg and self.login_dlg.winfo_exists():
             self.login_dlg.rebuild_rows()
+
+    # ------------------------------------------------------------------ trạng thái từng TB (như tiện ích)
+    def _auto_stages(self) -> None:
+        """Không còn ô chọn giai đoạn: lượt chạy luôn xét đủ A → B → C, mỗi TB tự bỏ phần đã xong theo trạng thái
+        (Engine._run_tb). 5 tác vụ (C) cần thư mục TB."""
+        s = self.settings
+        s.stage_a = s.stage_b = True
+        s.stage_c = bool(s.scan_dir)
+
+    def status_key(self, h: HoSo) -> str:
+        if h.hoan or (self.store and self.store.get(h.tb).get("hoan")):
+            return "hoan"
+        return LEVEL_KEY.get(self._level(h), "chua")
+
+    def _next_text(self, h: HoSo, key: str) -> str:
+        if h.status == ST_KIEMTAY or (self.store and self.store.pending_marks(h.tb)):
+            return "⚠ Cần kiểm tra tay: mở VBDLIS xem bước đang treo rồi đặt lại trạng thái đúng ở trên."
+        if key == "hoan":
+            return "Tạm hoãn – app không chạy TB này tới khi bạn đổi trạng thái."
+        if key == "xong":
+            return "Đã trả kết quả – app không chạy nữa."
+        if h.blocked:
+            return "✗ Lỗi dữ liệu Excel – sửa (chuột phải ▸ Sửa) rồi bấm Kiểm tra."
+        if key == "chua":
+            if h.so_bien_nhan:
+                return "Lượt sau: đã có số biên nhận (không tiếp nhận lại) → Nhập đơn → chuyển LĐ."
+            return "Lượt sau: Tiếp nhận MỚI → Nhập đơn → chuyển LĐ (đã tiếp nhận trên VBDLIS thì đổi trạng thái)."
+        if key == "tn":
+            return "Lượt sau: Nhập đơn → chuyển Lãnh đạo."
+        txt = "Lượt sau: 5 tác vụ → Kết ISO → Trả kết quả."
+        if not self.settings.scan_dir:
+            txt += " Cần gán thư mục TB."
+        if not h.so_bien_nhan:
+            txt += " Chưa có số biên nhận: app tự dò (chỉ đọc)."
+        return txt
+
+    def _paint_tbbox(self) -> None:
+        if not hasattr(self, "cb_tb_status"):
+            return
+        h = self._hoso(self.selected_tb) if self.selected_tb else None
+        if h is None:
+            self.l_tb_cur.configure(text="(chọn 1 dòng trong bảng)")
+            self.v_tb_status.set("")
+            self.cb_tb_status.configure(state="disabled")
+            self.l_tb_next.configure(text="")
+            return
+        chu = str(h.chu[0].get("ho_ten", "")) if h.chu else ""
+        cur = f"TB {h.tb}" + (f" · {chu}" if chu else "")
+        self.l_tb_cur.configure(text=cur if len(cur) <= 34 else cur[:33] + "…")
+        key = self.status_key(h)
+        self.v_tb_status.set(G(dict(STATUS_OPTS)[key]))
+        self.cb_tb_status.configure(state="disabled" if self._running() else "readonly")
+        kt = h.status == ST_KIEMTAY
+        self.l_tb_next.configure(text=self._next_text(h, key), foreground=RED if kt else MUTED)
+
+    def _paint_auto(self) -> None:
+        """Dòng «Công đoạn tự xác định»: lượt chạy tới sẽ làm gì (đếm theo trạng thái từng TB)."""
+        if not hasattr(self, "l_auto"):
+            return
+        if self._running():
+            self.l_auto.configure(text="Đang chạy – mỗi TB làm tiếp đúng công đoạn còn lại.")
+            return
+        c = collections.Counter()
+        for h in self.ds.hoso if self.ds else []:
+            if h.blocked or h.status == ST_KIEMTAY:
+                continue
+            key = self.status_key(h)
+            if key in ("xong", "hoan"):
+                continue
+            c[key] += 1
+        if not c:
+            self.l_auto.configure(text="Công đoạn: tự xác định theo trạng thái từng TB.")
+            return
+        parts = []
+        if c["chua"]:
+            parts.append(f"{c['chua']} từ Tiếp nhận")
+        if c["tn"]:
+            parts.append(f"{c['tn']} Nhập đơn")
+        if c["ld"]:
+            parts.append(f"{c['ld']} làm 5 tác vụ" if self.settings.scan_dir else f"{c['ld']} ◐ chờ gán thư mục TB")
+        self.l_auto.configure(text="Tự xác định công đoạn – lượt tới: " + " · ".join(parts))
+
+    def _tbs_for_status(self) -> list[str]:
+        """TB đã tick (theo thứ tự Excel), không có thì TB đang chọn."""
+        hs = self.ds.hoso if self.ds else []
+        tick = [h.tb for h in hs if h.tb in self.checked]
+        return tick or ([self.selected_tb] if self.selected_tb else [])
+
+    def _tb_status_picked(self, _e=None) -> None:
+        label = self.v_tb_status.get()
+        key = next((k for k, lb in STATUS_OPTS if label in (lb, G(lb))), "")   # G(): ký hiệu thay khi thiếu font
+        h = self._hoso(self.selected_tb) if self.selected_tb else None
+        try:
+            self.cb_tb_status.selection_clear()
+        except tk.TclError:
+            pass
+        if key and h is not None and (key == "redo" or key != self.status_key(h)):
+            self.set_status([h.tb], key)
+        self._paint_tbbox()              # bỏ / không đổi → trả ô về trạng thái thật
+
+    def _goto_todo(self) -> None:
+        kids = list(self.tv.get_children())
+        i = kids.index(self.selected_tb) if self.selected_tb in kids else -1
+        for tb in kids[i + 1:] + kids[:i + 1]:
+            h = self._hoso(tb)
+            if h is not None and not h.blocked and bucket(h) in ("chua", "do"):
+                self.tv.selection_set(tb)
+                self.tv.see(tb)
+                return
+        self.log_line("ℹ", "Không còn TB chưa xong trong bảng đang lọc.")
+
+    def set_status(self, tbs: list[str], key: str) -> bool:
+        """Người dùng đặt trạng thái TB (như ô Trạng thái của tiện ích). Không bấm gì trên VBDLIS – chỉ đổi tiến độ
+        app ghi, để lượt chạy sau làm đúng công đoạn còn lại. Trả True nếu đã đổi."""
+        if self._running() or not self.store or not self.ds or key not in dict(STATUS_OPTS):
+            return False
+        hs = [h for h in (self._hoso(tb) for tb in tbs) if h is not None]
+        if not hs:
+            messagebox.showinfo("Đặt trạng thái", "Chưa chọn TB nào – chọn 1 dòng hoặc tick các TB cần đặt.")
+            return False
+        label = dict(STATUS_OPTS)[key]
+        who = f"TB {hs[0].tb}" if len(hs) == 1 else f"{len(hs)} TB ({', '.join(h.tb for h in hs[:10])}" \
+            + ("…" if len(hs) > 10 else "") + ")"
+        kt = [h.tb for h in hs if h.status == ST_KIEMTAY or self.store.pending_marks(h.tb)]
+        warn = False
+        lv = KEY_LEVEL.get(key, 0)
+        if key == "hoan":
+            msg = f"Tạm hoãn {who}?\n\nApp sẽ KHÔNG chạy các TB này tới khi bạn đặt lại trạng thái khác."
+            kt = []
+        elif key == "redo":
+            warn = True
+            msg = (f"{who}: XÓA tiến độ app đã ghi (trạng thái, số biên nhận app đọc được, mốc nút đã bấm) và làm lại "
+                   "từ Tiếp nhận?\n\nChỉ làm khi trên VBDLIS hồ sơ CHƯA được tiếp nhận hoặc đã bị xoá. Nếu hồ sơ còn "
+                   "trên VBDLIS, lượt sau sẽ TIẾP NHẬN MỚI → tạo hồ sơ TRÙNG.")
+        else:
+            down = [h.tb for h in hs if self._level(h) > lv]
+            msg = f"Đặt {who} là «{label}»?\n\n"
+            if lv:
+                msg += ("Chỉ chọn khi trên VBDLIS hồ sơ ĐÃ " + {1: "được tiếp nhận (đã chuyển «2. Chuyên viên»)",
+                                                              2: "nhập đơn và chuyển Lãnh đạo",
+                                                              3: "trả kết quả xong"}[lv]
+                        + ". App sẽ không làm lại các bước đó.")
+            else:
+                msg += "Lượt sau app chạy từ Tiếp nhận (TB chưa có số biên nhận sẽ được TIẾP NHẬN MỚI)."
+            if lv in (1, 2):
+                no_sbn = [h.tb for h in hs if not h.so_bien_nhan]
+                if no_sbn:
+                    msg += (f"\n\n{len(no_sbn)} TB chưa có số biên nhận – "
+                            + ("Nhập đơn cần số biên nhận (ghi vào Excel hoặc «Dò số biên nhận»)"
+                               if lv == 1 else "khi làm 5 tác vụ app tự dò trong «Xử lý công việc» (chỉ đọc), "
+                                               "không dò chắc thì bỏ qua")
+                            + f": {', '.join(no_sbn[:10])}{'…' if len(no_sbn) > 10 else ''}")
+            if down:
+                warn = True
+                msg += (f"\n\n⚠ {len(down)} TB đang ở mức cao hơn: hạ xuống thì lượt sau app LÀM LẠI bước đã xong "
+                        f"→ có thể tạo hồ sơ TRÙNG trên VBDLIS: {', '.join(down[:10])}{'…' if len(down) > 10 else ''}")
+        if kt:
+            msg += (f"\n\n{len(kt)} TB đang «Cần kiểm tra tay»: đặt trạng thái nghĩa là bạn ĐÃ kiểm tay trên VBDLIS: "
+                    f"{', '.join(kt[:10])}{'…' if len(kt) > 10 else ''}")
+        if not messagebox.askyesno("Đặt trạng thái", msg, icon="warning" if warn or kt else "question",
+                                   default="no" if warn else "yes"):
+            return False
+        for h in hs:
+            if h.tb in kt:
+                self.store.resolve_marks(h.tb, f"đặt trạng thái tay → {label}")
+            if key == "hoan":
+                self.store.update(h.tb, hoan=True)
+                h.hoan = True
+            elif key == "redo":
+                self.store.resolve_marks(h.tb, "làm lại từ Tiếp nhận (xoá lịch sử)")
+                self.store.update(h.tb, done="", status=ST_CHUA, step="", errors=[], so_bien_nhan="", hoan=False,
+                                  danh_dau_b=False, worker="")
+                h.status, h.step, h.errors, h.hoan, h.worker = ST_CHUA, "", [], False, ""
+            else:
+                done = LEVEL_DONE[lv]
+                rec = {"done": done, "status": done or ST_CHUA, "step": "", "errors": [], "hoan": False}
+                if key == "ld":
+                    rec.update(danh_dau_b=True, danh_dau_b_truoc=self.done_status(h.tb))
+                self.store.update(h.tb, **rec)
+                h.status, h.step, h.errors, h.hoan = done or ST_CHUA, "", [], False
+            h.issues = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
+        self.log_line("✓" if not warn else "⚠", f"Đặt trạng thái «{label}»: "
+                      f"{', '.join(h.tb for h in hs[:20])}{'…' if len(hs) > 20 else ''}")
+        self._reload()
+        return True
+
+    # ------------------------------------------------------------------ TB đã qua 2 bước ở nơi khác
+    def mark_done_b(self, tbs: list[str]) -> None:
+        """TB đã Tiếp nhận + Nhập đơn (đã chuyển Lãnh đạo) trên VBDLIS mà app không chạy → ghi là xong giai đoạn B,
+        để lượt sau chỉ chạy bước 5 tác vụ. Không bấm gì trên VBDLIS."""
+        if self._running() or not self.store or not self.ds:
+            return
+        lv = DONE_LEVEL[ST_CHUYENLD]
+        hs, skip = [], []
+        for tb in tbs:
+            h = self._hoso(tb)
+            if h is None:
+                continue
+            if h.status == ST_KIEMTAY or self.store.pending_marks(h.tb):
+                skip.append(h.tb)
+            elif self._level(h) < lv:
+                hs.append(h)
+        if not hs:
+            messagebox.showinfo("Đánh dấu đã xong 2 bước", "Không có TB nào cần đánh dấu"
+                                + (f" ({len(skip)} TB đang «Cần kiểm tra tay» – xử lý riêng)" if skip else "")
+                                + ".")
+            return
+        no_sbn = [h.tb for h in hs if not h.so_bien_nhan]
+        if not messagebox.askyesno("Đánh dấu đã xong 2 bước", (
+                f"Ghi {len(hs)} TB là ĐÃ XONG Tiếp nhận + Nhập đơn (đã chuyển Lãnh đạo)?\n\n"
+                "Chỉ làm khi bạn chắc trên VBDLIS các hồ sơ này đã qua 2 bước đó. App sẽ KHÔNG chạy lại Tiếp nhận / "
+                "Nhập đơn cho các TB này; lượt sau chỉ chạy bước 5 tác vụ (cần gán thư mục TB)."
+                + (f"\n\n{len(no_sbn)} TB chưa có số biên nhận – khi chạy bước 5 tác vụ app tự dò trong «Xử lý "
+                   "công việc» (chỉ đọc), TB không dò chắc được sẽ bị bỏ qua: "
+                   f"{', '.join(no_sbn[:12])}{'…' if len(no_sbn) > 12 else ''}" if no_sbn else "")
+                + (f"\n\nBỏ qua {len(skip)} TB đang «Cần kiểm tra tay»." if skip else "")), icon="warning"):
+            return
+        for h in hs:
+            prev = self.done_status(h.tb)
+            self.store.update(h.tb, done=ST_CHUYENLD, status=ST_CHUYENLD, step="", errors=[],
+                              danh_dau_b=True, danh_dau_b_truoc=prev)
+            h.status, h.step, h.errors = ST_CHUYENLD, "", []
+            self._update_row(h)
+        self.log_line("✓", f"Đánh dấu {len(hs)} TB đã xong 2 bước (đã chuyển Lãnh đạo): "
+                           f"{', '.join(h.tb for h in hs[:20])}{'…' if len(hs) > 20 else ''}")
+        self._reload()
+
+    def unmark_done_b(self, tbs: list[str]) -> None:
+        if self._running() or not self.store or not self.ds:
+            return
+        hs = []
+        for tb in tbs:
+            h = self._hoso(tb)
+            rec = self.store.get(tb) if h else {}
+            if (h and rec.get("danh_dau_b") and rec.get("done") == ST_CHUYENLD
+                    and h.status not in (ST_DANG, ST_CHO, ST_KIEMTAY) and not self.store.pending_marks(tb)):
+                hs.append(h)
+        if not hs:
+            messagebox.showinfo("Bỏ đánh dấu", "Không có TB nào do bạn đánh dấu «đã xong 2 bước» mà chưa chạy tiếp.")
+            return
+        if not messagebox.askyesno("Bỏ đánh dấu đã xong 2 bước", (
+                f"Bỏ đánh dấu {len(hs)} TB? Lượt sau app sẽ coi các TB này như chưa qua 2 bước "
+                "(nếu bật Tiếp nhận / Nhập đơn thì sẽ NHẬP LẠI trên VBDLIS).")):
+            return
+        for h in hs:
+            prev = str(self.store.get(h.tb).get("danh_dau_b_truoc") or "")
+            prev = prev if prev in DONE_LEVEL else ""
+            self.store.update(h.tb, done=prev, status=prev or ST_CHUA, step="", errors=[], danh_dau_b=False)
+            h.status, h.step, h.errors = prev or ST_CHUA, "", []
+            self._update_row(h)
+        self.log_line("ℹ", f"Bỏ đánh dấu đã xong 2 bước: {', '.join(h.tb for h in hs[:20])}")
+        self._reload()
+
+    def _tbs_for_menu(self) -> list[str]:
+        sel = list(self.tv.selection())
+        return sel or [h.tb for h in (self.ds.hoso if self.ds else [])]
+
+    # ------------------------------------------------------------------ chạy ở màn hình đang mở (như tiện ích)
+    def run_here_ui(self) -> None:
+        """Người dùng tự mở 1 bước trên VBDLIS (Quy trình xử lý, có thể thêm 1 cửa sổ tác vụ) → app đọc màn hình
+        (CHỈ ĐỌC), nhận TB, hỏi lại rồi chỉ làm đúng bước đó trên Chrome của luồng đã chọn."""
+        T = "Chạy ở màn hình đang mở"
+        if self._running():
+            return
+        if not self.ds:
+            messagebox.showinfo(T, "Nạp file dữ liệu trước.")
+            return
+        s = self.settings
+        if s.mode != "real":
+            messagebox.showinfo(T, "Chỉ dùng ở chế độ Thật (Mô phỏng không mở VBDLIS). Đổi Chế độ sang Thật rồi bấm lại "
+                                   "– để Chạy thử bật cho lần đầu.")
+            return
+        if getattr(self, "_here_busy", False):
+            messagebox.showinfo(T, "Đang đọc màn hình, chờ chút.")
+            return
+        ids = config.parse_luong(s.chi_luong, s.workers)[0] or [1]
+        n = ids[0]
+        if s.workers > 1:
+            n = simpledialog.askinteger(T, "Màn hình đang mở ở Chrome của luồng nào?", initialvalue=n,
+                                        minvalue=1, maxvalue=s.workers, parent=self)
+            if not n:
+                return
+        if chrome.devtools_tabs(config.port_of(n)) is None:
+            messagebox.showwarning(T, f"Chrome của luồng L{n} chưa mở. Mở Chrome luồng đó, đăng nhập VBDLIS, "
+                                      "mở hồ sơ cần làm rồi bấm lại.")
+            return
+        if not self._driver_ok():
+            return
+        s2 = copy.copy(s)
+        s2.hide_chrome = False           # người dùng đang làm trên cửa sổ này – không đưa ra ngoài màn hình
+        sel = list(self.tv.selection())
+        self._here_busy = True
+        self.log_line("ℹ", f"{T}: đọc màn hình Chrome L{n} (chỉ đọc)…")
+
+        def work():
+            from .engine import RealRunner, StepError
+            sc, who, err, r = {}, "", "", None
+            try:
+                r = RealRunner(n, s2)
+                who = r.open()
+                sc = r.detect_screen()
+            except StepError as e:
+                err = f"{e.code} – {e.detail}"
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+            finally:
+                if r is not None:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+            self.events.put(("call", self._here_detected, (n, s2, sel, sc, who, err)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _here_tb(self, rs: dict, sel: list[str]) -> tuple[str, str]:
+        """Màn hình (đã đọc) là TB nào. Trả (tb, "") hoặc ("", lý do không chạy)."""
+        known: dict[str, str] = {}
+        for h in self.ds.hoso:
+            v = P.norm(h.so_bien_nhan or (self.store.get(h.tb).get("so_bien_nhan") if self.store else "") or "")
+            if v:
+                known.setdefault(v, h.tb)
+        sbn = rs["sbn"]
+        owner = known.get(sbn)
+        if owner:
+            if sel and sel != [owner]:
+                return "", (f"Hồ sơ đang mở (số biên nhận {sbn}) là TB {owner}, khác TB đang chọn trong bảng "
+                            f"({', '.join(sel[:5])}). Bỏ chọn hoặc chọn đúng TB {owner} rồi bấm lại.")
+            return owner, ""
+        if len(sel) > 1:
+            return "", "Đang chọn nhiều TB – chọn đúng 1 TB của hồ sơ đang mở (hoặc bỏ chọn để app tự nhận)."
+        tb, note, scored = sbn_match.tb_for_row(self.ds.hoso, rs["row"] or {"soBN": sbn}, known)
+        if sel:
+            h = next((x for x in self.ds.hoso if x.tb == sel[0]), None)
+            if h is None:
+                return "", f"Không thấy TB {sel[0]}."
+            mine = P.norm(h.so_bien_nhan or (self.store.get(h.tb).get("so_bien_nhan") if self.store else "") or "")
+            if mine and mine != sbn:
+                return "", f"TB {h.tb} đã có số biên nhận {mine}, khác hồ sơ đang mở ({sbn})."
+            if not rs["row"]:            # trang Cập nhật hồ sơ: không có họ tên để đối chiếu TB đang chọn
+                return "", (f"Trang đang mở không có họ tên để đối chiếu, và số biên nhận {sbn} chưa gắn với TB nào "
+                            "trong app – mở hồ sơ từ danh sách Xử lý công việc (chọn đúng dòng) rồi bấm lại.")
+            if sel[0] not in {t for _, t in scored}:
+                return "", (f"Họ tên trên hồ sơ đang mở không khớp TB {sel[0]} – kiểm lại"
+                            + (f" (app đoán: {tb})" if tb else "") + ".")
+            return sel[0], ""
+        if tb:
+            return tb, ""
+        return "", f"Không nhận ra TB của hồ sơ đang mở ({note}). Chọn đúng 1 TB trong bảng rồi bấm lại."
+
+    def _here_detected(self, n: int, s2, sel: list[str], sc: dict, who: str, err: str) -> None:
+        T = "Chạy ở màn hình đang mở"
+        self._here_busy = False
+        if err:
+            self.log_line("⚠", f"{T}: {err}")
+            messagebox.showerror(T, f"Không đọc được màn hình Chrome L{n}:\n{err}")
+            return
+        if self._running() or not self.ds:
+            return
+        rs = read_screen(sc)
+        win, stage = rs["win"], rs["stage"]
+        if rs["problem"]:
+            self.log_line("⚠", f"{T}: {rs['problem']}")
+            messagebox.showwarning(T, rs["problem"])
+            return
+        tb, why = self._here_tb(rs, sel)
+        if not tb:
+            self.log_line("⚠", f"{T}: {why}")
+            messagebox.showwarning(T, why)
+            return
+        h = next(x for x in self.ds.hoso if x.tb == tb)
+        if h.blocked:
+            messagebox.showwarning(T, f"TB {tb} đang có lỗi dữ liệu (chặn chạy) – sửa dữ liệu trước.")
+            return
+        if h.status == ST_KIEMTAY or (self.store and self.store.pending_marks(tb)):
+            messagebox.showwarning(T, f"TB {tb} đang chờ kiểm tay (có nút ⚠ đã bấm chưa rõ kết quả) – kiểm trên VBDLIS "
+                                      "và xác nhận ở Chi tiết TB trước.")
+            return
+        hh = copy.copy(h)
+        hh.so_bien_nhan = h.so_bien_nhan or str((self.store.get(tb).get("so_bien_nhan") if self.store else "") or "") \
+            or rs["sbn"]
+        codes = [str(t.get("code") or "") for t in rs["tasks"] if t.get("checked")]
+        try:
+            steps = here_plan(hh, stage, win, codes)
+        except ValueError as e:
+            messagebox.showwarning(T, str(e))
+            return
+        ticked = [t.get("name") or t.get("code") for t in rs["tasks"] if t.get("checked")]
+        da_xong = DONE_LEVEL.get(self.done_status(tb), 0) >= STAGE_LEVEL.get(stage, 9)
+        lines = [f"Chrome L{n} · {who}",
+                 f"Quy trình: {VARIANT_NAME.get(rs['variant'], rs['variant'])}"
+                 + (f" · cửa sổ đang mở: {WIN_NAME.get(win, win)}" if win else " · chưa mở tác vụ nào (làm cả bước)"),
+                 f"Hồ sơ: số biên nhận {rs['sbn']} → TB {tb} ({', '.join(c.get('ho_ten', '') for c in h.chu[:2])})"]
+        if ticked:
+            lines.append(f"Đã tích «Đã xử lý»: {', '.join(map(str, ticked))} – app bỏ qua các tác vụ này")
+        if rs["variant"] == "ds":
+            lines.append("App bấm «Xử lý hồ sơ» cho dòng đang chọn, mở Nhập đăng ký (chỉ xem) đối chiếu chủ sử dụng "
+                         f"+ {len(h.thua)} thửa; khớp mới làm 5 tác vụ, lệch thì dừng (chưa bấm nút ⚠ nào).")
+        if da_xong:
+            lines += ["", f"⚠ App ghi TB {tb} ĐÃ XONG bước này ở lần trước – chỉ chạy nếu hồ sơ bị trả lại "
+                          "đúng bước này trên VBDLIS (chạy lại có thể nhập / chuyển trùng)."]
+        lines += ["", "App sẽ làm:"] + [f"  {'⚠ ' if m and not st.startswith('⚠') else ''}{st}" for st, m in steps]
+        if s2.dry_run:
+            lines += ["", "Đang bật Chạy thử: app dừng trước nút ⚠ đầu tiên (không bấm gì không hoàn tác được)."]
+        else:
+            lines += ["", "CHẠY THẬT: các nút ⚠ sẽ được bấm thật trên VBDLIS (không hoàn tác được)."]
+        if win:
+            lines.append("Chỉ làm tác vụ đang mở – không chuyển bước. Xong thì mở tác vụ tiếp theo rồi bấm lại.")
+        lines += ["", "Chạy?"]
+        if not messagebox.askyesno(T, "\n".join(lines), icon="warning",
+                                   default="yes" if s2.dry_run and not da_xong else "no"):
+            return
+        self.workers_state = {}
+        self.w_since = {}
+        ACTIVE.clear()
+        self.engine = Engine(self.ds, s2, self.events, self.store,
+                             shot_dir=os.path.join(config.data_dir(), "anh-loi"),
+                             here={"n": n, "tb": tb, "stage": stage, "win": win, "sbn": rs["sbn"],
+                                   "ticked": codes, "variant": rs["variant"]})
+        cnt = self.engine.start()
+        self.prog = (0, cnt)
+        self.run_t0 = time.monotonic()
+        self.log_line("ℹ", f"{T}: TB {tb}, số biên nhận {rs['sbn']}, L{n}, "
+                           f"{WIN_NAME.get(win, win) or VARIANT_NAME.get(rs['variant'], '')}"
+                           + (", chạy thử" if s2.dry_run else ", CHẠY THẬT"))
+        self._refresh()
+
+    # ------------------------------------------------------------------ dò Số biên nhận trên VBDLIS (chỉ đọc)
+    def find_sbn_ui(self) -> None:
+        if self._running():
+            return
+        if not self.ds:
+            messagebox.showinfo("Dò số biên nhận", "Nạp file dữ liệu trước.")
+            return
+        if getattr(self, "_sbn_busy", False):
+            messagebox.showinfo("Dò số biên nhận", "Đang đọc danh sách hồ sơ, chờ chút.")
+            return
+        s = copy.copy(self.settings)
+        n = 1
+        if s.workers > 1:
+            n = simpledialog.askinteger(
+                "Dò số biên nhận", "Đọc bằng Chrome của luồng nào? (luồng đã đăng nhập tài khoản chuyên viên)",
+                initialvalue=1, minvalue=1, maxvalue=s.workers, parent=self)
+            if not n:
+                return
+        if chrome.devtools_tabs(config.port_of(n)) is None:
+            messagebox.showwarning("Dò số biên nhận", f"Chrome của luồng L{n} chưa mở. Mở Chrome luồng đó, "
+                                                      "đăng nhập VBDLIS rồi thử lại.")
+            return
+        if not self._driver_ok():
+            return
+        s.tai_khoan = ""            # chỉ đọc: không so tên tài khoản, nhưng ghi lại tài khoản đang đăng nhập
+        s.hide_chrome = False
+        self._sbn_busy = True
+        self.log_line("ℹ", f"Dò số biên nhận: đọc danh sách «Xử lý công việc» bằng Chrome L{n} (chỉ đọc)…")
+        stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+
+        def work():
+            from .engine import RealRunner, StepError
+            rows, total, who, err, dump = [], 0, "", "", ""
+            r = None
+            try:
+                r = RealRunner(n, s)
+                who = r.open()
+                r._goto("dc/Home/XuLyCongViec")
+                data = r._js("L_rows", {}, timeout=300)
+                rows = list(data.get("rows") or [])
+                total = int(data.get("total") or len(rows))
+                for line in (r.last_log or [])[-5:]:
+                    self.events.put(("log", "ℹ", f"{datetime.now():%H:%M:%S} L{n}: {line}"))
+            except StepError as e:
+                err = f"{e.code} – {e.detail}"
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+            finally:
+                if r is not None:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+            if rows:
+                try:
+                    d = os.path.join(config.data_dir(), "logs")
+                    os.makedirs(d, exist_ok=True)
+                    dump = os.path.join(d, f"ds-ho-so-vbdlis-{stamp}.json")
+                    import json
+                    with open(dump, "w", encoding="utf-8") as f:
+                        json.dump({"total": total, "who": who, "rows": rows}, f, ensure_ascii=False, indent=1)
+                except Exception:            # ghi bản lưu hỏng không được làm kẹt nút Dò
+                    dump = ""
+            self.events.put(("call", self._sbn_loaded, (rows, total, who, err, dump)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sbn_loaded(self, rows: list, total: int, who: str, err: str, dump: str) -> None:
+        self._sbn_busy = False
+        if err:
+            self.log_line("⚠", f"Dò số biên nhận lỗi: {err}")
+            messagebox.showerror("Dò số biên nhận", f"Không đọc được danh sách hồ sơ:\n{err}")
+            return
+        self.log_line("ℹ", f"Dò số biên nhận: đọc {len(rows)}/{total} hồ sơ của {who or '?'}")
+        if not rows:
+            messagebox.showinfo("Dò số biên nhận", f"Tài khoản {who or '?'} không có hồ sơ nào trong «Xử lý công việc».")
+            return
+        if not self.ds or self._running():
+            self.log_line("⚠", f"Dò số biên nhận: đọc được {len(rows)} hồ sơ nhưng app đang chạy – chưa ghép; "
+                               "dừng chạy rồi Dò lại" + (f" (bản lưu: {dump})" if dump else ""))
+            return
+        have = {h.tb: h.so_bien_nhan for h in self.ds.hoso if h.so_bien_nhan}
+        matches = sbn_match.match(self.ds.hoso, rows, {P.norm(v): tb for tb, v in have.items()})
+        sure = sum(1 for m in matches if m.result == sbn_match.SURE)
+        self.log_line("ℹ", f"Dò số biên nhận: chắc {sure}/{len(matches)} TB – mở bảng để soát")
+        SbnDialog(self, matches, have, total, who, dump, bool(self.ds.columns.get("so_bien_nhan")))
+
+    def apply_sbn(self, pick: dict[str, str], to_file: bool) -> bool:
+        if not self.store or not self.ds or self._running():
+            return False
+        for tb, v in pick.items():
+            self.store.update(tb, so_bien_nhan=v)
+        self.log_line("✓", f"Ghi {len(pick)} số biên nhận dò được vào tiến độ app: "
+                           + ", ".join(f"{tb}={v}" for tb, v in list(pick.items())[:8])
+                           + ("…" if len(pick) > 8 else ""))
+        if to_file:
+            try:
+                n, bak = excel_io.write_sbn(self.ds.path, pick)
+                self.log_line("✓" if n else "ℹ", f"Ghi {n} số vào cột Số biên nhận của file"
+                                                  + (f" (bản cũ: {bak})" if bak else " (ô đã có số thì giữ nguyên)"))
+            except (ValueError, OSError) as e:
+                self.log_line("⚠", f"Không ghi được vào file dữ liệu ({e}); số đã lưu trong tiến độ app")
+        self._reload()
+        return True
+
+    # ------------------------------------------------------------------ dùng hồ sơ Chrome có sẵn
+    def import_profile_ui(self, n: int | None = None) -> None:
+        if self._running():
+            return
+        profs = chrome.list_chrome_profiles()
+        if not profs:
+            messagebox.showinfo("Hồ sơ Chrome", "Không đọc được danh sách hồ sơ Chrome trên máy này.")
+            return
+        dlg = ChromeProfileDialog(self, profs, n or 1, self.settings.workers)
+        if not dlg.result:
+            return
+        src, name, n = dlg.result
+        if not messagebox.askyesno("Dùng hồ sơ Chrome có sẵn", (
+                f"Chép hồ sơ Chrome «{name}» ({src}) sang luồng L{n}?\n\n"
+                f"• Đóng HẾT cửa sổ Chrome thường và Chrome của L{n} trước (app chỉ đọc bản gốc).\n"
+                f"• Hồ sơ cũ của L{n} được giữ lại thành thư mục .bak.\n"
+                "• Mật khẩu đã lưu không được chép; trang hỏi đăng nhập thì bạn tự đăng nhập.")):
+            return
+        s = copy.copy(self.settings)
+        self.log_line("ℹ", f"Đang chép hồ sơ Chrome «{name}» sang L{n}…")
+
+        def work():
+            try:
+                ok, msg = chrome.import_profile(n, s, src)
+            except Exception as e:
+                ok, msg = False, f"Lỗi chép hồ sơ: {type(e).__name__}: {e}"
+            self.events.put(("log", "✓" if ok else "⚠", f"{datetime.now():%H:%M:%S} L{n}: {msg}"))
+            if ok:
+                self.events.put(("session", n, ("off", "Chrome chưa mở")))
+        threading.Thread(target=work, daemon=True).start()
 
     def _open_all_chrome(self):
         self.open_chrome_many(self._all_w())
@@ -6462,6 +11316,99 @@ class App(tk.Tk):
         if messagebox.askyesno("File mẫu", "Đã tạo file mẫu dữ liệu giả.\nNạp file 'mau_dung.xlsx' luôn?"):
             self.load_file(paths[0])
 
+    # ---- sửa dữ liệu
+    def _editable_path(self) -> str:
+        p = self.ds.path if self.ds else ""
+        if not p or not os.path.isfile(p) or os.path.splitext(p)[1].lower() not in (".xlsx", ".xlsm", ".csv"):
+            return ""
+        return p
+
+    def open_editor(self, tb: str = "", add_tb: bool = False):
+        if self._running():
+            messagebox.showwarning("Đang chạy", "Dừng chạy trước khi sửa dữ liệu.")
+            return
+        if self.editor is not None and self.editor.winfo_exists():
+            self.editor.deiconify()
+            self.editor.lift()
+            if tb:
+                self.editor.v_q.set(tb)
+            if add_tb:
+                self.editor._add_tb()
+            return
+        p = self._editable_path()
+        if not p:
+            if messagebox.askyesno("Sửa dữ liệu", "Chưa nạp file Excel/CSV nào.\n\n"
+                                                   "Tạo file dữ liệu mới? (Không = chọn file có sẵn)"):
+                self._new_data_file()
+            else:
+                self._load()
+                if self._editable_path():
+                    self.open_editor(tb, add_tb)
+            return
+        try:
+            self.editor = DataEditor(self, p, only_tb=tb)
+        except ValueError as e:
+            messagebox.showerror("Không mở được file", str(e))
+            return
+        if add_tb:
+            self.editor._add_tb()
+
+    def _new_data_file(self):
+        if self._running():
+            return
+        p = filedialog.asksaveasfilename(title="Tạo file dữ liệu mới", defaultextension=".xlsx",
+                                         initialfile="du-lieu-moi.xlsx",
+                                         filetypes=[("Excel", "*.xlsx"), ("CSV (UTF-8)", "*.csv")])
+        if not p:
+            return
+        try:
+            excel_io.new_data_file(p)
+        except OSError as e:
+            messagebox.showerror("Không tạo được file", str(e))
+            return
+        self.log_line("ℹ", f"Đã tạo file dữ liệu mới {os.path.basename(p)}")
+        if self.editor is not None and self.editor.winfo_exists():
+            self.editor._close()
+            if self.editor is not None:
+                return
+        self.load_file(p)
+        self.open_editor(add_tb=True)
+
+    def _delete_tb(self, tb: str):
+        if self._running() or not self._editable_path():
+            return
+        same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+        if self.editor is not None and self.editor.winfo_exists() and same(self.editor.t.path, self._editable_path()):
+            messagebox.showinfo("Xoá TB", "Cửa sổ Sửa dữ liệu đang mở – xoá TB trong cửa sổ đó.")
+            self.open_editor(tb)
+            return
+        try:
+            t = excel_io.read_table(self._editable_path())
+        except ValueError as e:
+            messagebox.showerror("Không mở được file", str(e))
+            return
+        idx = t.rows_of_tb(tb)
+        if not idx:
+            messagebox.showwarning("Xoá TB", f"Không thấy TB {tb} trong file.")
+            return
+        h = self._hoso(tb)
+        warn = ("\n\n⚠ TB này đã chạy / có Số biên nhận trên VBDLIS – xoá ở file KHÔNG xoá hồ sơ trên VBDLIS."
+                if h and (h.so_bien_nhan or (h.status or ST_CHUA) not in (ST_CHUA, ST_CHO)) else "")
+        if not messagebox.askyesno("Xoá TB", f"Xoá TB {tb} ({len(idx)} dòng) khỏi file "
+                                              f"{os.path.basename(t.path)}?\nBản cũ được sao lưu trong thư mục "
+                                              f"dữ liệu app\\sao-luu.{warn}"):
+            return
+        for i in reversed(idx):
+            del t.rows[i]
+            del t.src[i]
+        try:
+            bak = excel_io.write_table(t)
+        except (ValueError, OSError) as e:
+            messagebox.showerror("Không lưu được", str(e))
+            return
+        self.log_line("ℹ", f"Đã xoá TB {tb} khỏi {os.path.basename(t.path)} (bản cũ: {bak})")
+        self.load_file(t.path)
+
     def _forget_state(self):
         if not self.store or self._running():
             return
@@ -6542,7 +11489,6 @@ def main(argv=None):
     if argv and os.path.isfile(argv[0]):
         app.after(200, lambda: app.load_file(argv[0]))
     app.mainloop()
-
 '''
 
 # ==============================================================================

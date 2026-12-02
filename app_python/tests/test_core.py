@@ -54,11 +54,12 @@ class Scripted:
         pass
 
 
-def run(ds, store, plan=None, open_fail=None, timeout=20, **kw):
+def run(ds, store, plan=None, open_fail=None, timeout=20, runner_cls=None, **kw):
+    runner_cls = runner_cls or Scripted
     s = config.Settings(workers=kw.pop("workers", 2), dry_run=kw.pop("dry_run", False), **kw)
     Scripted.PLAN, Scripted.OPEN_FAIL = plan or {}, open_fail or {}
     ev = queue.Queue()
-    eng = Engine(ds, s, ev, store, runner_cls=Scripted)
+    eng = Engine(ds, s, ev, store, runner_cls=runner_cls)
     eng.start()
     t0 = time.time()
     events = []
@@ -92,7 +93,9 @@ class TestParsing(unittest.TestCase):
 
     def test_build_bien_nhan(self):
         thua = [{"so_to": "12", "so_thua": "345"}, {"so_to": "12", "so_thua": "346"}]
-        self.assertEqual(P.build_bien_nhan("", thua), "KH 2959.07777.12.345-12.346")
+        # Bắc Lũng: không tự tạo Số biên nhận – hệ thống cấp khi Lưu hồ sơ ở Tiếp nhận
+        self.assertEqual(P.build_bien_nhan("", thua), "")
+        self.assertEqual(P.build_bien_nhan("749812026001234", thua), "749812026001234")
 
 
 class TestValidator(unittest.TestCase):
@@ -102,8 +105,8 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(ds.count(BLOCK), 0)
         self.assertEqual(validator.can_run(ds, False), (True, ""))
         h = ds.hoso[0]
-        self.assertEqual(h.so_bien_nhan, "KH 2959.07777.12.345")
-        self.assertEqual(h.thua[0]["mdsd"], "ODT")          # D05: ONT → ODT
+        self.assertEqual(h.so_bien_nhan, "")                # để trống → lấy ở bước Lưu hồ sơ
+        self.assertEqual(h.thua[0]["mdsd"], "ONT")          # Bắc Lũng: đất ở nông thôn giữ ONT
 
     def test_bad_sample_blocks(self):
         ds = load(BAD)
@@ -160,7 +163,7 @@ class TestEngine(unittest.TestCase):
         h = self.ds.hoso[2]
         a = plan_steps(h, "A")
         self.assertEqual(sum(1 for _, m in a if m), 2)
-        self.assertEqual(len([s for s, _ in a if s.startswith("Thêm thửa")]), 2)
+        self.assertEqual(len([s for s, _ in plan_steps(h, "B") if s.startswith("Thửa ")]), 2)
 
     def test_all_ok_two_workers(self):
         res, ev = run(self.ds, self.store)
@@ -195,7 +198,7 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(res2["9102"].status, ST_KIEMTAY)
 
     def test_failure_keeps_stage_progress(self):
-        res, _ = run(self.ds, self.store, plan={("9103", "Kiểm Mã đơn"): ["W-MADON"]})
+        res, _ = run(self.ds, self.store, plan={("9103", "Mở Nhập đơn"): ["W-MADON"]})
         self.assertEqual(res["9103"].status, ST_LOI)
         self.assertEqual(self.store.get("9103")["done"], ST_TIEPNHAN)
         res2, ev = run(self.ds, self.store)                                 # lần sau chỉ chạy B
@@ -204,12 +207,53 @@ class TestEngine(unittest.TestCase):
         self.assertFalse(any(s.startswith("Mở Tiếp nhận") for s in steps), steps)
 
     def test_warn_continues(self):
-        res, _ = run(self.ds, self.store, plan={("9103", "Thêm thửa"): ["W-THUA-TONTAI"]})
+        res, _ = run(self.ds, self.store, plan={("9103", "Thửa "): ["W-TONTAI-MOITHUA"]})
         self.assertEqual(res["9103"].status, ST_CHUYENLD)
 
     def test_worker_logout_requeues(self):
         res, _ = run(self.ds, self.store, open_fail={1: "S-DANGXUAT"})
         self.assertTrue(all(h.status == ST_CHUYENLD for h in res.values()))
+
+    def test_chi_chay_luong_2(self):
+        # L1 chưa đăng nhập nhưng không được chạy → chỉ L2 mở, làm hết TB
+        res, ev = run(self.ds, self.store, open_fail={1: "S-DANGXUAT"}, workers=3, chi_luong="2")
+        self.assertTrue(all(h.status == ST_CHUYENLD for h in res.values()))
+        self.assertEqual({e[1] for e in ev if e[0] == "worker"}, {2})
+        self.assertEqual({h.worker for h in res.values()}, {"L2"})
+
+    def test_precheck_da_lam_thi_bo_qua_khong_danh_dau(self):
+        class Pre(Scripted):
+            steps = []
+
+            def precheck(self, h, stage, step):
+                return True                          # nút ⚠ nào cũng «đã làm trước đó»
+
+            def do(self, h, stage, step, attempt):
+                Pre.steps.append(step)
+
+        res, _ = run(self.ds, self.store, runner_cls=Pre)
+        self.assertTrue(all(h.status == ST_CHUYENLD for h in res.values()))
+        self.assertFalse(any(s.startswith("⚠") for s in Pre.steps))
+        self.assertFalse(any(self.store.pending_marks(tb) for tb in res))
+
+    def test_loi_precheck_khong_khoa_M(self):
+        class PreLoi(Scripted):
+            def precheck(self, h, stage, step):
+                raise StepError("W-TOAST-LOI", "chưa bấm gì")
+
+        res, _ = run(self.ds, self.store, runner_cls=PreLoi)
+        self.assertFalse(any(h.status == ST_KIEMTAY for h in res.values()))
+        self.assertFalse(any(self.store.pending_marks(tb) for tb in res))
+        self.assertFalse(any(e.startswith("M-") or "M-" in e for h in res.values() for e in h.errors))
+
+    def test_parse_luong(self):
+        self.assertEqual(config.parse_luong("", 3), ([1, 2, 3], ""))
+        self.assertEqual(config.parse_luong("2", 3), ([2], ""))
+        self.assertEqual(config.parse_luong(" 3, 1 ", 3), ([1, 3], ""))
+        self.assertEqual(config.parse_luong("2-3;2", 4), ([2, 3], ""))
+        self.assertTrue(config.parse_luong("5", 2)[1])
+        self.assertTrue(config.parse_luong("x", 2)[1])
+        self.assertTrue(config.parse_luong("0", 2)[1])
 
     def test_all_workers_fail_returns_queue(self):
         res, _ = run(self.ds, self.store, open_fail={1: "S-DANGXUAT", 2: "S-DANGXUAT"})

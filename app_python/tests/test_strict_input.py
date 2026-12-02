@@ -90,6 +90,36 @@ class TestChu(unittest.TestCase):
         self.assertIn("C06", codes(h))
 
 
+class TestChuKhongSoGiayTo(unittest.TestCase):
+    """Bắc Lũng: số giấy tờ được để trống – chỉ cảnh báo, Nhập đơn nhận chủ theo họ tên."""
+
+    def test_khong_so_chi_canh_bao(self):
+        h = hoso(chu=("NGUYỄN VĂN GIẢ; 1960; Nam",))
+        check(h)
+        self.assertFalse(h.blocked, [i.line() for i in h.issues])
+        self.assertIn("C02", codes(h, WARN))
+
+    def test_khong_so_phai_co_gioi_tinh(self):
+        h = hoso(chu=("NGUYỄN VĂN GIẢ; 1960",))
+        check(h)
+        self.assertIn("C07", codes(h))
+
+    def test_trung_ten_khong_so_bi_chan(self):
+        h = hoso(chu=("NGUYỄN VĂN GIẢ; 1960; Nam", "NGUYỄN VĂN GIẢ; 1985; Nam"))
+        check(h)
+        self.assertIn("C09", codes(h))
+
+    def test_trung_ten_co_so_ca_hai_khong_chan(self):
+        h = hoso(chu=("NGUYỄN VĂN GIẢ; 000090000001", "NGUYỄN VĂN GIẢ; 000085000002"))
+        check(h)
+        self.assertNotIn("C09", codes(h))
+
+    def test_nguoi_nop_khong_so_khong_gioi_tinh(self):
+        h = hoso(nop="TRẦN THỊ MẪU")
+        check(h)
+        self.assertFalse(any(i.where == "Người nộp" and i.code in ("C02", "C07") for i in h.issues))
+
+
 class TestNguoiNop(unittest.TestCase):
     def test_nguoi_nop_kiem_nhu_chu(self):
         h = hoso(nop="TRẦN THỊ MẪU; 0000900000123")                # 13 số
@@ -98,9 +128,10 @@ class TestNguoiNop(unittest.TestCase):
         self.assertTrue(any(i.where == "Người nộp" for i in h.issues))
 
     def test_nguoi_nop_thieu_khong_bao_2_lan(self):
+        # Bắc Lũng: người nộp chỉ cần họ tên (CCCD bỏ trống) → không T09, không C02
         h = hoso(nop="TRẦN THỊ MẪU")
         check(h)
-        self.assertIn("T09", codes(h))
+        self.assertNotIn("T09", codes(h))
         self.assertNotIn("C02", codes(h))
 
     def test_nguoi_nop_dung(self):

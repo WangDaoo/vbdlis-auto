@@ -61,8 +61,10 @@ def _check_person(h: HoSo, p: dict, w: str) -> str:
         so = ""
     elif any(c == "C03" for c, _ in p.get("_notes", [])):
         so = ""
-    elif not so:
-        _add(h, "C02", BLOCK, f"{pre}: thiếu số giấy tờ (9 hoặc 12 chữ số)", w)
+    elif not so:                         # Bắc Lũng: được để trống – Nhập đơn bỏ trống ô Số giấy tờ
+        _add(h, "C02", WARN, f"{pre}: không có số giấy tờ – Nhập đơn để trống ô Số giấy tờ, nhận chủ theo họ tên", w)
+        if not p.get("gioi_tinh"):
+            _add(h, "C07", BLOCK, f"{pre}: không có số giấy tờ nên phải ghi Giới tính (Nam/Nữ)", w)
     elif not re.fullmatch(r"\d{9}|\d{12}", so):
         _add(h, "C02", BLOCK, f"{pre}: số giấy tờ phải có 9 hoặc 12 chữ số (đang có {len(re.sub(r'\D', '', so))})", w)
         so = ""
@@ -102,6 +104,7 @@ def _check_person(h: HoSo, p: dict, w: str) -> str:
 
 def _check_chu(h: HoSo) -> None:
     seen: dict[str, int] = {}
+    ten: dict[str, tuple[int, str]] = {}            # họ tên → (chủ thứ mấy, số giấy tờ đã kiểm hợp lệ)
     for n, p in enumerate(h.chu, start=1):
         w = f"Chủ {n}"
         so = _check_person(h, p, w)
@@ -110,6 +113,13 @@ def _check_chu(h: HoSo) -> None:
                 _add(h, "C09", BLOCK, f"TB {h.tb}: Chủ {n} trùng số giấy tờ với Chủ {seen[so]}", w)
             else:
                 seen[so] = n
+        k = P.norm(p.get("ho_ten", ""))
+        if k:
+            if k in ten and not (so and ten[k][1]):
+                # không có CCCD thì app nhận chủ trong đơn theo họ tên → 2 người trùng tên sẽ lẫn nhau
+                _add(h, "C09", BLOCK, f"TB {h.tb}: Chủ {n} trùng họ tên với Chủ {ten[k][0]} mà thiếu số giấy tờ – "
+                                      "ghi số giấy tờ để phân biệt", w)
+            ten.setdefault(k, (n, so))
 
 
 def _check_thua(h: HoSo) -> None:
@@ -137,8 +147,8 @@ def _check_thua(h: HoSo) -> None:
             t["dien_tich"] = v
             if raw and raw != v:
                 _add(h, "D02", FIX, f"{pre}: diện tích \"{raw}\" → {v}", w)
-        th_rieng = t.get("thoi_han", "")
         P.resolve_mdsd(t, h.chung)
+        th_rieng = t["_rieng"]["thoi_han"]
         if not t["mdsd"]:
             _add(h, "D04", BLOCK, f"{pre}: thiếu mục đích sử dụng", w)
         elif not MDSD_RE.match(t["mdsd_goc"]):
@@ -147,8 +157,8 @@ def _check_thua(h: HoSo) -> None:
             la = [m for m in t["mdsd_goc"].split("+") if m not in MDSD_BIET]
             if la:
                 _add(h, "D11", WARN, f"{pre}: MĐSD {', '.join(la)} không có trong danh mục app biết – kiểm lại", w)
-            if t["mdsd_goc"] in P.MDSD_DAT_O:
-                _add(h, "D05", FIX, f"{pre}: MĐSD {t['mdsd_goc']} sẽ điền ODT, thời hạn Lâu dài", w)
+            if t["mdsd_goc"] in P.MDSD_DAT_O and t["mdsd_goc"] != P.MDSD_DAT_O_DIEN:
+                _add(h, "D05", FIX, f"{pre}: MĐSD {t['mdsd_goc']} sẽ điền {P.MDSD_DAT_O_DIEN} (xã), thời hạn Lâu dài", w)
         th = th_rieng or h.chung.get("thoi_han", "")
         if th and t["thoi_han"] != P.THOI_HAN_DAT_O and not _thoi_han_ok(th):
             _add(h, "D12", BLOCK, f"{pre}: thời hạn \"{th[:25]}\" sai dạng – ghi «Lâu dài», «50 năm» hoặc ngày dd/mm/yyyy", w)
@@ -189,14 +199,15 @@ def _check_tb(h: HoSo) -> None:
         _add(h, "T08", BLOCK, f"TB {h.tb}: chưa có chủ sử dụng")
     if not h.thua:
         _add(h, "T08", BLOCK, f"TB {h.tb}: chưa có thửa nào")
-    h.so_bien_nhan = P.build_bien_nhan(h.so_bien_nhan_raw, h.thua)
+    # Bắc Lũng: Số biên nhận do VBDLIS cấp lúc Lưu ở bước Tiếp nhận → Excel được để trống.
+    # Ô Excel trống mà app đã lưu số VBDLIS cấp ở lần chạy trước (ui khôi phục trước khi kiểm) → giữ số đó.
+    h.so_bien_nhan = P.build_bien_nhan(h.so_bien_nhan_raw) or h.so_bien_nhan
     if not h.so_bien_nhan:
-        _add(h, "T03", BLOCK, f"TB {h.tb}: thiếu Số biên nhận")
-    elif not P.SBN_RE.match(h.so_bien_nhan):
-        _add(h, "T04", BLOCK, f"TB {h.tb}: Số biên nhận sai định dạng (phải là KH 2959.07777.<tờ>.<thửa>…)")
-    else:
-        if not h.so_bien_nhan_raw:
-            _add(h, "T03", FIX, f"TB {h.tb}: Số biên nhận trống – đã ghép từ danh sách thửa")
+        pass                              # giai đoạn Tiếp nhận sẽ lấy số và ghi lại
+    elif not P.sbn_hop_le(h.so_bien_nhan):
+        _add(h, "T04", BLOCK, f"TB {h.tb}: Số biên nhận \"{h.so_bien_nhan[:30]}\" sai định dạng – "
+                              "ghi đủ 15 chữ số (vd 749812026001234) hoặc để trống")
+    elif P.SBN_RE.match(h.so_bien_nhan):
         want = [f"{t['so_to']}.{t['so_thua']}" for t in h.thua if t.get("so_to") and t.get("so_thua")]  # R16: bỏ thửa chưa tách được tờ/thửa
         if h.thua and want and P.pairs_of_sbn(h.so_bien_nhan) != want:  # R16: bỏ qua khi want rỗng (mọi thửa đều D01)
             _add(h, "T05", BLOCK, f"TB {h.tb}: Số biên nhận không khớp danh sách thửa (số lượng/thứ tự tờ.thửa)")
@@ -210,27 +221,52 @@ def _check_tb(h: HoSo) -> None:
         n0 = len(h.issues)
         _check_person(h, p, "Người nộp")
         for i in h.issues[n0:]:          # thiếu họ tên / số giấy tờ đã có T09 bên dưới – tránh báo 2 lần
-            if i.code in ("C01", "C02", "C10") and "thiếu" in i.message:
+            if (i.code in ("C01", "C02", "C10") and "thiếu" in i.message) or \
+                    (i.code in ("C02", "C07") and "không có số giấy tờ" in i.message):  # người nộp chỉ gõ họ tên
                 h.issues.remove(i)
     elif h.chu:
         h.nguoi_nop = dict(h.chu[0])
-    for key, label in (("ho_ten", "họ tên"), ("so_giay_to", "số giấy tờ"), ("dia_chi", "địa chỉ")):
+    # Video Tiếp nhận: người nộp chỉ gõ họ tên (CCCD bỏ trống) → chỉ bắt buộc họ tên + địa chỉ
+    for key, label in (("ho_ten", "họ tên"), ("dia_chi", "địa chỉ")):
         if not h.nguoi_nop.get(key):  # R20: bỏ điều kiện h.chu để T09 cũng bắt khi không có chủ
             _add(h, "T09", BLOCK, f"TB {h.tb}: thiếu {label} người nộp")
 
 
 def _check_files(h: HoSo) -> None:
-    kinds = {f["kind"] for f in h.files}
-    for kind, label in (("DDK", "Đơn đăng ký (DDK:)"), ("TBXN", "Thông báo xác nhận (TBXN:)")):
-        if kind not in kinds:
-            _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
-    for kind, label in (("DDK", "DDK"), ("TBXN", "TBXN")):
-        n = sum(1 for f in h.files if f["kind"] == kind)
+    # Bắc Lũng («Bước 4»): ĐƠN ĐĂNG KÝ + GIẤY TỜ + THÔNG BÁO từng thửa, đều là bản ký số
+    chon = P.chon_file(h.files, h.thua)
+    for label in chon["thieu"]:
+        _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
+    if not chon["gt"]:
+        _add(h, "P10", WARN, f"TB {h.tb}: không có file Giấy tờ (GIAY TO…pdf) – Hoàn tất chỉ tải Đơn đăng ký "
+                             "và Thông báo thửa", "File hồ sơ")
+    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+        n = sum(1 for f in h.files if f["kind"] == kind and f.get("signed"))
         if n > 1:
-            _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} – app lấy file đầu, kiểm lại", "File hồ sơ")
+            _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} đã ký – app lấy file đầu, kiểm lại", "File hồ sơ")
+    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+        if any(f["kind"] == kind for f in h.files) and not any(f["kind"] == kind and f.get("signed") for f in h.files):
+            _add(h, "P09", WARN, f"TB {h.tb}: file {label} chưa phải bản ký số (_signed) – kiểm lại", "File hồ sơ")
     pairs = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
     want = P.pairs_of_sbn(h.so_bien_nhan)
     for f in h.files:
+        if f.get("kind") == "TBT":
+            if f"{f.get('to')}.{f.get('thua')}" not in pairs:
+                _add(h, "P04", WARN, f"TB {h.tb}: file {os.path.basename(f['path'])} là thông báo thửa "
+                                     f"{f.get('to')}_{f.get('thua')} – không thuộc TB này, sẽ bỏ qua", "File hồ sơ")
+        if f.get("kind") in ("DDK", "GT", "TBT"):
+            if len(f["path"]) >= 260:
+                _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
+            elif not os.path.isfile(f["path"]) or not f["path"].lower().endswith(".pdf"):
+                _add(h, "P02", BLOCK, f"TB {h.tb}: không thấy file PDF {os.path.basename(f['path']) or f['path']}",
+                     "File hồ sơ")
+            elif f["kind"] != "TBT" and want:
+                name = os.path.basename(f["path"])          # tên dạng cũ «KH ….tờ.thửa.DDK.pdf»
+                got = P.pairs_of_sbn(name)
+                if got and got != want:
+                    _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận "
+                                          f"của TB ({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
+    for f in [f for f in h.files if f.get("kind") not in ("DDK", "GT", "TBT")]:
         path = f["path"]
         if len(path) >= 260:
             _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
@@ -246,8 +282,13 @@ def _check_files(h: HoSo) -> None:
                 _add(h, "P04", WARN, f"TB {h.tb}: tên file {name} không giống bộ thửa của TB, kiểm lại", "File hồ sơ")
 
 
-def validate(ds: Dataset, stage_c: bool = False) -> Dataset:
-    """Chạy toàn bộ kiểm tra lên Dataset (giữ nguyên issue T01/T02 đã có lúc đọc)."""
+def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_nhan=()) -> Dataset:
+    """Chạy toàn bộ kiểm tra lên Dataset (giữ nguyên issue T01/T02 đã có lúc đọc).
+
+    stage_a: có chạy Tiếp nhận → TB chưa có Số biên nhận phải có file gắn ở Tiếp nhận (TB thửa đầu hoặc Đơn).
+    da_tiep_nhan: TB đã xong Tiếp nhận theo tiến độ app (kể cả đánh dấu tay) – lượt này không Tiếp nhận lại.
+    """
+    da_tiep_nhan = set(da_tiep_nhan or ())
     for h in ds.hoso:
         h.issues = [i for i in h.issues if i.code in ("T01", "T02", "P06")]  # P06: scan_dir.attach
         _check_chu(h)
@@ -255,6 +296,12 @@ def validate(ds: Dataset, stage_c: bool = False) -> Dataset:
         _check_tb(h)
         if stage_c:
             _check_files(h)
+        if (stage_a and h.tb not in da_tiep_nhan and not h.so_bien_nhan
+                and not P.chon_file(h.files, h.thua)["tiep_nhan"]):
+            _add(h, "P11", BLOCK, f"TB {h.tb}: thiếu file gắn ở Tiếp nhận (TBT <tờ>_<thửa>.pdf hoặc DDK.pdf) – "
+                                  "gán thư mục TB trước khi chạy Tiếp nhận. Nếu TB ĐÃ tiếp nhận trên VBDLIS: "
+                                  "đặt Trạng thái ○ Đã tiếp nhận / ◐ Đã chuyển LĐ ở ô «Hồ sơ đang chọn», hoặc Dò số "
+                                  "biên nhận", "File hồ sơ")
     # Kiểm chéo giữa các TB
     sbn_owner: dict[str, str] = {}
     thua_owner: dict[str, str] = {}

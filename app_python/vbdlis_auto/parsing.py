@@ -4,16 +4,21 @@ Không có I/O ở đây — chỉ hàm thuần, dễ test.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
 PREFIX_SBN = "KH 2959.07777."
 
-THOI_HAN_MAC_DINH = "50 năm"
+# Mặc định theo video Xã Bắc Lũng («Nhập bước 2»); khi chạy thật app lấy giá trị trong Cài đặt.
+THOI_HAN_MAC_DINH = "50 năm kể từ ngày cấp Giấy chứng nhận"
 THOI_HAN_DAT_O = "Lâu dài"
-NGUON_GOC_MAC_DINH = "Công nhận QSDĐ như giao đất không thu tiền sử dụng đất"
+NGUON_GOC_MAC_DINH = "Nhà nước giao đất không thu tiền sử dụng đất"
 NGUON_GOC_DAT_O = "Công nhận QSDĐ như giao đất có thu tiền sử dụng đất"
-MDSD_DAT_O = {"ONT", "ONT+CLN", "CLN+ONT"}  # phường = đô thị → điền ODT (R15: ONT/CLN normalised to ONT+CLN at parse time)
+# Xã = nông thôn → thửa đất ở điền ONT (bản Phường Việt Yên cũ điền ODT).
+# R15: ONT/CLN được chuẩn hoá thành ONT+CLN lúc đọc.
+MDSD_DAT_O = {"ONT", "ODT", "ONT+CLN", "CLN+ONT", "ODT+CLN", "CLN+ODT"}
+MDSD_DAT_O_DIEN = "ONT"
 
 LOAI_GT_CCCD = "Căn cước công dân"
 LOAI_GT_CC = "Căn cước"
@@ -205,14 +210,21 @@ def norm_area(raw) -> tuple[str | None, str | None]:
 
 # ---------------------------------------------------------------- số biên nhận
 
-SBN_RE = re.compile(r"^KH 2959\.07777\.\d+\.\d+(-\d+\.\d+)*$")
+SBN_RE = re.compile(r"^KH 2959\.07777\.\d+\.\d+(-\d+\.\d+)*$")   # dạng cũ (Phường Việt Yên)
+SBN_SO_RE = re.compile(r"^\d{15}$")    # Bắc Lũng: VBDLIS tự cấp lúc Lưu Tiếp nhận, vd 749812026001234
 
 
-def build_bien_nhan(raw: str, thua: list[dict]) -> str:
+def sbn_hop_le(sbn: str) -> bool:
+    return bool(SBN_SO_RE.match(sbn or "") or SBN_RE.match(sbn or ""))
+
+
+def build_bien_nhan(raw: str, thua: list[dict] | None = None) -> str:
+    """Chuẩn hoá Số biên nhận ghi trong Excel. Trống → "" (VBDLIS cấp số lúc Tiếp nhận, không tự ghép)."""
     s = re.sub(r"\s+", " ", str(raw or "")).strip()
     if not s:
-        pairs = [f"{t['so_to']}.{t['so_thua']}" for t in thua if t.get("so_to") and t.get("so_thua")]
-        return PREFIX_SBN + "-".join(pairs) if pairs else ""
+        return ""
+    if re.fullmatch(r"[\d\s.]+", s) and len(re.sub(r"\D", "", s)) == 15:
+        return re.sub(r"\D", "", s)       # 7498 1202 6001 234 → 749812026001234
     if re.match(r"^kh\b", s, re.I):
         return re.sub(r"^kh\s*", "KH ", s, flags=re.I)
     if re.fullmatch(r"\d+\.\d+(-\d+\.\d+)*", s.replace(" ", "")):
@@ -234,28 +246,104 @@ def pairs_of_sbn(sbn: str) -> list[str]:
 
 # ---------------------------------------------------------------- file hồ sơ quét
 
+# Loại file:
+#   DDK  – Đơn đăng ký (DON DANG KY_07498_signed.pdf, …DDK…)
+#   GT   – Giấy tờ (GIAY TO_07498_signed.pdf)
+#   TBT  – Thông báo của 1 thửa: CHUACOGIAY_07498_{tờ}_{thửa}-TB[_signed].pdf hoặc «TBT {tờ}_{thửa}.pdf» (có to/thua)
+#   TBXN – Thông báo xác nhận (dạng cũ, 1 file cho cả hồ sơ)
+_TBT_RE = re.compile(r"(?:^| )(\d+) (\d+) tb(?: |$)")
+_TBT2_RE = re.compile(r"(?:^| )tbt (\d+) (\d+)(?: |$)")    # «TBT 56_399.pdf» (thư mục TB đợt 2)
+
+
+def file_info(name: str) -> dict:
+    """Đoán loại file theo tên → {"kind", "signed", "to", "thua"} ("kind" rỗng nếu không nhận ra)."""
+    base = os.path.splitext(os.path.basename(str(name or "")))[0]
+    n = re.sub(r"[^a-z0-9]+", " ", norm(base)).strip()
+    w = " " + n + " "
+    out = {"kind": "", "signed": " signed " in w, "to": "", "thua": ""}
+    m = _TBT_RE.search(n) or _TBT2_RE.search(n)
+    if m:
+        out.update(kind="TBT", to=str(int(m.group(1))), thua=str(int(m.group(2))))
+    elif " ddk " in w or " don dang ky " in w:
+        out["kind"] = "DDK"
+    elif " tbxn " in w or " thong bao xac nhan " in w:
+        out["kind"] = "TBXN"
+    elif " giay to " in w or w.startswith(" gt "):
+        out["kind"] = "GT"
+    return out
+
+
 def parse_file_line(line: str) -> dict:
     s = str(line).strip().strip("\"'")
     kind = ""
-    m = re.match(r"^(ddk|don\s*dang\s*ky|don|tbxn|thong\s*bao)\s*:", s.strip(), re.I)  # R14: khớp trực tiếp, không qua norm()
+    # R14: khớp trực tiếp, không qua norm(); «D:\…» là ổ đĩa chứ không phải tiền tố
+    m = re.match(r"^(ddk|don\s*dang\s*ky|don|tbxn|thong\s*bao|gt|giay\s*to|tb)\s*:", s.strip(), re.I)
     if m and not re.match(r"^[a-z]:[\\/]", s, re.I):
-        kind = "DDK" if m.group(1).lower().startswith(("ddk", "don")) else "TBXN"  # R14: so sánh lowercase vì re.I giữ case gốc
+        pre = re.sub(r"\s+", "", m.group(1).lower())       # R14: so sánh lowercase vì re.I giữ case gốc
+        kind = ("DDK" if pre.startswith(("ddk", "don")) else "GT" if pre in ("gt", "giayto")
+                else "TB" if pre == "tb" else "TBXN")
         s = s.split(":", 1)[1].strip()
     s = re.sub(r"^file:/+", "", s, flags=re.I).replace("%20", " ")
-    return {"raw": str(line).strip(), "kind": kind, "path": s}
+    info = file_info(s)
+    if kind == "TB":                          # «TB:» = thông báo của thửa → tờ/thửa lấy từ tên file
+        kind = "TBT" if info["kind"] == "TBT" else "TBXN"
+    out = {"raw": str(line).strip(), "kind": kind or info["kind"], "path": s, "signed": info["signed"]}
+    if out["kind"] == "TBT":
+        out.update(to=info["to"], thua=info["thua"])
+    return out
+
+
+def chon_file(files: list[dict], thua: list[dict]) -> dict:
+    """Chọn file cho từng chỗ cần tải lên (ưu tiên bản ký số «_signed» cho Hoàn tất).
+
+    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tiep_nhan": path|"", "thieu": [nhãn…]}
+      Thiếu Giấy tờ (gt rỗng) không tính là thiếu – bỏ qua chỗ tải Giấy tờ.
+      tiep_nhan = file gắn ở Tiếp nhận («Đơn đăng ký+GT»): TB thửa đầu (bản chưa ký), không có thì Đơn đăng ký.
+    """
+    def best(cands: list[dict], signed: bool) -> str:
+        cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
+        return cands[0]["path"] if cands else ""
+
+    by = lambda k: [f for f in files if f.get("kind") == k]
+    out = {"ddk": best(by("DDK"), True), "gt": best(by("GT"), True), "tb": {}, "tiep_nhan": "", "thieu": []}
+    tbt = by("TBT")
+    for t in thua:
+        key = f"{t.get('so_to')}.{t.get('so_thua')}"
+        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == key]
+        if mine:
+            out["tb"][key] = best(mine, True)
+    if not out["ddk"]:
+        out["thieu"].append("Đơn đăng ký (DON DANG KY…_signed.pdf)")
+    # Giấy tờ không bắt buộc: dữ liệu đợt 2 chỉ có DDK.pdf + TBT tờ_thửa.pdf (validator cảnh báo P10)
+    for t in thua:
+        key = f"{t.get('so_to')}.{t.get('so_thua')}"
+        if key not in out["tb"]:
+            out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "
+                                f"(CHUACOGIAY_…_{t.get('so_to')}_{t.get('so_thua')}-TB_signed.pdf)")
+    if thua:
+        k0 = f"{thua[0].get('so_to')}.{thua[0].get('so_thua')}"
+        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == k0]
+        out["tiep_nhan"] = best(mine, False)
+    out["tiep_nhan"] = out["tiep_nhan"] or best(by("DDK"), False)
+    return out
 
 
 def resolve_mdsd(t: dict, chung: dict) -> None:
     """Điền MĐSD/thời hạn/nguồn gốc theo thứ tự: riêng của thửa → cột chung → mặc định theo MĐSD."""
-    mdsd = (t.get("mdsd") or chung.get("mdsd") or "").upper().replace(" ", "")
+    # Giá trị người dùng ghi riêng cho thửa – giữ từ lần đầu để kiểm tra lại (validate chạy nhiều lần)
+    # không coi giá trị mặc định app đã điền là do người dùng ghi.
+    if "_rieng" not in t:
+        t["_rieng"] = {k: t.get(k, "") for k in ("mdsd", "thoi_han", "nguon_goc")}
+    r = t["_rieng"]
+    mdsd = (r["mdsd"] or chung.get("mdsd") or "").upper().replace(" ", "")
     t["mdsd_goc"] = mdsd
-    dat_o = mdsd in MDSD_DAT_O or mdsd == "ODT"
-    if mdsd in MDSD_DAT_O:
-        mdsd = "ODT"
+    dat_o = mdsd in MDSD_DAT_O
+    if dat_o:
+        mdsd = MDSD_DAT_O_DIEN
     t["mdsd"] = mdsd
     if dat_o:
         t["thoi_han"] = THOI_HAN_DAT_O
-        t["nguon_goc"] = t.get("nguon_goc") or NGUON_GOC_DAT_O
+        t["nguon_goc"] = r["nguon_goc"] or NGUON_GOC_DAT_O
     else:
-        t["thoi_han"] = t.get("thoi_han") or chung.get("thoi_han") or THOI_HAN_MAC_DINH
-        t["nguon_goc"] = t.get("nguon_goc") or chung.get("nguon_goc") or NGUON_GOC_MAC_DINH
+        t["thoi_han"] = r["thoi_han"] or chung.get("thoi_han") or THOI_HAN_MAC_DINH
+        t["nguon_goc"] = r["nguon_goc"] or chung.get("nguon_goc") or NGUON_GOC_MAC_DINH

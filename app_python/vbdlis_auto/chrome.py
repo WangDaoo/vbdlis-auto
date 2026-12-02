@@ -6,7 +6,8 @@ Nguyên tắc (README §2, §7, §10):
 - Chrome thường, KHÔNG có cờ tự động hóa. Đăng nhập: người dùng tự gõ, hoặc app điền hộ qua cổng
   DevTools (cdp.py) bằng tài khoản / mật khẩu / mã Google Authenticator người dùng gõ vào app
   (chỉ giữ trong bộ nhớ). Gặp captcha → người dùng tự làm. App gắn Selenium vào sau (debugger_address).
-- Không chép / tiêm cookie giữa các luồng.
+- Không chép / tiêm cookie giữa các luồng. Ngoại lệ: người dùng chủ động chọn 1 hồ sơ Chrome có sẵn
+  để chép (chỉ đọc bản gốc) vào 1 luồng – import_profile().
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import urllib.request
 
 from . import config
 
-LOGIN_JS = r"""
+LOGIN_JS = "const isAcc = " + config.ACCOUNT_JS + ";" + r"""
 const sel = 'header *, nav *, .navbar *, .main-header *, .page-header *, .top-menu *, .user-info *, .dropdown-user *';
 const vals = new Set();
 for (const el of document.querySelectorAll(sel)) {
@@ -29,7 +30,7 @@ for (const el of document.querySelectorAll(sel)) {
   const r = el.getBoundingClientRect();
   if (!r.width || !r.height) continue;
   const t = (el.textContent || '').trim();
-  if (/^bgi\.[\w.]+$/i.test(t)) vals.add(t.toLowerCase());
+  if (isAcc(el, t)) vals.add(t.toLowerCase());
 }
 return {url: location.href, pw: !!document.querySelector('input[type=password]'), names: [...vals]};
 """
@@ -298,6 +299,120 @@ def reset_profile(n: int, settings: config.Settings) -> tuple[bool, str]:
     return True, f"Đã xóa dữ liệu phiên Chrome luồng {n} ({prof})"
 
 
+# ---------------------------------------------------------------- Dùng hồ sơ Chrome có sẵn cho 1 luồng
+# Chrome mới không cho bật cổng gỡ lỗi trên thư mục dữ liệu mặc định → CHÉP hồ sơ người dùng chọn
+# (chỉ đọc bản gốc) sang thư mục luồng. Không chép bộ nhớ đệm, tiện ích, mật khẩu đã lưu.
+IMPORT_SKIP_DIRS = {
+    "cache", "code cache", "gpucache", "dawncache", "dawngraphitecache", "dawnwebgpucache", "grshadercache",
+    "shadercache", "graphitedawncache", "blob_storage", "crashpad", "extensions", "local extension settings",
+    "extension state", "extension rules", "extension scripts", "sync extension settings",
+    "managed extension settings", "cachestorage", "scriptcache", "optimization guide prediction models",
+    "safe browsing", "download service", "feature engagement tracker",
+}
+IMPORT_SKIP_FILES = {"lockfile", "secure preferences", "login data", "login data-journal",
+                     "login data for account", "login data for account-journal", "singletonlock",
+                     "singletoncookie", "singletonsocket"}
+
+
+def chrome_user_data_dir() -> str:
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Google", "Chrome", "User Data")
+
+
+def list_chrome_profiles(user_data: str | None = None) -> list[tuple[str, str, str]]:
+    """[(thư mục, tên hồ sơ, tài khoản Google)] đọc từ Local State của Chrome (chỉ đọc)."""
+    ud = user_data or chrome_user_data_dir()
+    try:
+        with open(os.path.join(ud, "Local State"), encoding="utf-8") as f:
+            cache = (json.load(f).get("profile") or {}).get("info_cache") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for d, info in cache.items():
+        if isinstance(info, dict) and os.path.isdir(os.path.join(ud, d)):
+            out.append((d, str(info.get("name") or d), str(info.get("user_name") or "")))
+    return sorted(out, key=lambda x: x[1].lower())
+
+
+def _import_ignore(src: str, names: list[str]) -> set[str]:
+    out = set()
+    for x in names:
+        lx = x.lower()
+        p = os.path.join(src, x)
+        if (lx in IMPORT_SKIP_DIRS and os.path.isdir(p)) or (lx in IMPORT_SKIP_FILES and not os.path.isdir(p)):
+            out.add(x)
+    return out
+
+
+def import_profile(n: int, settings: config.Settings, src_dir: str, user_data: str | None = None) -> tuple[bool, str]:
+    """Chép hồ sơ Chrome src_dir (vd «Profile 21») của Chrome thường sang hồ sơ luồng n.
+    Bản gốc chỉ được đọc. Hồ sơ cũ của luồng được đổi tên thành <w n>.bak-<giờ>, không xoá."""
+    ud = user_data or chrome_user_data_dir()
+    src = os.path.join(ud, src_dir)
+    bad = (not src_dir or src_dir.strip(" .") == "" or any(c in src_dir for c in "/\\:")
+           or os.path.normpath(src_dir) != src_dir)
+    if bad or not os.path.isdir(src):
+        return False, f"Không thấy hồ sơ Chrome «{src_dir}»"
+    if _profile_in_use(ud):
+        return False, "Chrome thường đang mở – đóng HẾT cửa sổ Chrome (kể cả chạy ngầm) rồi làm lại"
+    port = config.port_of(n)
+    prof = config.profile_dir(n, settings)
+    if devtools_tabs(port) is not None or _profile_in_use(prof):
+        return False, f"Chrome luồng {n} đang mở – đóng Chrome luồng {n} trước"
+    try:
+        with open(os.path.join(ud, "Local State"), encoding="utf-8") as f:
+            crypt = json.load(f).get("os_crypt")
+    except (OSError, ValueError, AttributeError):
+        crypt = None
+    if not isinstance(crypt, dict):
+        return False, "Không đọc được khoá mã hoá trong «Local State» của Chrome – không chép được phiên"
+    bak = ""
+    if os.path.exists(prof):
+        bak = f"{prof}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.rename(prof, bak)
+        except OSError as e:
+            return False, f"Không cất được hồ sơ cũ của luồng {n}: {e}"
+    errs: list = []
+    try:
+        shutil.copytree(src, os.path.join(prof, "Default"), ignore=_import_ignore)
+    except shutil.Error as e:            # file lẻ không đọc được (đang bị giữ) – vẫn chép phần còn lại
+        errs = list(e.args[0]) if e.args and isinstance(e.args[0], list) else [str(e)]
+    except OSError as e:
+        shutil.rmtree(prof, ignore_errors=True)
+        if bak:
+            try:
+                os.rename(bak, prof)
+            except OSError:
+                pass
+        return False, f"Chép hồ sơ thất bại: {e}"
+    try:
+        with open(os.path.join(prof, "Local State"), "w", encoding="utf-8") as f:
+            json.dump({"os_crypt": crypt}, f)
+        pref = os.path.join(prof, "Default", "Preferences")
+        if os.path.exists(pref):        # bỏ đăng ký tiện ích (tiện ích nạp từ thư mục ngoài vẫn có thể chạy)
+            with open(pref, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                data.pop("extensions", None)
+                with open(pref, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+    except (OSError, ValueError) as e:
+        shutil.rmtree(prof, ignore_errors=True)
+        if bak:
+            try:
+                os.rename(bak, prof)
+            except OSError:
+                pass
+        return False, f"Đã chép nhưng không ghi được cấu hình hồ sơ: {e} – đã trả lại hồ sơ cũ"
+    _no_password_prompt(prof)
+    msg = f"Đã chép hồ sơ «{src_dir}» sang luồng {n} ({prof})"
+    if bak:
+        msg += f"; hồ sơ cũ cất ở {bak}"
+    if errs:
+        msg += f"; {len(errs)} file không chép được (bỏ qua)"
+    return True, msg
+
+
 class Session:
     """Selenium gắn vào Chrome của một luồng. Cần chromedriver (Selenium Manager tự tải nếu chưa có)."""
 
@@ -340,14 +455,7 @@ class Session:
             return False, "S-DANGXUAT – không ở trang VBDLIS"
         if info.get("pw"):
             return False, "S-DANGXUAT – đang hiện ô mật khẩu (chưa đăng nhập)"
-        names = info.get("names") or []
-        if len(names) != 1:
-            return False, "S-DANGXUAT – không thấy đúng 1 tên tài khoản bgi.* ở đầu trang"
-        me = names[0]
-        acc = (self.settings.tai_khoan or "").strip().lower()
-        if acc and me != acc:
-            return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"
-        return True, me
+        return config.judge_login(info.get("names"), self.settings.tai_khoan)
 
     def hide(self) -> None:
         if self.driver:

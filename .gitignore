@@ -18,3 +18,7 @@ anh-loi/
 *.log
 settings.json
 appsettings.json
+
+# Ngoại lệ: file mẫu DỮ LIỆU GIẢ (tạo bằng mau-excel/tao_mau.py) – được đẩy lên
+!mau-excel/*.xlsx
+!mau-excel/bac-lung_thu-muc-scan-MAU/**/*.pdf

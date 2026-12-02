@@ -76,7 +76,7 @@ Một màn hình, đọc từ trên xuống: **chọn file → gán thư mục �
 - **Mỗi luồng một dòng:** TB đang làm và 6 bước (xanh lá = xong, xanh dương = đang làm, đỏ = lỗi).
 - **Dải «Chờ bạn»:** chỉ hiện khi có việc cho bạn (luồng lỗi phiên, TB cần kiểm tra tay, đang tạm dừng) hoặc để báo số TB lỗi dữ liệu sẽ bị bỏ qua.
 - **Chi tiết TB** (bấm đúp một dòng): cửa sổ riêng với các tab *Tổng quát · Chủ sử dụng · Thửa đất · Giấy tờ quét · Nhật ký TB*, nút **◄ TB trước / TB sau ►**, và nút mở thư mục TB.
-- **Cài đặt:** số luồng, chế độ Mô phỏng/Thật, chạy thử, giai đoạn A/B/C… (khóa lúc đang chạy).
+- **Cài đặt:** số luồng, chế độ Mô phỏng/Thật, chạy thử… (khóa lúc đang chạy). Không còn ô chọn giai đoạn: công đoạn tự xác định theo trạng thái từng TB.
 - **Menu ≡:** tạo file Excel mẫu, mở nhật ký, mở thư mục dữ liệu, quên tiến độ của file.
 
 Các mức thông báo (cột «Vấn đề» và chi tiết TB):
@@ -101,7 +101,7 @@ Sơ đồ mọi trường hợp thiếu / sai dữ liệu: [../SO_DO_TRUONG_HOP.
    - Mỗi luồng dùng một thư mục hồ sơ riêng `%LOCALAPPDATA%\VbdlisAuto\profiles\wN` và cổng DevTools `9221+N`.
 2. Trong cửa sổ Chrome đó, bạn tự gõ mật khẩu và mã **Google Authenticator**. App **không** lưu mật khẩu hay mã OTP.
 3. Bấm **Kiểm tra**.
-   - App gắn Selenium vào Chrome đang mở và đọc tên tài khoản `bgi.*` ở đầu trang.
+   - App gắn Selenium vào Chrome đang mở và đọc tên tài khoản ở đầu trang (vd `abcct123`, `bgi.xxx`).
    - Nếu có ô *Tài khoản chuyên viên* ở tab Cài đặt, app so tên đọc được với ô đó.
 4. Phiên nằm trong hồ sơ Chrome của luồng đó. Lần sau mở app, phiên vẫn còn cho tới khi VBDLIS tự cho hết hạn.
 
@@ -130,10 +130,14 @@ Bật ở **Cài đặt → Tăng tốc trang VBDLIS**. Có hiệu lực từ l�
 ## Chạy nhiều luồng
 
 - Chọn số luồng từ 1 đến 32. Các luồng lấy TB từ một hàng đợi chung, mỗi luồng làm một TB tại một thời điểm.
-- **Giai đoạn:**
-  - A: Tiếp nhận → ○
-  - B: Nhập đơn → chuyển Lãnh đạo → ◐
-  - C: Hồ sơ quét → Kết ISO → Trả hồ sơ → ✓
+- **Công đoạn tự xác định** (không còn ô chọn giai đoạn): mỗi TB làm tiếp đúng phần còn lại theo trạng thái:
+  - ○ Chưa làm → A: Tiếp nhận → ○ → B: Nhập đơn → chuyển Lãnh đạo → ◐, rồi **dừng chờ Lãnh đạo ký** (cùng lượt không làm 5 tác vụ).
+  - ◐ → C: 5 tác vụ → Kết ISO → Trả hồ sơ → ✓ (cần gán thư mục TB). Chưa thấy hồ sơ ở «Xử lý công việc» → `W-CHOHOSO-LD`, giữ ◐, lượt sau thử lại.
+  - ⏸ Tạm hoãn / ✓ Xong → không chạy.
+- **Ô «Hồ sơ đang chọn»** (thanh bên phải, như ô Trạng thái của tiện ích): xem và sửa trạng thái TB đang chọn
+  (○ Chưa làm · ○ Đã tiếp nhận · ◐ Đã chuyển LĐ · ✓ Xong · ⏸ Tạm hoãn · ↺ Làm lại từ Tiếp nhận). Chỉ đổi tiến độ app ghi,
+  không bấm gì trên VBDLIS. Nhiều TB: tick rồi chuột phải ▸ Đặt trạng thái (hoặc menu Chạy).
+  **TB đã làm tay trên VBDLIS phải đặt ○/◐ trước khi chạy**, nếu không app Tiếp nhận MỚI → hồ sơ TRÙNG.
 - **Chạy thử** (mặc định bật): dừng ngay trước nút ⚠ không hoàn tác được đầu tiên → ◇.
 - **Nút ⚠** (Lưu, Thực thi, Kết ISO, Trả hồ sơ):
   - Trước khi bấm, app ghi mốc `bam`; khi thấy trang xác nhận thì ghi `xacnhan`.

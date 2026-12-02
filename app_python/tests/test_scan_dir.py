@@ -15,7 +15,8 @@ def _touch(path):
 
 
 def _hoso(tb, so_to, so_thua):
-    return HoSo(tb=tb, row=2, so_bien_nhan=f"KH 2959.07777.{so_to}.{so_thua}", dia_chi="Phường Giả",
+    sbn = f"KH 2959.07777.{so_to}.{so_thua}"
+    return HoSo(tb=tb, row=2, so_bien_nhan=sbn, so_bien_nhan_raw=sbn, dia_chi="Phường Giả",
                 chu=[{"ho_ten": "NGUYỄN VĂN GIẢ", "so_giay_to": "000090000001", "loai_giay_to": "CCCD",
                       "nam_sinh": "1990", "gioi_tinh": "Nam", "dia_chi": "Phường Giả"}],
                 thua=[{"so_to": so_to, "so_thua": so_thua, "dien_tich": "100", "mdsd": "ONT",
@@ -28,6 +29,8 @@ class ScanDirTest(unittest.TestCase):
         r = self.root
         _touch(os.path.join(r, "TB 9101", "KH 2959.07777.12.345.DDK.pdf"))
         _touch(os.path.join(r, "TB 9101", "KH 2959.07777.12.345.TBXN.pdf"))
+        _touch(os.path.join(r, "TB 9101", "GIAY TO_07498_signed.pdf"))                  # Bắc Lũng: Giấy tờ
+        _touch(os.path.join(r, "Noi dong", "CHUACOGIAY_07498_12_345-TB_signed.pdf"))   # thông báo thửa để chung
         _touch(os.path.join(r, "TB 9101", "ghi chu.pdf"))                     # không DDK/TBXN → bỏ qua
         _touch(os.path.join(r, "lo 2", "TB_09102", "KH 2959.07777.13.1.DDK.pdf"))   # lồng 1 tầng, thiếu TBXN
         _touch(os.path.join(r, "TB 9103", "KH 2959.07777.99.9.DDK.pdf"))       # sai số biên nhận
@@ -58,7 +61,7 @@ class ScanDirTest(unittest.TestCase):
         self.assertEqual(info["matched"], 3)
         self.assertEqual(info["missing"], ["9104"])
         h1, h2, h3, h4 = self.ds.hoso
-        self.assertEqual(sorted(f["kind"] for f in h1.files), ["DDK", "TBXN"])
+        self.assertEqual(sorted(f["kind"] for f in h1.files), ["DDK", "GT", "TBT", "TBXN"])
         self.assertTrue(any(i.code == "P06" and i.level == WARN for i in h1.issues))
         self.assertTrue(any(i.code == "P08" for i in self.ds.file_issues))
 
@@ -66,7 +69,7 @@ class ScanDirTest(unittest.TestCase):
         codes = {h.tb: {i.code for i in h.issues if i.level == BLOCK} for h in self.ds.hoso}
         self.assertNotIn("P01", codes["9101"])
         self.assertTrue(any(i.code == "P06" for i in h1.issues), "validate() không được xóa P06")
-        self.assertIn("P01", codes["9102"])           # thiếu TBXN
+        self.assertIn("P01", codes["9102"])           # thiếu Giấy tờ / Thông báo thửa
         self.assertIn("P05", codes["9103"])           # số biên nhận trong tên file không khớp
         self.assertTrue(codes["9104"] & {"P01", "P02"})   # không có thư mục
 
@@ -82,8 +85,9 @@ class ScanDirTest(unittest.TestCase):
         h = self.ds.hoso[0]
         h.files = [{"raw": "x", "kind": "DDK", "path": r"C:\khong_co\x.DDK.pdf"}]
         scan_dir.attach(self.ds, self.root)
-        self.assertEqual(len(h.files), 1)
         self.assertEqual(h.files[0]["raw"], "x")
+        self.assertFalse(any(f.get("src") == "dir" for f in h.files))       # không gắn file thư mục TB
+        self.assertEqual([f["kind"] for f in h.files[1:]], ["TBT"])          # chỉ bổ sung thông báo thửa
 
     def test_normalize_dir_input(self):
         self.assertEqual(scan_dir.normalize_dir_input(""), "")
@@ -97,7 +101,7 @@ class ScanDirTest(unittest.TestCase):
         self.assertEqual(scan_dir.find_tb_dirs(os.path.join(self.root, "khong_ton_tai")), {})
         prev = scan_dir.scan_preview(self.root)
         self.assertEqual(list(prev.keys()), ["9101", "9102", "9103", "9999"])
-        self.assertEqual(sorted(f["kind"] for f in prev["9101"]), ["DDK", "TBXN"])
+        self.assertEqual(sorted(f["kind"] for f in prev["9101"]), ["DDK", "GT", "TBXN"])
         self.assertEqual([f["kind"] for f in prev["9102"]], ["DDK"])
 
 

@@ -118,7 +118,7 @@ Tab Tổng quan hiện số liệu của cả file. Các tab còn lại hiện *
 | Địa chỉ VBDLIS | ô chữ | `https://bgi.mplis.gov.vn/` |
 | Chrome (trống = tự tìm) | ô chữ + nút **Chọn…** | trống |
 | chromedriver (trống = tự tải) | ô chữ + nút **Chọn…** | trống |
-| Tài khoản chuyên viên (bgi.…) | ô chữ | trống. Dùng để so với tên đang đăng nhập |
+| Tài khoản chuyên viên (đúng chữ ở đầu trang VBDLIS) | ô chữ | trống. Dùng để so với tên đang đăng nhập, vd `abcct123` hay `bgi.xxx` (không bắt buộc có `bgi.`) |
 | Phường/Xã | ô chữ | Phường Việt Yên (…) |
 | Quy trình | ô chữ | `XA_KH2959` |
 | Điều kiện cấp giấy | danh sách chọn (4 mục) | Chưa đủ điều kiện cấp giấy |
@@ -157,10 +157,11 @@ Các khối xếp từ trên xuống dưới:
 | Điều khiển | Kiểu | Ghi chú |
 |---|---|---|
 | Số luồng (hồ sơ chạy cùng lúc) | ô số 1–4 | Đổi số này thì các dòng phiên ở §4.1 đổi theo |
+| Chỉ chạy luồng | ô chữ, vd `2`, `2,3`, `2-4` | Chỉ mở các luồng này khi Chạy (vd chỉ L2 đã đăng nhập); trống = mọi luồng L1…Số luồng. Ghi luồng lớn hơn Số luồng → nút Chạy báo lỗi |
 | Mô phỏng / Thật (VBDLIS) | 2 nút chọn | Thật hiện khóa nút Chạy |
 | Chạy thử (dừng trước nút Lưu/Thực thi) | ô tick, mặc định **bật** | Dừng ngay trước bước không hoàn tác được |
-| Giai đoạn: A · B · C | 3 ô tick, mặc định A và B bật | Bật C thì file được kiểm tra lại (thêm mã P) |
-| Ghi chú | chữ xám | «A Tiếp nhận · B Nhập đơn → LĐ · C Hồ sơ quét → Kết ISO → Trả» |
+| Công đoạn | chữ xám (không còn ô tick giai đoạn) | Tự xác định theo trạng thái từng TB: ○ chưa làm → Tiếp nhận + Nhập đơn → dừng ◐ chờ LĐ ký; ◐ → 5 tác vụ (khi đã gán thư mục TB). Dòng xám cho biết lượt tới làm gì |
+| Hồ sơ đang chọn | ‹ TB › · ô Trạng thái · gợi ý · «→ TB chưa xong» · «Chi tiết…» | Ô Trạng thái như tiện ích: ○ Chưa làm / ○ Đã tiếp nhận / ◐ Đã chuyển LĐ / ✓ Xong / ⏸ Tạm hoãn / ↺ Làm lại từ Tiếp nhận. Chỉ đổi tiến độ app ghi (hỏi xác nhận, hạ mức thì cảnh báo TRÙNG) |
 
 ### 4.4 ▣ Điều khiển
 - **▶ Chạy**: nút nổi bật. Chỉ bấm được khi đã nạp file, không có lỗi cấp file, còn ít nhất 1 TB đủ dữ liệu và đang ở chế độ Mô phỏng. TB lỗi dữ liệu (⛔) luôn bị bỏ qua, không nhập.
@@ -213,7 +214,7 @@ Cảnh báo: **⚠ Mỗi luồng chỉ để ĐÚNG 1 tab VBDLIS.** Hai tab chun
 - **Mở Chrome** mở Chrome *thường*, không có cờ tự động hóa, dùng hồ sơ riêng `%LOCALAPPDATA%\VbdlisAuto\profiles\wN` và cổng `9221+N`.
   - Nếu Chrome của luồng đó đã mở sẵn thì app dùng lại, không mở thêm.
   - Nếu hồ sơ đang bị một Chrome khác giữ (mở không có cổng) thì app báo người dùng đóng cửa sổ đó.
-- **Kiểm tra** gắn Selenium vào Chrome, đọc tên tài khoản `bgi.*` trên trang và so với *Tài khoản chuyên viên* ở tab Cài đặt (nếu có điền).
+- **Kiểm tra** gắn Selenium vào Chrome, đọc tên tài khoản ở đầu trang (vd `abcct123`, `bgi.xxx`) và so với *Tài khoản chuyên viên* ở tab Cài đặt (nếu có điền).
   - Lần đầu bấm, app hỏi có cho tự tải chromedriver không (khoảng 10 MB).
 - **Ẩn / Hiện** đưa cửa sổ Chrome ra ngoài màn hình hoặc kéo về lại. Phiên vẫn giữ.
 - Mọi thao tác trong cửa sổ này chạy nền, nên không làm treo giao diện. Kết quả về trên dòng trạng thái của luồng.
@@ -265,7 +266,7 @@ Cảnh báo: **⚠ Mỗi luồng chỉ để ĐÚNG 1 tab VBDLIS.** Hai tab chun
 | login | Đang ở trang đăng nhập | đỏ `#b00020` |
 | tabs | Có 2 tab VBDLIS trong cùng hồ sơ – đóng bớt | đỏ |
 | vbdlis | Đang ở VBDLIS – bấm Kiểm tra để xác nhận | nâu cam `#9a5b00` |
-| ok | Đã đăng nhập: bgi.xxx | xanh lá `#107c10` |
+| ok | Đã đăng nhập: abcct123 | xanh lá `#107c10` |
 | err | Lỗi gắn Selenium / sai tài khoản | đỏ |
 
 ### 7.4 Trạng thái luồng (bảng «Các luồng» ở tab Tổng quan)
@@ -323,6 +324,7 @@ Bảng có các cột: Luồng, Trạng thái, Đang làm (số TB), Ghi chú.
 ### 9.2 Quy tắc
 - Các luồng lấy TB từ **một hàng đợi chung**. Mỗi luồng làm một TB tại một thời điểm.
 - Chạy lại thì app bỏ qua TB đã xong và **làm tiếp từ giai đoạn chưa xong**. Ví dụ: TB đã ○ thì chỉ chạy B.
+- Không còn ô chọn giai đoạn: lượt chạy xét đủ A → B → C theo trạng thái từng TB. Chạy thật, TB vừa chuyển Lãnh đạo thì dừng ở ◐ (chờ ký); lượt sau làm 5 tác vụ. ⏸ Tạm hoãn thì không chạy.
 - Ở mỗi nút ⚠, app ghi mốc «đã bấm» trước khi bấm và mốc «đã xác nhận» sau khi thấy trang xác nhận. Nếu có lỗi nằm giữa hai mốc, TB chuyển sang **⚠ Cần kiểm tra tay**.
 
 ### 9.3 Xử lý lỗi lúc chạy (cột «Hành động» trong danh mục mã)
