@@ -4,7 +4,7 @@ Chứa toàn bộ mã nguồn của gói vbdlis_auto (models, config, catalog, p
 validator, excel_io, state, sbn_match, cdp, chrome, np_lib, engine, tao_file_mau, ui) dưới dạng mã nguồn thuần
 để chạy độc lập hoặc chỉnh sửa trực tiếp trong 1 file duy nhất.
 
-Cách chạy (cần Python 3.11+, pip install openpyxl selenium websocket-client):
+Cách chạy (cần Python 3.11+, pip install openpyxl selenium websocket-client sider-captcha-solver):
     python vbdlis_auto_all_in_one.py
     python vbdlis_auto_all_in_one.py "D:\duong\dan\file.xlsx"
 """
@@ -2740,7 +2740,9 @@ Nguyên tắc (README §2, §7, §10):
   Hai tab chung một hồ sơ trên trang thật bị văng → app không bao giờ mở tab thứ hai.
 - Chrome thường, KHÔNG có cờ tự động hóa. Đăng nhập: người dùng tự gõ, hoặc app điền hộ qua cổng
   DevTools (cdp.py) bằng tài khoản / mật khẩu / mã Google Authenticator người dùng gõ vào app
-  (chỉ giữ trong bộ nhớ). Gặp captcha → người dùng tự làm. App gắn Selenium vào sau (debugger_address).
+  (chỉ giữ trong bộ nhớ). CAPTCHA slider (#vbd-ajax-recaptcha): Session.solve_captcha() nhờ
+  sider_captcha_solver kéo; không giải được thì đưa cửa sổ lên để người dùng làm tay.
+  App gắn Selenium vào sau (debugger_address).
 - Không chép / tiêm cookie giữa các luồng. Ngoại lệ: người dùng chủ động chọn 1 hồ sơ Chrome có sẵn
   để chép (chỉ đọc bản gốc) vào 1 luồng – import_profile().
 """
@@ -2756,6 +2758,54 @@ import time
 import urllib.request
 
 from . import config
+# --- AI giải CAPTCHA slider (#vbd-ajax-recaptcha). os / time đã import phía trên. ---
+import tempfile
+try:
+    from selenium.webdriver.common.action_chains import ActionChains
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
+except ImportError:          # thiếu selenium thì Session.attach cũng không chạy; không chặn cả app lúc import
+    ActionChains = By = WebDriverWait = EC = None  # type: ignore
+try:
+    from sider_captcha_solver import solve as sider_solve
+except ImportError:
+    sider_solve = None       # type: ignore
+try:                         # bản PyPI 1.0.3 không có hàm solve, chỉ có CaptchaPredictor
+    from sider_captcha_solver import CaptchaPredictor as _SiderPredictor
+except ImportError:
+    _SiderPredictor = None   # type: ignore
+_sider_predictor = None
+
+
+def _sider_distance(path: str) -> float:
+    """Khoảng cách kéo (px). Nhận cả API mới solve()['distance'] và API 1.0.3 gap_x - slider_x."""
+    global _sider_predictor
+    result = None
+    if sider_solve is not None:
+        try:
+            result = sider_solve(path, detailed=True)
+        except TypeError:
+            result = sider_solve(path)
+    elif _SiderPredictor is not None:
+        if _sider_predictor is None:
+            _sider_predictor = _SiderPredictor(model_path="best", device="auto")
+        result = _sider_predictor.predict(path)
+    else:
+        raise RuntimeError("chua cai sider-captcha-solver")
+    if isinstance(result, (int, float)):
+        return float(result)
+    if not isinstance(result, dict):
+        raise RuntimeError(f"AI tra {type(result).__name__}")
+    if result.get("distance") is not None:
+        return float(result["distance"])
+    if result.get("sliding_distance") is not None:
+        return float(result["sliding_distance"])
+    gx, sx = result.get("gap_x"), result.get("slider_x")
+    if gx is not None and sx is not None:
+        return float(gx) - float(sx)
+    raise RuntimeError("AI khong tra khoang cach")
+# ------------------------------------------------------------------------------------
 
 LOGIN_JS = "const isAcc = " + config.ACCOUNT_JS + ";" + r"""
 const sel = 'header *, nav *, .navbar *, .main-header *, .page-header *, .top-menu *, .user-info *, .dropdown-user *';
@@ -3218,6 +3268,123 @@ class Session:
             except Exception:
                 pass
         return cdp.has_captcha(self.n, self.settings)
+
+    def _say(self, msg: str) -> None:
+        try:
+            print(f"[Luong {self.n}] {msg}", flush=True)
+        except (UnicodeEncodeError, OSError, AttributeError, ValueError):
+            pass
+
+    @staticmethod
+    def _png_size(data: bytes) -> tuple[int, int]:
+        import struct
+        if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", data[16:24])
+        return 0, 0
+
+    def _captcha_gone(self) -> bool:
+        """Khung #vbd-ajax-recaptcha đã mất hoặc không còn hiện."""
+        if self.driver is None:
+            return False
+        try:
+            els = self.driver.find_elements(By.ID, "vbd-ajax-recaptcha")
+        except Exception:
+            return not self.has_captcha()
+        if not els:
+            return True
+        try:
+            if not els[0].is_displayed():
+                return True
+        except Exception:
+            pass
+        return not self.has_captcha()
+
+    def _drag_slider(self, slider_el, distance: float) -> None:
+        """Kéo 80% quãng đường rồi 20% còn lại, một chuỗi ActionChains (perform tách rời hay bị reset chuột)."""
+        total = int(round(distance))
+        fast = int(round(total * 0.8))
+        slow = total - fast
+        action = ActionChains(self.driver)
+        action.click_and_hold(slider_el).pause(0.12)
+        steps = 6
+        prev = 0
+        for i in range(1, steps + 1):
+            cur = int(round(fast * i / steps))
+            action.move_by_offset(cur - prev, 0).pause(0.02)
+            prev = cur
+        action.pause(0.15)
+        action.move_by_offset(slow, 0).pause(0.1)
+        action.release()
+        action.perform()
+
+    def solve_captcha(self) -> bool:
+        """Đợi CAPTCHA slider → chụp ảnh nền → AI tính khoảng cách → kéo chuột → kiểm tra.
+
+        CSS lấy từ F12: nền là canvas đầu trong #vbd-ajax-recaptcha, nút kéo là .sliderbg.
+        Thiếu gói sider_captcha_solver / kéo lệch / giao diện đổi → False (engine đưa cửa sổ lên, giải tay).
+        """
+        if ActionChains is None or By is None or WebDriverWait is None or EC is None:
+            self._say("Khong giai CAPTCHA: thieu selenium")
+            return False
+        if sider_solve is None and _SiderPredictor is None:
+            self._say("Khong giai CAPTCHA: chua cai sider_captcha_solver (pip install sider-captcha-solver)")
+            return False
+        if self.driver is None:
+            self.attach()
+
+        css_bg = "#vbd-ajax-recaptcha canvas:first-child"
+        css_slider = "#vbd-ajax-recaptcha .sliderbg, .sliderbg"
+        self._say("Dang cho CAPTCHA xuat hien...")
+        try:
+            WebDriverWait(self.driver, 10).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, css_bg))
+            )
+        except Exception as e:
+            self._say(f"Khong thay CAPTCHA slider: {type(e).__name__}")
+            return False
+
+        for attempt in (1, 2):
+            tmp_path = ""
+            try:
+                self._say(f"Da thay CAPTCHA. AI xu ly lan {attempt}.")
+                bg_el = self.driver.find_element(By.CSS_SELECTOR, css_bg)
+                bg_png = bg_el.screenshot_as_png
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+                    tmp.write(bg_png)
+                    tmp_path = tmp.name
+                self._say("AI dang tinh khoang cach...")
+                distance = _sider_distance(tmp_path)
+                iw, _ih = self._png_size(bg_png)
+                css_w = 0
+                try:
+                    css_w = float(bg_el.size.get("width") or 0)
+                except Exception:
+                    css_w = 0
+                if iw and css_w and abs(iw - css_w) > 2:
+                    distance = distance * (css_w / iw)
+                if not (5 < distance <= 500):
+                    self._say(f"Khoang cach khong dung duoc: {distance!r}")
+                    return False
+                self._say(f"Khoang cach can keo: {distance:.1f}px")
+                slider_el = self.driver.find_element(By.CSS_SELECTOR, css_slider)
+                self._say("Dang keo chuot...")
+                self._drag_slider(slider_el, distance)
+                time.sleep(2)
+                if self._captcha_gone():
+                    self._say("Giai CAPTCHA thanh cong")
+                    return True
+                self._say("Keo lech hoac bi chan.")
+            except Exception as e:
+                self._say(f"Loi giai CAPTCHA: {type(e).__name__}: {e}")
+                return False
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+            time.sleep(1.0)
+        return False
 
     def screenshot(self, path: str) -> bool:
         try:
@@ -5383,6 +5550,9 @@ class DemoRunner:
     def has_captcha(self) -> bool:
         return False
 
+    def try_solve_captcha(self) -> bool:
+        return False
+
     def show_for_captcha(self) -> None:
         pass
 
@@ -5443,11 +5613,21 @@ class RealRunner:
     def show_for_captcha(self) -> None:
         self.sess.bring_to_front()
 
+    def try_solve_captcha(self) -> bool:
+        """AI kéo slider. True nếu CAPTCHA biến mất. Thiếu solver / kéo lệch → False (người dùng giải tay)."""
+        fn = getattr(self.sess, "solve_captcha", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
         """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
-        Nếu phát hiện iframe / phần tử CAPTCHA:
-        đưa Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất
-        hoặc người dùng bấm «Tiếp tục», rồi mới đẩy file tiếp theo."""
+        Nếu phát hiện CAPTCHA: engine thử AI kéo slider trước; không được thì đưa Chrome lên,
+        báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục»,
+        rồi mới đẩy file tiếp theo."""
         uploaded: list[str] = []
         waiter = wait_captcha or getattr(self, "_wait_captcha", None)
         for f in ordered_scan_files(h):
@@ -5991,9 +6171,33 @@ class Engine:
     def paused(self) -> bool:
         return not self._pause.is_set()
 
+    def _try_ai_captcha(self, n: int, runner, h: HoSo, step: str = "") -> bool:
+        """Gọi Session.solve_captcha. True = đã qua, không cần người dùng. False = giải tay."""
+        fn = getattr(runner, "try_solve_captcha", None)
+        if not callable(fn):
+            return False
+        where = f" ({step})" if step else ""
+        self._log("ℹ", f"L{n} TB {h.tb}: phát hiện CAPTCHA{where} – AI đang giải")
+        self._w(n, "chạy", "AI đang giải CAPTCHA", h.tb)
+        self._set(h, step="AI đang giải CAPTCHA")
+        try:
+            ok = bool(fn())
+        except Exception as e:
+            self._log("⚠", f"L{n} TB {h.tb}: AI giải CAPTCHA lỗi ({type(e).__name__})")
+            return False
+        if ok:
+            self._log("✓", f"L{n} TB {h.tb}: AI giải CAPTCHA xong{where}")
+            self._w(n, "chạy", f"TB {h.tb}", h.tb)
+            return True
+        self._log("⚠", f"L{n} TB {h.tb}: AI không giải được CAPTCHA – đưa Chrome lên để giải tay")
+        return False
+
     def wait_for_captcha(self, n: int, runner, h: HoSo, step: str = "", detail: str = "") -> bool:
-        """Phát hiện CAPTCHA → đưa cửa sổ Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA»,
-        chờ cho tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục». Trả về False nếu bị Dừng."""
+        """Phát hiện CAPTCHA → thử AI kéo slider. Không được thì đưa Chrome lên trước,
+        báo «Vui lòng giải CAPTCHA», chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục».
+        Trả về False nếu bị Dừng."""
+        if self._try_ai_captcha(n, runner, h, detail or step):
+            return True
         show_fn = getattr(runner, "show_for_captcha", None)
         if callable(show_fn):
             try:
