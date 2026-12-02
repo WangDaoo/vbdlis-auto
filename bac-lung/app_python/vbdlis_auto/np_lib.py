@@ -14,8 +14,11 @@
 # - VERSION 43: nghiệp vụ theo tiện ích 1.22.3 + 3 video: Tiếp nhận không tích «Đã xử lý», tích «Giấy tờ gửi về
 #   một cửa»; Nhập đơn lấy «Số thứ tự hồ sơ» (B_soThuTu), Diện tích PL để trống; 5 tác vụ tích «Đã xử lý» trước
 #   khi mở (pháp lý / giấy tờ / lưu kho), Giấy tờ chờ «Cập nhật thành công», Lưu kho «Chọn tập tin» + «Chỉnh sửa» Loại
+# - VERSION 44: Lưu kho theo luồng Việt Yên mới – HT_lkOpen / HT_lkFile / HT_lkSave («+» → «Thêm tập tin» → Loại / Mô tả /
+#   Tên giấy tờ → Lưu → «Tải lên» từng dòng → «Cập nhật» một lần); lỗi trước «Cập nhật» → «CHUA_LUU: …», captcha →
+#   «CAPTCHA: …»; HT_luuKho giữ nguyên (không dùng từ v44 – giữ lại)
 
-VERSION = 43
+VERSION = 44
 
 JS = r'''/*
  * Thư viện thao tác trang VBDLIS (bước riêng của Xã Bắc Lũng) – chạy trong MAIN world của trang (để dùng jQuery/Select2 của trang).
@@ -23,7 +26,7 @@ JS = r'''/*
  * Không đọc cookie/token, không gọi API nội bộ – chỉ thao tác giao diện như người dùng.
  */
 (() => {
-  const VERSION = 43;
+  const VERSION = 44;
   let DELAY = 2000; // thời gian chờ tải dữ liệu sau xác nhận/chuyển tiếp (ms), Extension gửi sang
   // Lần cuối NGƯỜI DÙNG bấm / gõ trên trang (sự kiện thật, isTrusted) – luồng Việt Yên không bấm nút khi người dùng đang thao tác
   if (!window.__vbdBlUserHook) {
@@ -660,6 +663,258 @@ JS = r'''/*
       if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 4000, 100, 'tick ' + code); log && log.push('Đã tick Đã xử lý: ' + code); }
     }
     return qa('tbody tr', m).map((r) => norm(r.cells[1] && r.cells[1].textContent) + (q('input[type=checkbox]', r) && q('input[type=checkbox]', r).checked ? ' [x]' : ' [ ]'));
+  }
+
+  // ---------- Lưu kho hồ sơ quét – luồng Việt Yên mới (v44: HT_lkOpen / HT_lkFile / HT_lkSave) ----------
+  // Chép từ các hàm cục bộ của HT_luuKho (HT_luuKho giữ nguyên – không dùng từ v44, giữ lại).
+  const lkWin = () => q('#mdlRemoteForm');
+  const lkModalOf = (sel) => { const x = qa(sel).find(vis); const w = x && x.closest('.modal'); return w && w !== lkWin() && vis(w) ? w : null; };
+  // cửa sổ «Hồ sơ quét» (mdlAddHoSoQuet-…): «Thêm tập tin», bảng «Danh sách tập tin» (#tbDanhSachFile), «Cập nhật»
+  const lkHsqWin = () => topModal('mdlAddHoSoQuet-') || lkModalOf('#btnCapNhatHoSoQuet') || lkModalOf('#btnAddFileHoSoQuet') || lkModalOf('#tbDanhSachFile');
+  // cửa sổ «Thông tin hồ sơ quét» (mdlChiTietHoSoQuet-…): Loại hồ sơ quét / Mô tả / Tên giấy tờ, «Lưu»
+  const lkTtWin = () => topModal('mdlChiTietHoSoQuet-') || lkModalOf('#btnLuuHoSoQuet');
+  // hồ sơ quét ĐÃ lưu của Lưu kho (mỗi lần «Cập nhật» thành công thêm 1 mục)
+  const lkRecs = (m = lkWin()) => qa('#lstHoSoQuet .hosoquet-item', m);
+  const lkEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // tên n có trong chữ t (t đã fold) thành một cụm riêng (không dính chữ / số liền trước, liền sau: «TBT 12_3» ≠ «TBT 12_34»)
+  const lkWordIn = (t, n) => new RegExp('(^|[^a-z0-9_])' + lkEsc(fold(n)) + '($|[^a-z0-9_])').test(t);
+  // «Dòng đã có tập tin tải lên» – MỘT hàm duy nhất cho cả 3 bước (theo scanRows().uploaded của tiện ích Việt Yên):
+  // dòng chưa có tập tin chỉ hiện nút «Tải lên» (#btnUploadFile); tải lên xong trang ẩn «Tải lên» và hiện nút «Xem tập tin»
+  // (#btnReviewFileHoSoQuet) / «Xóa tập tin» (#btnDeleteFile) của dòng. Chỉ tin các nút đó đang HIỆN: không đoán theo chữ
+  // tên tập tin trong ô (chữ có thể hiện trước khi tải xong), không đòi «Tải lên» phải ẩn (trang có thể vẫn để nút đó).
+  function lkUploaded(tr) {
+    return qa('a, button, input[type="button"]', tr)
+      .some((b) => vis(b) && (/^btn(ReviewFile|DeleteFile)/i.test(b.id || '') || /^(xem|xoa) tap tin$/.test(btnTxt(b))));
+  }
+  // bảng «Danh sách tập tin» của cửa sổ Hồ sơ quét → [{tr, input, id, ten, loai, uploaded}] (null: cửa sổ chưa mở).
+  // Nhận dòng theo cột «Tên giấy tờ» (Bắc Lũng có nhiều dòng cùng loại Thông báo); bảng không có cột đó thì theo «Mô tả»
+  // (app ghi Mô tả = Tên giấy tờ). loai = chữ cột «Loại hồ sơ quét» (null: bảng không có cột này).
+  function lkRows() {
+    const w = lkHsqWin();
+    if (!w) return null;
+    const t = qa('#tbDanhSachFile', w).find(vis);
+    const root = t ? (t.closest('.dataTables_wrapper') || t) : w;
+    const g = gridOf(root, /^ten giay to\b/) || gridOf(root, /^mo ta\b/) || gridOf(root, /^loai (ho so quet|giay to)\b/);
+    const iTen = g ? g.col(/^ten giay to\b/) : -1;
+    const iName = iTen >= 0 ? iTen : (g ? g.col(/^mo ta\b/) : -1);
+    const iLoai = g ? g.col(/^loai (ho so quet|giay to)\b/) : -1;
+    const trs = g ? g.rows : qa('tbody tr', root).filter((r) => vis(r) && q('input[type="file"]', r));
+    if (trs.length && iName < 0) throw new Error('Bảng «Danh sách tập tin» không có cột «Tên giấy tờ» / «Mô tả» – app không biết dòng nào là giấy tờ nào');
+    return trs.map((tr) => {
+      const cs = [...tr.cells];
+      const input = q('input[type="file"]', tr);
+      const lc = iLoai >= 0 ? cs[iLoai] : null;
+      const sl = lc && q('select', lc);
+      return {
+        tr, input,
+        id: (input && input.getAttribute('data-id')) || tr.getAttribute('data-id') || '',
+        ten: cellVal(cs[iName]),
+        loai: !lc ? null : sl ? norm((sl.options[sl.selectedIndex] || {}).text || '') : cellVal(lc),
+        uploaded: lkUploaded(tr),
+      };
+    });
+  }
+  const lkBrief = (r) => ({ ten: r.ten, loai: r.loai, uploaded: r.uploaded });
+
+  // ---------- captcha «Tôi không phải là người máy»: chỉ PHÁT HIỆN (không giải) – TƯƠNG ĐƯƠNG cdp.CAPTCHA_DETECT_JS ----------
+  const CAP_RE = /captcha|recaptcha|hcaptcha|geetest|turnstile|g-recaptcha/i;
+  // hộp / chữ hỏi xác thực người dùng (so không dấu) – như captchaText của tiện ích
+  const CAP_TXT = /xac (thuc|nhan) nguoi dung|khong phai (la )?nguoi may|not a robot|captcha/;
+  // ô mã trả lời của reCAPTCHA / hCaptcha / Turnstile: có mã (> 20 ký tự) = người dùng đã giải xong
+  const CAP_DONE = 'textarea[name="g-recaptcha-response"], textarea.g-recaptcha-response, textarea[name="h-captcha-response"], input[name="cf-turnstile-response"]';
+  function capVis() {
+    const shown = (e) => {
+      if (!e || !e.isConnected || e.closest('#vbdlis-auto-hud')) return false;
+      const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+      const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none';
+    };
+    // giải xong thì khung reCAPTCHA / hCaptcha / Turnstile vẫn hiện (dấu tích xanh) → không tính khung đó nữa
+    const solved = qa(CAP_DONE).some((x) => String(x.value || '').length > 20);
+    const done = (e) => solved && !!e.closest('[data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile');
+    if (qa('[id*="captcha" i], [class*="captcha" i], [data-sitekey], img[src*="captcha" i]').some((e) => shown(e) && !done(e))) return true;
+    if (qa('iframe').some((f) => CAP_RE.test([f.src, f.title, f.name, f.id, String(f.className || '')].join(' ')) && shown(f) && !done(f))) return true;
+    // cộng thêm: chữ «Tôi không phải là người máy» / «not a robot» đang hiện
+    const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const v = n.nodeValue;
+      if (!v || v.length > 300 || !/[yY]|robot/.test(v)) continue;
+      const p = n.parentElement;
+      if (p && !p.closest('script, style, template, noscript') && /khong phai (la )?nguoi may|not a robot/.test(fold(v)) && shown(p) && !done(p)) return true;
+    }
+    return false;
+  }
+
+  // hộp jconfirm bật ra khi đang làm Lưu kho mới → lỗi: hộp hỏi xác thực người dùng → «CAPTCHA: …», hộp khác → lỗi thường
+  const lkDlgErr = (i, what) => (CAP_TXT.test(fold(i.title + ' ' + i.text))
+    ? new Error(`CAPTCHA: ${what}, trang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`)
+    : new Error(`${what}, trang báo "${i.title} – ${i.text}"${errHint(i)} – xem trên trang rồi chạy lại`));
+  // trước khi bấm nút: đang có hộp mở sẵn → không bấm
+  const lkNoDlg = (what) => {
+    const j = openJc(); if (!j) return;
+    const i = jcInfo(j);
+    if (CAP_TXT.test(fold(i.title + ' ' + i.text))) throw new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
+    throw new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – app không bấm ${what}; trả lời / đóng hộp đó rồi chạy lại`);
+  };
+  // hộp có 1 nút (OK / Đồng ý) báo lỗi → bấm cho hộp đóng (trang chưa lưu gì), rồi báo lỗi
+  async function lkAck(j) {
+    const one = jcSole(j);
+    if (one) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thông báo').catch(() => null); }
+  }
+  // lỗi TRƯỚC khi bấm «Cập nhật»: đóng cửa sổ con (Thông tin hồ sơ quét, Hồ sơ quét – không lưu) nếu đóng được;
+  // trả ghi chú phần chưa đóng được (đang có hộp mở / bấm Đóng bị hỏi lại) để người dùng đóng tay
+  async function lkCloseKids(log) {
+    const left = [];
+    for (const [fn, what] of [[lkTtWin, 'cửa sổ Thông tin hồ sơ quét'], [lkHsqWin, 'cửa sổ Hồ sơ quét']]) {
+      const w = fn();
+      if (!w) continue;
+      if (openJc()) { left.push(what); continue; }
+      try { await closeWin(w, what); log && log.push(`Đã đóng ${what} (chưa lưu gì)`); } catch (e) { left.push(what); }
+    }
+    return left.length ? ` (app chưa đóng được ${left.join(', ')} – bạn đóng tay)` : '';
+  }
+  // lỗi trước «Cập nhật» → «CHUA_LUU: …» (Python: an toàn, không khoá TB) sau khi đóng cửa sổ con;
+  // «CAPTCHA: …» giữ nguyên, KHÔNG đóng gì (người dùng giải trên cửa sổ đang mở rồi app làm tiếp)
+  async function lkFail(e, log) {
+    const msg = String((e && e.message) || e);
+    if (/^CAPTCHA:/.test(msg)) return e instanceof Error ? e : new Error(msg);
+    const why = msg.replace(/^CHUA_LUU:\s*/, '');
+    let note = '';
+    try { note = await lkCloseKids(log); } catch (x) { note = ''; }
+    return new Error('CHUA_LUU: ' + why + note);
+  }
+  // run(): hộp đang mở sẵn trước 3 bước Lưu kho mới – hộp hỏi xác thực người dùng → «CAPTCHA: …»; HT_lkOpen / HT_lkFile
+  // → «CHUA_LUU: …» (chưa lưu gì; hộp đang mở nên không đóng cửa sổ nào – chạy lại sẽ làm tiếp trên cửa sổ đang mở);
+  // HT_lkSave giữ lỗi thường (lần gọi trước có thể đã bấm «Cập nhật»)
+  function lkPreDlg(step, i, e) {
+    if (!/^HT_lk(Open|File|Save)$/.test(step)) return e;
+    if (CAP_TXT.test(fold(i.title + ' ' + i.text))) return new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
+    return step === 'HT_lkSave' ? e : new Error('CHUA_LUU: ' + e.message);
+  }
+  // chờ cửa sổ Lưu kho tải xong danh sách hồ sơ quét: 3 lần đọc liền (cách 0,5 giây) giống nhau
+  // (danh sách của đơn / hồ sơ trước có thể còn hiện một lúc sau khi chọn đơn)
+  async function lkSettled(m, ms = 30000) {
+    const t0 = Date.now(); let prev = ''; let same = 0;
+    for (;;) {
+      const list = q('#lstHoSoQuet', m); const tree = q('#treeThongTinDangKy', m);
+      const ready = !!list && !!q('.empty, .hosoquet-item', list) && !(tree && q('.jstree-loading', tree)) && !busy(m);
+      const sg = ready ? lkRecs(m).length + '#' + norm(list.textContent).length : '';
+      same = sg && sg === prev ? same + 1 : 0;
+      if (same >= 2) return;
+      prev = sg;
+      if (Date.now() - t0 > ms) throw new Error('Hết thời gian chờ: cửa sổ Lưu kho hồ sơ quét chưa tải xong danh sách hồ sơ quét – chờ trang tải xong rồi chạy lại');
+      await sleep(500);
+    }
+  }
+  // «Thêm tập tin» → cửa sổ Thông tin hồ sơ quét: Loại hồ sơ quét / Mô tả / Tên giấy tờ → «Lưu» → chờ dòng «ten» hiện trong bảng
+  async function lkAddRow(a, ten, log) {
+    const h = must(lkHsqWin(), 'cửa sổ Hồ sơ quét');
+    const loai = norm(a.loai);
+    if (!loai) throw new Error(`Chưa có tên loại hồ sơ quét cho «${ten}» – điền trong Cài đặt rồi chạy lại`);
+    const add = qa('#btnAddFileHoSoQuet', h).find(vis) || btnOne(h, /^them tap tin$/);
+    lkNoDlg('«Thêm tập tin»');
+    click(must(add, 'nút «Thêm tập tin» của cửa sổ Hồ sơ quét'));
+    const r = await waitFor(() => {
+      const al = takeAlert(); if (al) return { al };
+      const j = openJc(); if (j) return { j };
+      const w = lkTtWin(); return w ? { w } : null;
+    }, 15000, 200, 'cửa sổ Thông tin hồ sơ quét sau khi bấm «Thêm tập tin»');
+    if (r.al) throw new Error(`Bấm «Thêm tập tin», trang báo: ${r.al}`);
+    if (r.j) { const i = jcInfo(r.j); const err = lkDlgErr(i, 'Bấm «Thêm tập tin»'); if (!/^CAPTCHA:/.test(err.message) && isErrorNotice(i)) await lkAck(r.j); throw err; }
+    const w = r.w;
+    await waitIdle(w, 'tải cửa sổ Thông tin hồ sơ quét');
+    const sl = await waitFor(() => qa('select[name="loaiHoSoQuet"]', w).find((x) => vis(x) || (x.nextElementSibling && vis(x.nextElementSibling))),
+      10000, 200, 'ô Loại hồ sơ quét của cửa sổ Thông tin hồ sơ quét');
+    if (!findOpt(sl, loai)) await waitFor(() => findOpt(sl, loai), 8000, 200, '').catch(() => null);
+    if (!findOpt(sl, loai)) {
+      const have = [...sl.options].filter((o) => o.value && o.value !== '0').map((o) => norm(o.textContent)).filter(Boolean);
+      throw new Error(`Trang không có loại hồ sơ quét "${loai}" (đang có: ${have.slice(0, 8).join('; ') || 'trống'}) – sửa tên loại trong Cài đặt cho khớp rồi chạy lại`);
+    }
+    if (!isOpt(sl, loai)) await sel2(sl, loai);
+    await sleep(300);
+    const moTa = norm(a.moTa) || ten;
+    const iMoTa = must(qa('input[name="moTa"], textarea[name="moTa"]', w).find(vis) || q('[name="moTa"]', w), 'ô Mô tả của cửa sổ Thông tin hồ sơ quét');
+    const iTen = must(qa('input[name="tenGiayTo"], textarea[name="tenGiayTo"]', w).find(vis) || q('[name="tenGiayTo"]', w), 'ô Tên giấy tờ của cửa sổ Thông tin hồ sơ quét');
+    setVal(iMoTa, moTa);
+    setVal(iTen, ten);
+    await sleep(250);
+    if (!isOpt(sl, loai) || norm(iMoTa.value) !== moTa || norm(iTen.value) !== ten) {
+      throw new Error(`Không ghi được Loại «${loai}» / Mô tả / Tên giấy tờ «${ten}» vào cửa sổ Thông tin hồ sơ quét`);
+    }
+    const save = qa('#btnLuuHoSoQuet', w).find(vis) || btnOne(w, /^luu$/);
+    lkNoDlg('«Lưu» (Thông tin hồ sơ quét)');
+    const seen = new Set(toastEls());
+    click(must(save, 'nút «Lưu» của cửa sổ Thông tin hồ sơ quét'));
+    const what = `Lưu Thông tin hồ sơ quét «${ten}»`;
+    const t0 = Date.now();
+    for (;;) {
+      await sleep(250);
+      const al = takeAlert(); if (al) throw new Error(`${what}, trang báo: ${al}`);
+      for (const x of newToasts(seen)) if (toastBad(x)) throw new Error(`${what}, trang báo "${x.text}"`);
+      const j = openJc();
+      if (j) {
+        const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+        if (CAP_TXT.test(f)) throw lkDlgErr(i, what);
+        const one = jcSole(j);
+        if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
+        if (isErrorNotice(i) || ERR_W.test(f)) await lkAck(j);
+        throw lkDlgErr(i, what);
+      }
+      if (capVis()) throw new Error(`CAPTCHA: trang hiện ô «Tôi không phải là người máy» khi lưu «${ten}» – bạn giải rồi bấm Tiếp tục`);
+      if (!lkTtWin() && (lkRows() || []).some((x) => sameName(x.ten, ten))) break;
+      if (Date.now() - t0 > 20000) {
+        const tw = lkTtWin();
+        const errs = tw ? qa('label.error, .field-validation-error', tw).filter(vis).map((x) => norm(x.textContent)).filter(Boolean) : [];
+        throw new Error(`Hết thời gian chờ: 20 giây chưa thấy dòng «${ten}» trong Danh sách tập tin sau khi Lưu`
+          + (errs.length ? ' – ô báo: ' + errs.slice(0, 5).join('; ') : '') + ' – chạy lại TB này');
+      }
+    }
+    log.push(`Thêm dòng «${ten}» (${loai})`);
+  }
+  // tải tập tin của dòng lên: nút «Tải lên» của dòng (dòng không có ô chọn file riêng thì nút chung của cửa sổ),
+  // trang không mở hộp chọn file của máy (pickFileVia) → chờ dòng có tập tin (lkUploaded) tới 60 giây
+  async function lkUpload(r, a, ten, log) {
+    if (!a.b64) throw new Error(`Không có nội dung tập tin cho «${ten}» – app chưa đọc được file`);
+    const h = must(lkHsqWin(), 'cửa sổ Hồ sơ quét');
+    const rowNow = () => {
+      const rs = lkRows() || [];
+      const byId = r.id ? rs.find((x) => x.id === r.id) : null;
+      if (byId) return byId;
+      const same = rs.filter((x) => sameName(x.ten, ten));
+      return same.length === 1 ? same[0] : null;
+    };
+    // nút «Tải lên»: của dòng; dòng không có ô chọn file riêng thì nút chung của cửa sổ (không lấy nút của dòng khác)
+    const upOf = (root, inRow) => qa('a, button, input[type="button"]', root)
+      .find((b) => vis(b) && (inRow || !b.closest('tr')) && (/^btnUploadFile$/i.test(b.id || '') || /^tai len$/.test(btnTxt(b))));
+    const trig = upOf(r.tr, true) || (r.input ? null : upOf(h, false)) || null;
+    lkNoDlg(`«Tải lên» (${ten})`);
+    const seen = new Set(toastEls());
+    const how = await pickFileVia(trig, b64File(a), () => {
+      const x = rowNow();
+      return (x && x.input) || (r.id ? qa('input[type="file"]', h).find((i) => i.getAttribute('data-id') === r.id) : null) || r.input;
+    });
+    const what = `Tải lên «${ten}»`;
+    const t0 = Date.now();
+    for (;;) {
+      await sleep(300);
+      const al = takeAlert(); if (al) throw new Error(`${what}, trang báo: ${al}`);
+      for (const x of newToasts(seen)) if (toastBad(x)) throw new Error(`${what}, trang báo "${x.text}"`);
+      const j = openJc();
+      if (j) {
+        const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+        if (CAP_TXT.test(f)) throw lkDlgErr(i, what);
+        if (KY_SO.test(f)) { await lkAck(j); throw new Error(`Trang báo tập tin «${ten}» chưa được ký số – ký số tập tin rồi chạy lại`); }
+        const one = jcSole(j);
+        if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
+        if (isErrorNotice(i) || ERR_W.test(f)) await lkAck(j);
+        throw lkDlgErr(i, what);
+      }
+      if (capVis()) throw new Error(`CAPTCHA: trang hiện ô «Tôi không phải là người máy» khi tải «${ten}» lên – bạn giải rồi bấm Tiếp tục`);
+      const x = rowNow();
+      if (x && x.uploaded) break;
+      if (!lkHsqWin()) throw new Error(`Cửa sổ Hồ sơ quét đã đóng khi đang tải «${ten}» lên – chạy lại TB này`);
+      if (Date.now() - t0 > 60000) throw new Error(`Hết thời gian chờ: 60 giây chưa thấy «${ten}» tải lên xong – xem dòng đó trên trang rồi chạy lại`);
+    }
+    log.push(`Tải lên «${ten}»: ${a.fileName || 'tập tin'}${how === 'input' ? ' (gán thẳng vào ô chọn file của dòng)' : ''}`);
   }
 
   // =====================================================================
@@ -2048,6 +2303,240 @@ JS = r'''/*
       return { notices, ticks: await finish() };
     },
 
+    // ---------- Lưu kho hồ sơ quét – luồng Việt Yên mới (v44, thay HT_luuKho) ----------
+    // Python: HT_openTask LuuKhoHoSoQuet → HT_lkOpen → HT_lkFile từng giấy tờ (Đơn, các Thông báo …) → HT_lkSave.
+    // Lỗi trước khi bấm «Cập nhật» → «CHUA_LUU: …» (chưa lưu gì; đã đóng cửa sổ con nếu đóng được);
+    // captcha → «CAPTCHA: …» (không đóng gì – người dùng giải trên trang rồi app làm tiếp).
+
+    // Mở Lưu kho: chọn đơn (mục duy nhất / mục đúng số biên nhận) → có thửa đất → Lưu kho chưa có hồ sơ quét thì «+» mở
+    // cửa sổ Hồ sơ quét → {opened, rows}. Đã có hồ sơ quét đủ tên giấy tờ → đóng, tích «Đã xử lý» → {already}; có mà không
+    // đủ → dừng (không thêm hồ sơ quét thứ hai). Cửa sổ Hồ sơ quét đang mở sẵn (sau captcha / chạy lại) → làm tiếp trên đó.
+    async HT_lkOpen(a, log) {
+      try {
+        const names = (a.names || []).map(norm).filter(Boolean);
+        if (!names.length) throw new Error('Không có tên giấy tờ nào để lưu kho – kiểm tra hồ sơ quét của TB rồi chạy lại');
+        const rowsNow = () => (lkRows() || []).map(lkBrief);
+        if (lkHsqWin()) {
+          await waitIdle(lkHsqWin(), 'tải cửa sổ Hồ sơ quét');
+          const rows = rowsNow();
+          log.push(`Cửa sổ Hồ sơ quét đang mở sẵn (${rows.length} dòng) – làm tiếp trên cửa sổ đó, không bấm «+»`);
+          return { opened: true, resumed: true, rows };
+        }
+        const m = lkWin();
+        if (!m || !vis(m) || !(q('#lstDonDangKy', m) || q('#btnAddHoSoQuet', m))) {
+          throw new Error('Không thấy cửa sổ Lưu kho hồ sơ quét – mở lại tác vụ Lưu kho rồi chạy lại');
+        }
+        await waitIdle(m, 'tải Lưu kho hồ sơ quét');
+        // 1. chọn đơn đăng ký: mục duy nhất, hoặc mục có đúng số biên nhận
+        const items = () => qa('#lstDonDangKy .dondangky-item', m).filter(vis);
+        await waitFor(() => items().length > 0, 15000, 300, '').catch(() => null);
+        const its = items();
+        let pick = null;
+        if (its.length === 1) {
+          pick = its[0];
+          if (a.soBN && !hasSoBN(norm(pick.textContent), a.soBN)) log.push(`Lưu kho chỉ có 1 đơn đăng ký (chữ của mục không ghi số ${a.soBN}) – chọn đơn đó`);
+        } else if (its.length > 1) {
+          const mine = a.soBN ? its.filter((x) => hasSoBN(norm(x.textContent), a.soBN)) : [];
+          if (mine.length !== 1) {
+            throw new Error(mine.length
+              ? `Lưu kho có ${mine.length} đơn đăng ký số ${a.soBN} – app không đoán; kiểm tra tay rồi chạy lại`
+              : `Lưu kho có ${its.length} đơn đăng ký mà không đơn nào ghi số ${a.soBN || '(trống)'} – kiểm tra tay rồi chạy lại`);
+          }
+          pick = mine[0];
+        }
+        if (pick && !pick.classList.contains('selected')) {
+          click(pick);
+          await waitFor(() => pick.classList.contains('selected'), 8000, 150, 'chọn đơn đăng ký trong Lưu kho');
+          await waitIdle(m, 'tải thông tin đăng ký');
+          await sleep(DELAY);
+        }
+        await lkSettled(m);
+        // 2. phải có thửa đất (như Việt Yên)
+        const thua = () => qa('#treeThongTinDangKy li.jstree-node', m).map((l) => norm((l.querySelector(':scope > a') || l).textContent)).filter((t) => /^Thửa đất\s/.test(t));
+        const hasThua = await waitFor(() => thua().length > 0, 15000, 300, '').then(() => true, () => false);
+        if (!hasThua) { log.push('Lưu kho: Thông tin đăng ký chưa có thửa đất'); return { noParcel: true }; }
+        log.push('Thửa đất: ' + thua().map((t) => t.slice(0, 60)).join(' | '));
+        // 3. hồ sơ quét đã lưu: có đủ mọi tên giấy tờ → đã xong; có mà không đủ → dừng
+        const recs = lkRecs(m);
+        if (recs.length) {
+          const txt = fold(recs.map(txtSp).join(' | '));
+          const miss = names.filter((n) => !lkWordIn(txt, n));
+          if (!miss.length) {
+            log.push(`Lưu kho đã có ${recs.length} hồ sơ quét đủ ${names.length} giấy tờ – chỉ đóng và tích «Đã xử lý»`);
+            await closeWin(m, 'cửa sổ Lưu kho hồ sơ quét');
+            await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+            await sleep(500);
+            return { already: true, ticks: await ensureTicks(['LuuKhoHoSoQuet'], log) };
+          }
+          await closeWin(m, 'cửa sổ Lưu kho hồ sơ quét').catch(() => null);
+          throw new Error(`Lưu kho đã có ${recs.length} hồ sơ quét nhưng không nhận ra đủ giấy tờ (thiếu: ${miss.join(', ')}) – `
+            + 'app không thêm hồ sơ quét thứ hai; kiểm tay trên VBDLIS rồi tích «Đã xử lý»');
+        }
+        // 4. «+» thêm hồ sơ quét (Lưu kho còn tải thông tin đăng ký → chờ nút hiện, tối đa 60 giây)
+        const donList = () => { const it = items(); return `danh sách đơn đăng ký: ${it.length} đơn, ${it.filter((x) => x.classList.contains('selected')).length} đang chọn`; };
+        const plus = await waitFor(() => qa('#btnAddHoSoQuet', m).find(vis) || qa('#btnAddHoSoQuet').find(vis) || null, 60000, 300, '')
+          .catch(() => { throw new Error(`Không thấy nút «+» của khung Thông tin hồ sơ quét sau 60 giây (${donList()}${q('#btnAddHoSoQuet') ? '; nút có mà đang ẩn' : ''}) – chờ trang tải xong rồi chạy lại`); });
+        lkNoDlg('«+»');
+        click(plus);
+        const r = await waitFor(() => {
+          const al = takeAlert(); if (al) return { al };
+          const j = openJc(); if (j) return { j };
+          const w = lkHsqWin();
+          return w && (qa('#btnAddFileHoSoQuet', w).some(vis) || qa('#tbDanhSachFile', w).some(vis)) ? { w } : null;
+        }, 20000, 200, '').catch(() => { throw new Error(`Bấm «+» mà 20 giây chưa thấy cửa sổ Hồ sơ quét (${donList()}) – chạy lại TB này`); });
+        if (r.al) throw new Error(`Bấm «+», trang báo: ${r.al}`);
+        if (r.j) { const i = jcInfo(r.j); const err = lkDlgErr(i, 'Bấm «+» (thêm hồ sơ quét)'); if (!/^CAPTCHA:/.test(err.message) && isErrorNotice(i)) await lkAck(r.j); throw err; }
+        await waitIdle(r.w, 'tải cửa sổ Hồ sơ quét');
+        await sleep(DELAY);
+        const rows = rowsNow();
+        log.push(`Bấm «+» – mở cửa sổ Hồ sơ quét (${rows.length} dòng sẵn có)`);
+        return { opened: true, rows };
+      } catch (e) { throw await lkFail(e, log); }
+    },
+
+    // Một giấy tờ (1 tập tin / lần gọi): chưa có dòng «Tên giấy tờ» = a.ten → «Thêm tập tin» → Loại / Mô tả / Tên giấy tờ →
+    // «Lưu»; dòng chưa có tập tin → «Tải lên» tập tin đó; dòng đã có tập tin → {skipped} (chạy lại sau captcha / lỗi).
+    async HT_lkFile(a, log) {
+      try {
+        const ten = norm(a.ten);
+        if (!ten) throw new Error('Thiếu tên giấy tờ của tập tin – kiểm tra hồ sơ quét của TB rồi chạy lại');
+        if (!lkHsqWin()) throw new Error('Cửa sổ Hồ sơ quét chưa mở – chạy lại TB này');
+        if (capVis()) throw new Error('CAPTCHA: trang đang hiện ô «Tôi không phải là người máy» – bạn giải rồi bấm Tiếp tục');
+        lkNoDlg(`«Thêm tập tin» / «Tải lên» (${ten})`);
+        if (lkTtWin()) { await closeWin(lkTtWin(), 'cửa sổ Thông tin hồ sơ quét'); log.push('Đóng cửa sổ Thông tin hồ sơ quét còn mở (không lưu)'); }
+        await waitIdle(lkHsqWin(), 'tải cửa sổ Hồ sơ quét');
+        const mine = () => (lkRows() || []).filter((x) => sameName(x.ten, ten));
+        let rs = mine();
+        if (rs.length > 1) throw new Error(`Danh sách tập tin có ${rs.length} dòng «${ten}» – app không tự xoá dòng, không lưu gì; chạy lại TB này`);
+        if (!rs.length) {
+          await lkAddRow(a, ten, log);
+          rs = mine();
+          if (rs.length !== 1) throw new Error(`Sau khi Lưu, Danh sách tập tin có ${rs.length} dòng «${ten}» – app không lưu gì; chạy lại TB này`);
+        }
+        if (rs[0].uploaded) { log.push(`Dòng «${ten}» đã có tập tin – bỏ qua`); return { skipped: true, ten }; }
+        await lkUpload(rs[0], a, ten, log);
+        return { uploaded: true, ten };
+      } catch (e) { throw await lkFail(e, log); }
+    },
+
+    // Kiểm Danh sách tập tin (đủ đúng tên, không thừa / trùng, đã tải tập tin, đúng loại) → captcha đang hiện thì {captcha}
+    // (không bấm) → «Cập nhật» MỘT lần → chờ báo thành công / cửa sổ đóng → Lưu kho có đủ giấy tờ → đóng, tích «Đã xử lý».
+    // Gọi lại (sau captcha) mà Lưu kho đã có đủ giấy tờ → coi là đã lưu → {saved, late} (không bấm lại).
+    async HT_lkSave(a, log) {
+      let clicked = false, hard = false;
+      try {
+        const names = (a.names || []).map(norm).filter(Boolean);
+        if (!names.length) throw new Error('Không có tên giấy tờ nào để lưu kho – kiểm tra hồ sơ quét của TB rồi chạy lại');
+        const loaiOf = a.loaiOf || {};
+        const m = lkWin();
+        const listHasAll = () => { const t = fold(lkRecs(m).map(txtSp).join(' | ')); return names.every((n) => lkWordIn(t, n)); };
+        const done = async (late, extra = {}) => {
+          if (m && vis(m)) await closeWin(m, 'cửa sổ Lưu kho hồ sơ quét');
+          await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+          await sleep(500);
+          return { saved: true, count: names.length, ...(late ? { late: true } : {}), ...extra, ticks: await ensureTicks(['LuuKhoHoSoQuet'], log) };
+        };
+        // cửa sổ Hồ sơ quét đã đóng: lần gọi trước (hoặc người dùng) đã «Cập nhật» → kiểm Lưu kho
+        if (!lkHsqWin()) {
+          hard = true;
+          if (!m || !vis(m)) throw new Error('Không thấy cửa sổ Hồ sơ quét lẫn cửa sổ Lưu kho – app không biết hồ sơ quét đã lưu chưa; kiểm tay trên VBDLIS rồi tích «Đã xử lý»');
+          await lkSettled(m, 15000);
+          if (listHasAll()) { log.push(`Cửa sổ Hồ sơ quét đã đóng, Lưu kho đã có đủ ${names.length} giấy tờ – coi là đã lưu, không bấm lại`); return await done(true); }
+          if (!lkRecs(m).length) { hard = false; throw new Error('Cửa sổ Hồ sơ quét đã đóng mà chưa lưu (Lưu kho chưa có hồ sơ quét) – chạy lại TB này'); }
+          throw new Error(`Cửa sổ Hồ sơ quét đã đóng, Lưu kho có ${lkRecs(m).length} hồ sơ quét nhưng không nhận ra đủ giấy tờ – kiểm tay trên VBDLIS rồi tích «Đã xử lý»`);
+        }
+        // cửa sổ Hồ sơ quét còn mở mà Lưu kho đã có hồ sơ quét (HT_lkOpen chỉ bấm «+» khi Lưu kho chưa có) → lần gọi trước
+        // đã «Cập nhật» xong mà trang chưa đóng cửa sổ → không bấm lại
+        const recsNow = lkRecs(m).length;
+        if (recsNow > 0) {
+          hard = true;
+          if (listHasAll()) {
+            await closeWin(lkHsqWin(), 'cửa sổ Hồ sơ quét');
+            log.push(`Lưu kho đã có đủ ${names.length} giấy tờ – đóng cửa sổ Hồ sơ quét, không bấm «Cập nhật» lại`);
+            return await done(true);
+          }
+          throw new Error(`Lưu kho đã có ${recsNow} hồ sơ quét trong khi cửa sổ Hồ sơ quét còn mở – app không bấm «Cập nhật» thêm lần nữa; kiểm tay trên VBDLIS rồi tích «Đã xử lý»`);
+        }
+        if (lkTtWin()) { await closeWin(lkTtWin(), 'cửa sổ Thông tin hồ sơ quét'); log.push('Đóng cửa sổ Thông tin hồ sơ quét còn mở (không lưu)'); }
+        await waitIdle(lkHsqWin(), 'trước khi Cập nhật hồ sơ quét');
+        // 1. kiểm bảng
+        const rows = lkRows() || [];
+        const isMine = (r) => names.some((n) => sameName(r.ten, n));
+        const bad = [];
+        const lack = names.filter((n) => !rows.some((r) => sameName(r.ten, n)));
+        if (lack.length) bad.push('thiếu ' + lack.map((n) => `«${n}»`).join(', '));
+        const dup = names.filter((n) => rows.filter((r) => sameName(r.ten, n)).length > 1);
+        if (dup.length) bad.push('trùng ' + dup.map((n) => `«${n}»`).join(', '));
+        const extra = rows.filter((r) => !isMine(r));
+        if (extra.length) bad.push('dòng lạ ' + extra.map((r) => `«${r.ten || '(trống)'}»`).join(', '));
+        const noFile = rows.filter((r) => isMine(r) && !r.uploaded);
+        if (noFile.length) bad.push('chưa tải tập tin ' + noFile.map((r) => `«${r.ten}»`).join(', '));
+        const loaiWant = (ten) => { const k = Object.keys(loaiOf).find((x) => sameName(x, ten)); return k ? norm(loaiOf[k]) : ''; };
+        const wrong = rows.filter((r) => { const w = loaiWant(r.ten); return !!w && r.loai !== null && !sameName(r.loai, w) && !fold(r.loai).startsWith(fold(w)); });
+        if (wrong.length) bad.push('sai loại ' + wrong.map((r) => `«${r.ten}» (${r.loai || 'trống'})`).join(', '));
+        if (bad.length) throw new Error(`Danh sách tập tin chưa đúng (${bad.join('; ')}) – app không bấm «Cập nhật»; chạy lại TB này`);
+        // 2. captcha đang hiện → không bấm, Python chờ người dùng rồi gọi lại
+        if (capVis()) { log.push('Trang đang hiện ô «Tôi không phải là người máy» – chưa bấm «Cập nhật», chờ bạn giải'); return { captcha: true }; }
+        // 3. «Cập nhật» MỘT lần
+        lkNoDlg('«Cập nhật»');
+        const h = lkHsqWin();
+        const cap = must(qa('#btnCapNhatHoSoQuet', h).find(vis) || btnOne(h, /^cap nhat$/), 'nút «Cập nhật» của cửa sổ Hồ sơ quét');
+        const recs0 = lkRecs(m).length;
+        const lim = Math.min(240000, Math.max(150000, 12000 * names.length));
+        const notices = [];
+        const seen = new Set(toastEls());
+        click(cap);
+        clicked = true;
+        log.push(`Bấm «Cập nhật» – ${names.length} giấy tờ: ${names.join(', ')}`);
+        const t0 = Date.now(); let okAt = 0, goneAt = 0;
+        for (;;) {
+          await sleep(500);
+          const al = takeAlert(); if (al) throw new Error(`Cập nhật hồ sơ quét, trang báo: ${al} – xem trên VBDLIS (app không bấm lại)`);
+          const j = openJc();
+          if (j) {
+            const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+            notices.push(i);
+            if (CAP_TXT.test(f)) throw new Error(`CAPTCHA: sau khi bấm «Cập nhật» trang hỏi "${i.title} – ${i.text}" – bạn xác nhận rồi bấm Tiếp tục (app sẽ kiểm / bấm lại)`);
+            if (KY_SO.test(f)) throw new Error('Trang báo tập tin chưa được ký số khi Cập nhật hồ sơ quét – xem trên VBDLIS (app không bấm lại)');
+            const one = jcSole(j);
+            if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); okAt = okAt || Date.now(); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
+            if (isErrorNotice(i) || ERR_W.test(f)) throw new Error(`Cập nhật hồ sơ quét: hệ thống báo "${i.title} – ${i.text}"${errHint(i)} – xem trên VBDLIS (app không bấm lại)`);
+            throw new Error(`Cập nhật hồ sơ quét: trang hiện hộp lạ "${i.title} – ${i.text}" – app không bấm, xem trên VBDLIS`);
+          }
+          if (capVis()) throw new Error('CAPTCHA: sau khi bấm «Cập nhật» trang hiện ô «Tôi không phải là người máy» – bạn giải rồi bấm Tiếp tục (app sẽ kiểm / bấm lại)');
+          for (const x of newToasts(seen)) {
+            notices.push(x);
+            if (toastBad(x)) throw new Error(`Cập nhật hồ sơ quét: trang báo "${x.text}" – xem trên VBDLIS (app không bấm lại)`);
+            if (toastOk(x) && /cap nhat thanh cong/.test(fold(x.text))) okAt = okAt || Date.now();
+          }
+          const open = !!lkHsqWin();
+          if (!open && (okAt || lkRecs(m).length > recs0)) break;
+          if (open && okAt && Date.now() - okAt > 5000) { await closeWin(lkHsqWin(), 'cửa sổ Hồ sơ quét'); continue; }   // báo thành công mà chưa tự đóng
+          if (!open && !busy(document)) {
+            if (!goneAt) goneAt = Date.now();
+            if (Date.now() - goneAt > 10000) throw new Error('Cửa sổ Hồ sơ quét đã đóng mà chưa thấy báo thành công / hồ sơ quét mới trong Lưu kho – xem trên VBDLIS (app không bấm lại)');
+          } else goneAt = 0;
+          if (Date.now() - t0 > lim) throw new Error(`Hết thời gian chờ: ${Math.round(lim / 1000)} giây chưa thấy hồ sơ quét được lưu – xem trên VBDLIS (app không bấm lại)`);
+        }
+        // 4. Lưu kho phải có đủ giấy tờ
+        await waitIdle(m, 'sau Cập nhật hồ sơ quét').catch(() => null);
+        await lkSettled(m, 20000).catch(() => null);
+        let ok = listHasAll();
+        if (!ok) { await sleep(2000); ok = listHasAll(); }
+        const recs1 = lkRecs(m).length;
+        if (!ok && recs1 <= recs0) {
+          throw new Error(`Đã bấm «Cập nhật»${okAt ? ' (trang báo thành công)' : ''} nhưng Lưu kho chưa có hồ sơ quét mới – xem trên VBDLIS rồi tích «Đã xử lý» (app không bấm lại)`);
+        }
+        if (!ok) log.push(`Lưu kho có thêm ${recs1 - recs0} hồ sơ quét nhưng chữ của mục không ghi đủ tên giấy tờ – app coi là đã lưu, bạn xem lại trên VBDLIS`);
+        log.push(`Cập nhật hồ sơ quét – ${okAt ? '«Cập nhật thành công!»' : 'Lưu kho có hồ sơ quét mới'}`
+          + (notices.length ? ' – ' + notices.map((n) => (n.title ? n.title + ': ' : '') + String(n.text || '').slice(0, 120)).join(' | ') : ''));
+        return await done(false, ok ? { notices } : { notices, unverified: true });
+      } catch (e) {
+        if (clicked || hard) throw e;
+        throw await lkFail(e, log);
+      }
+    },
+
     // Kết ISO (như tiện ích 1.22.3): Trạng thái 0 (Đã kết ISO thành công), không tick "Bỏ qua kiểm tra" → Thực hiện →
     // Đồng ý "Xác nhận Kết ISO" và cảnh báo "liên kết 3 khối … tiếp tục" (mỗi hộp 1 lần) → báo thành công / cửa sổ đóng.
     // Trang TỰ tích "Đã xử lý" của Kết ISO – tool không tự tích; chưa tự tích thì ghi chú (bước Chuyển tiếp sẽ dừng)
@@ -2292,7 +2781,7 @@ JS = r'''/*
           // hộp thông báo lạ đang mở từ trước (không phải bước này tạo ra) → không làm gì trên trang
           if (!['A_addThua', 'A_save', 'A_fill', 'A_readSBN', 'B_soThuTu'].includes(step)) {
             const j = openJc();
-            if (j) { const i = jcInfo(j); throw new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – trả lời / đóng hộp đó trước`); }
+            if (j) { const i = jcInfo(j); throw lkPreDlg(step, i, new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – trả lời / đóng hộp đó trước`)); }
           }
         }
         const data = await STEPS[step](args || {}, log);
