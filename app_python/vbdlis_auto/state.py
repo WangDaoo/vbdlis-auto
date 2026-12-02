@@ -53,6 +53,18 @@ class StateStore:
         ok = {m.split("@")[0][8:] for m in marks if m.startswith("xacnhan:")}
         return [b for b in bam if b not in ok]
 
+    def drop_bam(self, tb: str, name: str, note: str) -> None:
+        """Bấm rồi nhưng trang không lưu gì (app đã đóng cửa sổ) → gỡ dấu 'bam' cuối của nút đó, ghi lại vào 'marks_done'."""
+        with self._lock:
+            rec = self.data["tb"].setdefault(tb, {"marks": []})
+            marks = rec.setdefault("marks", [])
+            for i in range(len(marks) - 1, -1, -1):
+                if marks[i].split("@")[0] == f"bam:{name}":
+                    rec.setdefault("marks_done", []).append(marks.pop(i))
+                    rec["marks_done"].append(f"boqua:{name}:{note}@{datetime.now():%Y-%m-%d %H:%M:%S}")
+                    break
+            self._save()
+
     def resolve_marks(self, tb: str, note: str) -> list[str]:
         """Người dùng đã kiểm tay trên VBDLIS: chuyển mọi mốc sang 'marks_done' (giữ lịch sử, kèm ghi chú)
         để lần bấm sau vẫn phát hiện được nút treo. Trả về tên các nút đang treo vừa gỡ."""

@@ -2,6 +2,7 @@
 Chuyển tiếp tích nốt ô còn thiếu nhưng không tự tích Kết ISO, thiếu file không làm nhảy cầu dao."""
 import os
 import queue
+import shutil
 import tempfile
 import time
 import unittest
@@ -49,10 +50,54 @@ class RunnerC(unittest.TestCase):
         self.assertEqual(a["dieuKienCapGiay"], config.Settings().dieu_kien_cap_giay)
 
     def test_luu_kho_co_giay_to(self):
+        # video «Bước 4»: tích «Đã xử lý» rồi mới mở; «Chọn tập tin» theo tên giấy tờ, «Chỉnh sửa» Loại theo cài đặt
         r = _R()
         r.do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
-        names = [d["moTa"] for d in r.args["HT_luuKho"]["docs"]]
-        self.assertEqual(names, ["ĐƠN ĐĂNG KÝ", "GIẤY TỜ", "THÔNG BÁO THỬA 18_35"])
+        self.assertEqual(r.calls, ["HT_openTask", "HT_luuKho"])
+        self.assertEqual(r.args["HT_openTask"], {"code": "LuuKhoHoSoQuet", "tickFirst": True})
+        a = r.args["HT_luuKho"]
+        self.assertEqual(a["soBN"], "749812026000123")
+        self.assertEqual([(d["name"], d["loai"], d["stem"]) for d in a["docs"]],
+                         [("ĐƠN ĐĂNG KÝ", "Đơn", "a"), ("GIẤY TỜ", "Giấy tờ", "b"), ("THÔNG BÁO THỬA 18_35", "TB", "c")])
+        self.assertIsNone(a["wasTicked"])            # không qua precheck → JS tự đọc ô «Đã xử lý»
+
+    def test_luu_kho_nho_o_da_tich_truoc_khi_mo(self):
+        # precheck đọc ô «Đã xử lý» TRƯỚC khi app tích → JS phân biệt «đã tích từ trước» với «app vừa tích»
+        for ticked in (True, False):
+            r = _R({"QT_ticked": {"found": True, "checked": ticked}})
+            h = _hs()
+            self.assertFalse(r.precheck(h, "C", "⚠ Lưu kho hồ sơ quét"))   # đã tích vẫn mở xem nội dung
+            r.do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
+            self.assertIs(r.args["HT_luuKho"]["wasTicked"], ticked)
+
+    def test_giay_to_tich_truoc_roi_mo(self):
+        # video «Bước 4»: tích «Đã xử lý» rồi mở; 3 dòng ĐƠN ĐĂNG KÝ / GIẤY TỜ / THÔNG BÁO THỬA, đều «gửi về một cửa»
+        d = tempfile.mkdtemp(prefix="vbdlis_gt_")
+        paths = []
+        for n in ("ddk.pdf", "gt.pdf", "tb.pdf"):
+            p = os.path.join(d, n)
+            with open(p, "wb") as f:
+                f.write(b"%PDF-1.4\n")
+            paths.append(p)
+
+        class _G(_R):
+            def _docs_giay_to(self, h):
+                return [dict(x, path=p) for x, p in zip(super()._docs_giay_to(h), paths)]
+        r = _G()
+        r.do(_hs(), "C", "⚠ Giấy tờ đính kèm", 0)
+        self.assertEqual(r.calls, ["B_openTask", "B_giayTo"])
+        self.assertEqual(r.args["B_openTask"], {"code": "GiayToDinhKem", "tickFirst": True})
+        a = r.args["B_giayTo"]
+        self.assertTrue(a["fresh"])                  # app tự mở cửa sổ → được coi «đã đủ» là xong
+        self.assertEqual([(x["name"], x["fileName"], x["motCua"]) for x in a["docs"]],
+                         [("ĐƠN ĐĂNG KÝ", "ddk.pdf", True), ("GIẤY TỜ", "gt.pdf", True),
+                          ("THÔNG BÁO THỬA 18_35", "tb.pdf", True)])
+        self.assertTrue(all(x["b64"] for x in a["docs"]))
+
+    def test_luu_kho_khong_co_thua_la_loi(self):
+        with self.assertRaises(StepError) as cm:
+            _R({"HT_luuKho": {"noParcel": True}}).do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
+        self.assertEqual(cm.exception.code, "W-TOAST-LOI")
 
     def test_phap_ly_khong_the_cap_nhat_ghi_chu(self):
         r = _R({"HT_phapLy": {"nothing": True, "note": "Cập nhật dữ liệu pháp lý: … – làm tiếp"}})
@@ -91,9 +136,15 @@ class RunnerC(unittest.TestCase):
 class JsC(unittest.TestCase):
     def test_js_theo_tien_ich(self):
         js = np_lib.JS
-        for s in ("async C_donTask(", "async function clickSettle(", "180000", "'nút + Thêm mới hồ sơ quét'",
-                  "tai lai danh sach tai khoan", "lien ket 3 khoi", "autoTick"):
+        for s in ("async C_donTask(", "async function clickSettle(", "180000", "#btnOpenFormChonFileHoSoQuet",
+                  'select[name="loaiHoSoQuet"]', "tai lai danh sach tai khoan", "lien ket 3 khoi", "autoTick"):
             self.assertIn(s, js)
+        # Lưu kho: bấm «Cập nhật» đúng 1 chỗ; đã có hồ sơ quét thì không thêm cái thứ hai
+        k = js.index("async HT_luuKho(")
+        lk = js[k:js.index("\n    async ", k + 20)]
+        self.assertEqual(lk.count("click(cap)"), 1)
+        self.assertIn("app không thêm hồ sơ quét thứ hai", lk)
+        self.assertIn("ensureTicks(['LuuKhoHoSoQuet'], log)", lk)
         i = js.index("async C_donTask(")
         body = js[i:js.index("// ---------- Giấy tờ đính kèm ----------", i)]
         self.assertNotIn("btnLuuDangKyThongTinDangKyx", body)        # không bấm Hoàn tất
@@ -103,8 +154,8 @@ class JsC(unittest.TestCase):
 
     def test_soat_doi_khang(self):
         js = np_lib.JS
-        self.assertEqual(np_lib.VERSION, 42)
-        self.assertIn('const VERSION = 42;', js)
+        self.assertEqual(np_lib.VERSION, 43)
+        self.assertIn('const VERSION = 43;', js)
         # chuyển bước: ô bước nhận phải là «(Tiếp theo)», không phải trả về / bước trước (như panel.js)
         i = js.index("const act = q('#cbbActivity', um);")
         self.assertIn(r"/\(tiep theo\)/.test(st) || /tra ve|\(truoc\)/.test(st)", js[i:i + 900])
@@ -124,13 +175,20 @@ class JsC(unittest.TestCase):
                 seen[step] = timeout
                 return super()._js(step, args, timeout)
         _T().do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
-        self.assertEqual(seen["HT_luuKho"], 600 + 15 * 3)
+        self.assertEqual(seen["HT_luuKho"], 600 + 30 * 3)
         self.assertGreater(seen["HT_luuKho"] * 1000, 150000)
 
 
 # ---------- engine: ghi chú → cảnh báo của TB; thiếu file không tính cầu dao ----------
-SAMPLES = os.path.join(os.environ["VBDLIS_AUTO_HOME"], "mau_c_ext")
+# Thư mục riêng của module (như test_status_auto): VBDLIS_AUTO_HOME lúc import có thể là HOME
+# của module khác – test_core / test_fix_engine xoá nó ở tearDownModule → mất file mẫu.
+HOME = tempfile.mkdtemp(prefix="vbdlis_c_ext_home_")
+SAMPLES = os.path.join(HOME, "mau_c_ext")
 GOOD, _BAD = tao_file_mau.write_samples(SAMPLES)
+
+
+def tearDownModule():
+    shutil.rmtree(HOME, ignore_errors=True)
 
 
 class _Fake:
@@ -181,6 +239,16 @@ def _run(mode, workers=1):
 
 
 class EngineC(unittest.TestCase):
+    def setUp(self):
+        self._old_home = os.environ.get("VBDLIS_AUTO_HOME")
+        os.environ["VBDLIS_AUTO_HOME"] = HOME
+
+    def tearDown(self):
+        if self._old_home is None:
+            os.environ.pop("VBDLIS_AUTO_HOME", None)
+        else:
+            os.environ["VBDLIS_AUTO_HOME"] = self._old_home
+
     def test_ghi_chu_thanh_canh_bao(self):
         eng, res = _run("warn", workers=2)
         iss = [i for i in res["9101"].issues if i.code == "W-PHAPLY"]

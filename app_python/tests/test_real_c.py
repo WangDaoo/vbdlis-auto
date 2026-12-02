@@ -46,13 +46,18 @@ class RealStageCTest(unittest.TestCase):
             r.precheck(self._ho_so(), "C", "⚠ Kết ISO")
         self.assertEqual(cm.exception.code[:2], "K-")
 
-    def test_moi_tac_vu_da_tick_deu_bo_qua(self):
+    def test_tac_vu_da_tick(self):
+        # đã tích «Đã xử lý» → bỏ qua; riêng Giấy tờ đính kèm / Lưu kho vẫn mở xem nội dung
+        # (video «Bước 4» tích trước khi làm → đã tích chưa chắc đã xong)
         from vbdlis_auto.engine import QT_CODE_C, plan_steps
         h = self._ho_so()
         steps = [s for s, m in plan_steps(h, "C") if m and s in QT_CODE_C]
         self.assertEqual(len(steps), 5)               # tên bước trong kế hoạch khớp bảng mã
         for st in steps:
-            self.assertTrue(_Runner(ticked=True).precheck(h, "C", st), st)
+            code = QT_CODE_C[st]
+            r = _Runner(ticked=True)
+            self.assertEqual(r.precheck(h, "C", st), code not in ("GiayToDinhKem", "LuuKhoHoSoQuet"), st)
+            self.assertEqual(r._qt_was, {code: True})  # ô trước khi app tích – Lưu kho dùng để biết «đã tích từ trước»
 
     def test_buoc_khac_khong_kiem_truoc(self):
         r = _Runner(ticked=True)

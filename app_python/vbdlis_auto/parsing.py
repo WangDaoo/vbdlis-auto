@@ -298,7 +298,8 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
 
     → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tiep_nhan": path|"", "thieu": [nhãn…]}
       Thiếu Giấy tờ (gt rỗng) không tính là thiếu – bỏ qua chỗ tải Giấy tờ.
-      tiep_nhan = file gắn ở Tiếp nhận («Đơn đăng ký+GT»): TB thửa đầu (bản chưa ký), không có thì Đơn đăng ký.
+      tiep_nhan = file gắn ở Tiếp nhận («Đơn đăng ký+GT»): TB thửa đầu bản ĐÃ KÝ SỐ (tiện ích 1.22.3 bước 5,
+      video «Nhập bước 1»), không có thì Đơn đăng ký (ưu tiên bản ký số).
     """
     def best(cands: list[dict], signed: bool) -> str:
         cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
@@ -323,8 +324,8 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
     if thua:
         k0 = f"{thua[0].get('so_to')}.{thua[0].get('so_thua')}"
         mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == k0]
-        out["tiep_nhan"] = best(mine, False)
-    out["tiep_nhan"] = out["tiep_nhan"] or best(by("DDK"), False)
+        out["tiep_nhan"] = best(mine, True)
+    out["tiep_nhan"] = out["tiep_nhan"] or best(by("DDK"), True)
     return out
 
 

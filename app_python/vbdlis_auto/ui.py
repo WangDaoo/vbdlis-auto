@@ -2807,8 +2807,9 @@ class App(tk.Tk):
             return
         extra = ""
         if new == ST_CHUYENLD and (any(k in pend for k in QT_CODE_C) or "Kết ISO" in pend):
-            extra = ("\n\nLượt sau app làm tiếp 5 tác vụ, bỏ qua tác vụ đã tích «Đã xử lý». Tác vụ này mà chưa tích "
-                     "«Đã xử lý» trên VBDLIS thì bạn tích tay trước, nếu không app sẽ làm lại tác vụ đó.")
+            extra = ("\n\nLượt sau app làm tiếp 5 tác vụ: Cập nhật dữ liệu pháp lý / Kết ISO đã tích «Đã xử lý» thì bỏ qua; "
+                     "Giấy tờ đính kèm và Lưu kho hồ sơ quét thì app mở ra xem nội dung (đủ dòng + tập tin / đã có hồ sơ quét "
+                     "và ô đã tích thì chỉ Đóng). Tác vụ đã xong mà chưa tích «Đã xử lý» trên VBDLIS thì bạn tích tay trước.")
         if not messagebox.askyesno("Đã kiểm tay", (
                 f"TB {h.tb}: bạn đã mở VBDLIS và thấy bước «{pend}» ĐÃ thực hiện xong?\n\n"
                 f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.{extra}")):

@@ -20,8 +20,15 @@ from vbdlis_auto.engine import Engine, StepError  # noqa: E402
 from vbdlis_auto.models import ST_CHUA, ST_CHUYENLD, ST_KIEMTAY, ST_TIEPNHAN, ST_XONG  # noqa: E402
 from vbdlis_auto.state import StateStore  # noqa: E402
 
-SAMPLES = os.path.join(os.environ["VBDLIS_AUTO_HOME"], "mau_status_auto")
+# Thư mục riêng của module: VBDLIS_AUTO_HOME lúc import có thể là HOME của module khác
+# (test_core / test_fix_engine đặt đè rồi xoá ở tearDownModule) → file mẫu mất trước khi ChoLanhDao chạy.
+HOME = tempfile.mkdtemp(prefix="vbdlis_status_auto_home_")
+SAMPLES = os.path.join(HOME, "mau_status_auto")
 GOOD, _BAD = tao_file_mau.write_samples(SAMPLES)
+
+
+def tearDownModule():
+    shutil.rmtree(HOME, ignore_errors=True)
 
 
 class _Fake:
@@ -81,6 +88,17 @@ def _wait(eng, ev):
 
 
 class ChoLanhDao(unittest.TestCase):
+    def setUp(self):
+        # trạng thái / nhật ký của lượt chạy cũng ghi vào HOME riêng, không lẫn với module khác
+        self._old_home = os.environ.get("VBDLIS_AUTO_HOME")
+        os.environ["VBDLIS_AUTO_HOME"] = HOME
+
+    def tearDown(self):
+        if self._old_home is None:
+            os.environ.pop("VBDLIS_AUTO_HOME", None)
+        else:
+            os.environ["VBDLIS_AUTO_HOME"] = self._old_home
+
     def test_nhap_don_xong_thi_dung_o_cho_ld(self):
         eng, ds, store, ev = _engine(config.Settings(workers=1, stage_c=True, dry_run=False))
         run = [h for h in eng.eligible()]

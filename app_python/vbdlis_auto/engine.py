@@ -40,15 +40,18 @@ WIN_NAME = {"NhapDangKy": "Nhập đơn đăng ký", "GiayToDinhKem": "Giấy t�
 
 
 class StepError(Exception):
-    def __init__(self, code: str, detail: str = ""):
+    # safe=True: lỗi sau khi đã bấm nhưng trang KHÔNG lưu gì (vd. Giấy tờ đính kèm báo tập tin chưa ký số, app đã đóng cửa sổ)
+    # → không khoá TB (M-), gỡ dấu «đã bấm» để lượt sau làm lại bước này
+    def __init__(self, code: str, detail: str = "", safe: bool = False):
         super().__init__(f"{code} {detail}".strip())
-        self.code, self.detail = code, detail
+        self.code, self.detail, self.safe = code, detail, safe
 
 
 STEP_DA_CO_SBN = "Đã có Số biên nhận – bỏ qua Tiếp nhận"
 STEP_MO_LAI_HS = "Mở lại hồ sơ đã lưu"
 STEP_HERE = "Kiểm hồ sơ đang mở trên màn hình"
 STEP_DOICHIEU = "Đối chiếu chủ sử dụng, số thửa (Nhập đăng ký – chỉ xem)"
+STEP_SO_THU_TU = "⚠ Lấy Số thứ tự hồ sơ"
 
 
 def qt_variant(codes) -> str:
@@ -154,10 +157,11 @@ def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, st
     """Các bước của 1 giai đoạn theo quy trình Xã Bắc Lũng (3 video «Nhập bước 1», «Nhập bước 2», «Bước 4»).
 
     Phần tử 2 = mã khóa M- nếu là nút ⚠ không hoàn tác được (chạy thử dừng trước bước đó).
-    A – Tiếp nhận (video 1): Phường/Xã + Quy trình → người nộp → giấy tờ «Đơn đăng ký+GT» → Lưu (VBDLIS tự cấp
-        Số biên nhận) → Xử lý hồ sơ → Chuyển tiếp «2. Chuyên viên».
-    B – Nhập đơn (video 2): tìm theo Số biên nhận → Nhập đăng ký (thông tin đơn, chủ, thửa) → Lưu → Hoàn tất →
-        Chuyển tiếp «3. Lãnh đạo».
+    A – Tiếp nhận (video 1): Phường/Xã + Quy trình → người nộp → giấy tờ «Đơn đăng ký+GT» (TB thửa đầu đã ký số,
+        tích «Giấy tờ gửi về một cửa») → Lưu (VBDLIS tự cấp Số biên nhận) → Xử lý hồ sơ (không tích «Đã xử lý») →
+        Chuyển tiếp «2. Chuyên viên».
+    B – Nhập đơn (video 2, tiện ích 1.22.3): tìm theo Số biên nhận → Nhập đăng ký (kiểm Mã đơn, «…» lấy Số thứ tự
+        hồ sơ, thông tin đơn, chủ, thửa) → Lưu → Hoàn tất → Chuyển tiếp «3. Lãnh đạo».
     C – Hoàn tất (video 4): lưu lại Nhập đơn → Cập nhật dữ liệu pháp lý → Giấy tờ đính kèm (file đã ký số) →
         Lưu kho hồ sơ quét → Kết ISO → Chuyển tiếp «5. Trả kết quả».
 
@@ -176,7 +180,8 @@ def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, st
                 ("⚠ Lưu hồ sơ", "M-LUUHOSO"), ("Mở Xử lý hồ sơ", None),
                 ("Chuyển tiếp → Chuyên viên", None), ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")]
     if stage == "B":
-        return ([("Tìm hồ sơ", None), ("Mở Nhập đơn đăng ký – kiểm Mã đơn", None), ("Thông tin đơn", None)]
+        return ([("Tìm hồ sơ", None), ("Mở Nhập đơn đăng ký – kiểm Mã đơn", None),
+                 (STEP_SO_THU_TU, "M-SOTHUTU"), ("Thông tin đơn", None)]
                 + [(f"Chủ {i}", None) for i in range(1, len(h.chu) + 1)]
                 + [(f"Thửa {p}", None) for p in thua]
                 + [("Đối chiếu", None), ("⚠ Lưu đơn – Hoàn tất", "M-LUUHOSO"),
@@ -248,6 +253,9 @@ class DemoRunner:
     def has_captcha(self) -> bool:
         return False
 
+    def try_solve_captcha(self) -> bool:
+        return False
+
     def show_for_captcha(self) -> None:
         pass
 
@@ -308,11 +316,21 @@ class RealRunner:
     def show_for_captcha(self) -> None:
         self.sess.bring_to_front()
 
+    def try_solve_captcha(self) -> bool:
+        """AI kéo slider. True nếu CAPTCHA biến mất. Thiếu solver / kéo lệch → False (người dùng giải tay)."""
+        fn = getattr(self.sess, "solve_captcha", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
         """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
-        Nếu phát hiện iframe / phần tử CAPTCHA:
-        đưa Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất
-        hoặc người dùng bấm «Tiếp tục», rồi mới đẩy file tiếp theo."""
+        Nếu phát hiện CAPTCHA: engine thử AI kéo slider trước; không được thì đưa Chrome lên,
+        báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục»,
+        rồi mới đẩy file tiếp theo."""
         uploaded: list[str] = []
         waiter = wait_captcha or getattr(self, "_wait_captcha", None)
         for f in ordered_scan_files(h):
@@ -386,6 +404,9 @@ class RealRunner:
         self.last_log = list(r.get("log") or [])
         if not r.get("ok"):
             err = str(r.get("error") or "lỗi không rõ")
+            if err.startswith("CHUA_LUU:"):          # JS báo: trang không lưu gì, cửa sổ đã đóng → không khoá TB
+                msg = err[len("CHUA_LUU:"):].strip()
+                raise StepError(self._code_of(msg), msg[:300], safe=True)
             raise StepError(self._code_of(err), err[:300])
         return r.get("data") or {}
 
@@ -398,6 +419,8 @@ class RealRunner:
             return "W-MADON"
         if "tài khoản" in e or "chưa chọn người nhận" in e or "bước tiếp theo là" in e:
             return "W-CHONNGUOI"
+        if "chưa được ký số" in e:
+            return "W-KYSO"
         if "hết thời gian" in e or "quá " in e and "giây" in e:
             return "K-TIMEOUT"
         if "không tìm thấy" in e or "không thấy" in e:
@@ -495,8 +518,7 @@ class RealRunner:
         here["maDon"], here["used"] = rs["maDon"], False
         if stage == "C" and win in ("", "GiayToDinhKem", "LuuKhoHoSoQuet"):
             self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
-        if stage == "A":
-            self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
+        # Tiếp nhận: không tích «Đã xử lý» (video «Nhập bước 1», tiện ích 1.22.3) – Chuyển tiếp thẳng «2. Chuyên viên»
 
     def _doi_chieu_nd(self, h: HoSo, sbn: str) -> dict:
         """Mở Nhập đăng ký (CHỈ XEM): chủ sử dụng + số thửa (đúng tờ/thửa) trên đơn khớp dữ liệu mới làm tiếp 5 tác vụ.
@@ -547,7 +569,7 @@ class RealRunner:
                 md = str(here.get("maDon") or "")
                 if P.norm(md) != P.norm(sbn):
                     raise StepError("W-MADON", f"Mã đơn «{md or 'trống'}» trên cửa sổ đang mở khác số biên nhận {sbn}")
-            return {}
+            return {"here": True}
         return self._js(js_step, {"code": code, **args}, timeout=timeout)
 
     def _tim_ho_so(self, h: HoSo, wait_code: str) -> None:
@@ -580,12 +602,35 @@ class RealRunner:
     def precheck(self, h: HoSo, stage: str, step: str) -> bool:
         """Trước khi bấm nút ⚠ (chưa đánh dấu «đã bấm»): True = việc đã làm trước đó → bỏ qua bước.
         Lỗi ở đây không khoá TB (chưa bấm gì trên VBDLIS)."""
+        if stage == "B" and step == STEP_SO_THU_TU:
+            # ô đã có số (lần trước / làm tay) → không bấm «…» (mỗi lần bấm VBDLIS cấp số mới); thiếu ô / nút → lỗi chưa khoá
+            r = self._js("B_soThuTu", {"read": True}, timeout=60)
+            if not r.get("found"):
+                raise StepError("K-KHONGTHAY", "Không thấy ô «Số thứ tự hồ sơ thủ tục đăng ký» trong cửa sổ Nhập đơn đăng ký")
+            if any(ch.isdigit() for ch in str(r.get("value") or "")):
+                return True
+            if not r.get("btn"):
+                raise StepError("K-KHONGTHAY", "Không thấy nút «…» cạnh ô Số thứ tự hồ sơ")
+            return False
+        if stage == "B" and step.startswith("⚠ Lưu đơn"):
+            # Mã đơn ≠ Số biên nhận → W-MADON trước khi đánh dấu «đã bấm» (không khoá TB vì chưa bấm Lưu)
+            self._js("B_finishDK", {"soBN": self._need_sbn(h), "checkOnly": True}, timeout=60)
+            return False
         code = QT_CODE_C.get(step) if stage == "C" else None
         if not code:
             return False
+        self._qt_was = {}
+        here = getattr(self, "here", None)
+        if isinstance(here, dict) and here.get("win") == code and not here.get("used"):
+            return False                     # người dùng đã mở sẵn cửa sổ tác vụ này (thường đã tích trước, như video) → làm
         r = self._js("QT_ticked", {"code": code})
         if not r.get("found"):
             raise StepError("K-KHONGTHAY", f"Không thấy tác vụ {step.lstrip('⚠ ')} trong cửa sổ Quy trình xử lý")
+        self._qt_was = {code: bool(r.get("checked"))}
+        if code in ("GiayToDinhKem", "LuuKhoHoSoQuet"):
+            # video «Bước 4»: tích «Đã xử lý» TRƯỚC khi mở → đã tích chưa chắc đã làm xong; mở tác vụ, xem nội dung (như tiện ích):
+            # Giấy tờ đủ dòng + tập tin + «một cửa» → chỉ Đóng; Lưu kho đã có hồ sơ quét mà ô đã tích từ trước → chỉ Đóng
+            return False
         return bool(r.get("checked"))       # đã tích «Đã xử lý» (lần chạy trước / làm tay) → không làm lại, như tiện ích
 
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
@@ -608,7 +653,7 @@ class RealRunner:
             elif step == "Đính kèm giấy tờ":
                 from . import parsing as P
                 f = self._b64(P.chon_file(h.files, h.thua)["tiep_nhan"])
-                self._js("A_giayToBL", {"name": s.ten_giay_to_tn, "daKySo": True, **f}, timeout=300)
+                self._js("A_giayToBL", {"name": s.ten_giay_to_tn, "daKySo": True, "motCua": True, **f}, timeout=300)
             elif step == "⚠ Lưu hồ sơ":
                 self._js("A_save")
                 d = self._driver()
@@ -624,9 +669,8 @@ class RealRunner:
                 return {"so_bien_nhan": r.get("soBN", "")}
             elif step == "Mở Xử lý hồ sơ":
                 self._js("A_openWorkflow")
-            elif step == STEP_MO_LAI_HS:     # chạy lại sau lỗi: tìm theo Số biên nhận → Quy trình xử lý
+            elif step == STEP_MO_LAI_HS:     # chạy lại sau lỗi: tìm theo Số biên nhận → Quy trình xử lý (không tích – như video)
                 self._tim_ho_so(h, "TiepNhan")
-                self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
             elif step.startswith("Chuyển tiếp"):
                 self._chuyen(s.tk_chuyen_vien, "Chuyên viên")
             elif step.startswith("⚠ Thực thi"):
@@ -642,6 +686,10 @@ class RealRunner:
                 self._tim_ho_so(h, "NhapDangKy")
             elif step.startswith("Mở Nhập đơn"):
                 self._open_task("B_openTask", "NhapDangKy", timeout=150, soBN=self._need_sbn(h))
+            elif step == STEP_SO_THU_TU:       # «…» → Đồng ý → ô có số (bấm đúng 1 lần, tiện ích 1.22.3)
+                r = self._js("B_soThuTu", timeout=90)
+                if r.get("value"):
+                    return {"note": f"Số thứ tự hồ sơ: {r['value']}"}
             elif step == "Thông tin đơn":
                 self._js("B_donInfo", {"dieuKienCapGiay": s.dieu_kien_cap_giay})
             elif step.startswith("Chủ "):
@@ -687,7 +735,7 @@ class RealRunner:
                 if problems:
                     raise StepError("W-DOICHIEU", "; ".join(problems)[:300])
             elif step.startswith("⚠ Lưu đơn"):
-                self._js("B_finishDK", timeout=150)
+                self._js("B_finishDK", {"soBN": self._need_sbn(h)}, timeout=150)
             elif step.startswith("Chuyển tiếp"):
                 self._chuyen(s.tk_lanh_dao, "Lãnh đạo")
             elif step.startswith("⚠ Thực thi"):
@@ -711,19 +759,22 @@ class RealRunner:
                                        "parcels": [{"thua": str(t.get("so_thua") or ""), "to": str(t.get("so_to") or "")}
                                                    for t in h.thua]}, timeout=240)
             elif step == "⚠ Cập nhật dữ liệu pháp lý":
-                self._open_task("HT_openTask", "CapNhatDuLieuPhapLy")
+                self._open_task("HT_openTask", "CapNhatDuLieuPhapLy", tickFirst=True)
                 r = self._js("HT_phapLy", {"soBN": sbn}, timeout=260) or {}
                 if r.get("note"):             # trang báo "Không thể cập nhật" → đã Đồng ý, tích, làm tiếp (như tiện ích)
                     return {"note": r["note"], "warn": r["note"], "warn_code": "W-PHAPLY"}
             elif step == "⚠ Giấy tờ đính kèm":
+                # video «Bước 4»: tích «Đã xử lý» rồi mở; thêm dòng ĐƠN ĐĂNG KÝ / GIẤY TỜ / THÔNG BÁO THỬA bằng «Tên tài liệu» + «+»
                 docs = [{"name": d["name"], "motCua": True, **self._b64(d["path"])} for d in self._docs_giay_to(h)]
-                self._open_task("B_openTask", "GiayToDinhKem")
-                self._js("B_giayTo", {"docs": docs}, timeout=600)
+                r0 = self._open_task("B_openTask", "GiayToDinhKem", tickFirst=True) or {}
+                self._js("B_giayTo", {"docs": docs, "fresh": not r0.get("here")}, timeout=600 + 30 * len(docs))
             elif step == "⚠ Lưu kho hồ sơ quét":
-                docs = [{"moTa": d["name"], "tenGiayTo": d["name"], "file": d["name"], "loai": d["loai"]}
+                import os
+                docs = [{"name": d["name"], "loai": d["loai"], "stem": os.path.splitext(os.path.basename(d["path"]))[0]}
                         for d in self._docs_giay_to(h)]          # như tiện ích: Đơn + Giấy tờ (nếu có) + từng TB
-                self._open_task("HT_openTask", "LuuKhoHoSoQuet")
-                r = self._js("HT_luuKho", {"soBN": sbn, "upload": False, "docs": docs}, timeout=600 + 15 * len(docs))
+                was = (getattr(self, "_qt_was", None) or {}).get("LuuKhoHoSoQuet")   # ô «Đã xử lý» TRƯỚC khi app tích
+                self._open_task("HT_openTask", "LuuKhoHoSoQuet", tickFirst=True)
+                r = self._js("HT_luuKho", {"soBN": sbn, "docs": docs, "wasTicked": was}, timeout=600 + 30 * len(docs))
                 if r.get("noParcel"):
                     raise StepError("W-TOAST-LOI", "Lưu kho: Thông tin đăng ký chưa có thửa đất")
             elif step == "⚠ Kết ISO":           # đã tick sẵn thì precheck() bỏ qua bước này trước khi tới đây
@@ -856,9 +907,33 @@ class Engine:
     def paused(self) -> bool:
         return not self._pause.is_set()
 
+    def _try_ai_captcha(self, n: int, runner, h: HoSo, step: str = "") -> bool:
+        """Gọi Session.solve_captcha. True = đã qua, không cần người dùng. False = giải tay."""
+        fn = getattr(runner, "try_solve_captcha", None)
+        if not callable(fn):
+            return False
+        where = f" ({step})" if step else ""
+        self._log("ℹ", f"L{n} TB {h.tb}: phát hiện CAPTCHA{where} – AI đang giải")
+        self._w(n, "chạy", "AI đang giải CAPTCHA", h.tb)
+        self._set(h, step="AI đang giải CAPTCHA")
+        try:
+            ok = bool(fn())
+        except Exception as e:
+            self._log("⚠", f"L{n} TB {h.tb}: AI giải CAPTCHA lỗi ({type(e).__name__})")
+            return False
+        if ok:
+            self._log("✓", f"L{n} TB {h.tb}: AI giải CAPTCHA xong{where}")
+            self._w(n, "chạy", f"TB {h.tb}", h.tb)
+            return True
+        self._log("⚠", f"L{n} TB {h.tb}: AI không giải được CAPTCHA – đưa Chrome lên để giải tay")
+        return False
+
     def wait_for_captcha(self, n: int, runner, h: HoSo, step: str = "", detail: str = "") -> bool:
-        """Phát hiện CAPTCHA → đưa cửa sổ Chrome lên trước (cdp.show), báo «Vui lòng giải CAPTCHA»,
-        chờ cho tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục». Trả về False nếu bị Dừng."""
+        """Phát hiện CAPTCHA → thử AI kéo slider. Không được thì đưa Chrome lên trước,
+        báo «Vui lòng giải CAPTCHA», chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục».
+        Trả về False nếu bị Dừng."""
+        if self._try_ai_captcha(n, runner, h, detail or step):
+            return True
         show_fn = getattr(runner, "show_for_captcha", None)
         if callable(show_fn):
             try:
@@ -1145,6 +1220,9 @@ class Engine:
                             return "stopped"
                         break
                     except StepError as e:
+                        if mcode and pressed and getattr(e, "safe", False):   # trang không lưu gì, cửa sổ đã đóng → không khoá M
+                            self.store.drop_bam(h.tb, step, e.code)
+                            pressed = False
                         if mcode and pressed and e.code[:2] != "M-":   # lỗi trước khi bấm → không khoá M
                             e = StepError(mcode, f"{e.code} sau khi bấm «{step}»")
                         act = catalog.action_of(e.code)

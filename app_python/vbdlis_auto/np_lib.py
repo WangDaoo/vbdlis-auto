@@ -11,8 +11,11 @@
 #   Lưu kho chờ nút +, chọn người tải lại danh sách / 1 dòng)
 # - VERSION 42: soát đối kháng – pháp lý đóng cửa sổ / không cập nhật được, ô bước nhận phải là «(Tiếp theo)»,
 #   Lưu kho chờ Cập nhật theo số giấy tờ
+# - VERSION 43: nghiệp vụ theo tiện ích 1.22.3 + 3 video: Tiếp nhận không tích «Đã xử lý», tích «Giấy tờ gửi về
+#   một cửa»; Nhập đơn lấy «Số thứ tự hồ sơ» (B_soThuTu), Diện tích PL để trống; 5 tác vụ tích «Đã xử lý» trước
+#   khi mở (pháp lý / giấy tờ / lưu kho), Giấy tờ chờ «Cập nhật thành công», Lưu kho «Chọn tập tin» + «Chỉnh sửa» Loại
 
-VERSION = 42
+VERSION = 43
 
 JS = r'''/*
  * Thư viện thao tác trang VBDLIS (bước riêng của Xã Bắc Lũng) – chạy trong MAIN world của trang (để dùng jQuery/Select2 của trang).
@@ -20,7 +23,7 @@ JS = r'''/*
  * Không đọc cookie/token, không gọi API nội bộ – chỉ thao tác giao diện như người dùng.
  */
 (() => {
-  const VERSION = 42;
+  const VERSION = 43;
   let DELAY = 2000; // thời gian chờ tải dữ liệu sau xác nhận/chuyển tiếp (ms), Extension gửi sang
   // Lần cuối NGƯỜI DÙNG bấm / gõ trên trang (sự kiện thật, isTrusted) – luồng Việt Yên không bấm nút khi người dùng đang thao tác
   if (!window.__vbdBlUserHook) {
@@ -267,6 +270,53 @@ JS = r'''/*
   const jcBtns = (j) => qa('.jconfirm-buttons button', j).filter((b) => vis(b) && norm(b.textContent) && !/^[×x]$/.test(norm(b.textContent)));
   // hộp chỉ có đúng 1 nút Đồng ý / OK / Đóng và không hỏi gì (soleOk của tiện ích)
   const jcSole = (j) => { const bs = jcBtns(j); const i = jcInfo(j); return bs.length === 1 && /^(dong y|ok|dong)$/.test(fold(bs[0].textContent)) && !ASK_W.test(fold(i.title + ' ' + i.text)) ? bs[0] : null; };
+  // trang báo tập tin chưa ký số (KY_SO của tiện ích 1.22.3)
+  const KY_SO = /chua duoc ky so|ky so tap tin/;
+  // so tên dòng / tên giấy tờ (không dấu, bỏ dấu * cuối)
+  const sameName = (s, n) => fold(s).replace(/[\s*]+$/, '') === fold(n);
+  // chữ của ô (ô có ô nhập chữ: giá trị ô đó)
+  const cellVal = (td) => { if (!td) return ''; const i = q('input[type="text"], input:not([type]), textarea', td); const v = i ? norm(i.value) : ''; return v || norm(td.textContent); };
+  // chữ của nút (nút chỉ có biểu tượng: theo title / aria-label)
+  const btnTxt = (b) => {
+    const f = (s) => fold(s || '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return f(b.value || b.textContent) || f(b.title || b.getAttribute('aria-label') || b.getAttribute('data-original-title'));
+  };
+  // đúng MỘT nút khớp chữ trong root (trùng thì lấy nút ở chân cửa sổ, vẫn phải một) – btn1 của tiện ích
+  const btnOne = (root, re) => {
+    if (!root) return null;
+    const cs0 = qa('button, a, input[type="button"], input[type="submit"]', root).filter((b) => vis(b) && !b.disabled && re.test(btnTxt(b)));
+    const cs = cs0.filter((b) => !cs0.some((o) => o !== b && b.contains(o)));
+    if (cs.length <= 1) return cs[0] || null;
+    const f = cs.filter((b) => b.closest('.modal-footer, .panel-footer'));
+    return f.length === 1 ? f[0] : null;
+  };
+  // bảng trong root có hàng tiêu đề chứa cột headRe (so không dấu) – DataTables có thể tách tiêu đề / thân thành 2 bảng
+  function gridOf(root, headRe) {
+    if (!root) return null;
+    const head = qa('tr', root).find((tr) => [...tr.cells].some((h) => headRe.test(fold(h.textContent))));
+    if (!head) return null;
+    const hc = [...head.cells];
+    const heads = hc.map((h) => fold(h.textContent));
+    const n = hc.length;
+    const t0 = head.closest('table');
+    const bodyOf = (t) => (t ? qa('tbody > tr', t).filter((tr) => tr !== head && !q('th', tr) && tr.cells.length > 1) : []);
+    let body = bodyOf(t0).filter((tr) => tr.cells.length === n);
+    if (!body.length) {
+      const t1 = qa('table', root).find((t) => t !== t0 && bodyOf(t).some((tr) => tr.cells.length === n));
+      body = bodyOf(t1).filter((tr) => tr.cells.length === n);
+    }
+    return { hc, heads, col: (re) => heads.findIndex((h) => re.test(h)), rows: body.filter(vis) };
+  }
+  // đóng 1 cửa sổ (Đóng / Thoát / ×) – không lưu; hiện hộp hỏi → dừng
+  async function closeWin(w, what) {
+    if (!w || !vis(w)) return;
+    const x = byText(w, 'button, a.btn', 'Đóng') || byText(w, 'button, a.btn', 'Thoát') || qa('.close, [data-dismiss="modal"]', w).find(vis);
+    click(must(x, 'nút Đóng ' + what));
+    await waitFor(() => !vis(w) || openJc(), 15000, 200, 'đóng ' + what);
+    const j = openJc();
+    if (j) { const i = jcInfo(j); throw new Error(`Đóng ${what} hiện hộp "${i.title} – ${i.text}" – kiểm tra tay`); }
+    await sleep(300);
+  }
   async function jcYes(j, re = /^(dong y|co|ok)$/) {
     const b = jcBtns(j).find((x) => re.test(fold(x.textContent)));
     if (!b) return false;
@@ -742,10 +792,17 @@ JS = r'''/*
       return info;
     },
 
+    // Bắc Lũng (video «Nhập bước 1», tiện ích 1.22.3): Xử lý hồ sơ → chờ Quy trình xử lý – KHÔNG tích «Đã xử lý» của Tiếp nhận
     async A_openWorkflow(a, log) {
       const b = await waitFor(() => { const x = q('#btnXuLyHoSo'); return vis(x) ? x : null; }, 20000, 200, 'nút Xử lý hồ sơ');
       click(b);
-      return await ensureTicks(['TiepNhan'], log);
+      const m = await waitFor(() => { const x = q(QT); return vis(x) && q('input[type="checkbox"][data-actioncode]', x) ? x : null; }, 30000, 200, 'popup Quy trình xử lý');
+      await waitIdle(m, 'tải Quy trình xử lý');
+      await sleep(DELAY);
+      const codes = qa('input[type="checkbox"][data-actioncode]', m).map((x) => x.getAttribute('data-actioncode'));
+      if (!codes.includes('TiepNhan')) throw new Error('Quy trình xử lý không có tác vụ Tiếp nhận hồ sơ (đang có: ' + (codes.join(', ') || 'trống') + ')');
+      log.push('Mở Quy trình xử lý (không tích «Đã xử lý» – như video)');
+      return { codes };
     },
 
     // ---------- Chuyển tiếp ----------
@@ -948,6 +1005,7 @@ JS = r'''/*
 
     async B_openTask(a, log) {
       const m = must(q(QT), 'popup Quy trình xử lý');
+      if (a.tickFirst) await ensureTicks([a.code], log);   // Giấy tờ đính kèm: tích «Đã xử lý» trước khi mở (video «Bước 4»)
       click(must(q(`a.btnXuLyTacVu[data-actioncode="${a.code}"]`, m), 'Xử lý tác vụ ' + a.code));
       const R = '#mdlRemoteForm';
       if (a.code === 'NhapDangKy') {
@@ -970,6 +1028,75 @@ JS = r'''/*
     },
 
     // ---------- Nhập đơn đăng ký ----------
+    // «Số thứ tự hồ sơ thủ tục đăng ký» (tiện ích 1.22.3 bl-buoc2 stt(), video «Nhập bước 2»): ô trống → bấm nút «…» MỘT lần →
+    // hộp «Bạn muốn lấy số thứ tự hồ sơ thủ tục đăng ký mới?» → Đồng ý → ô có số. Mỗi lần bấm VBDLIS cấp một số mới nên
+    // không bao giờ bấm lại (bấm rồi mà ô vẫn trống → lỗi, engine khoá M-SOTHUTU). a.read = chỉ đọc ô (precheck, chưa bấm gì).
+    async B_soThuTu(a, log) {
+      const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
+      const STT_RE = /so thu tu ho so/;
+      const box = () => {
+        const lb = qa('label', m).filter(vis).find((l) => STT_RE.test(fold(l.textContent)));
+        if (lb) {
+          if (lb.htmlFor) { const x = document.getElementById(lb.htmlFor); if (x) return x; }
+          const grp = lb.closest('.form-group, .col, [class*="col-"]') || lb.parentElement;
+          const x = q('input:not([type=hidden]):not([type=checkbox]), textarea', grp);
+          if (x) return x;
+        }
+        return q('input[name="soThuTuHoSo"]', m) ||
+          qa('input:not([type=hidden]):not([type=checkbox])', m).find((x) => /sothutu/i.test((x.name || '') + ' ' + (x.id || ''))) || null;
+      };
+      const val = () => { const x = box(); return x ? norm(x.value) : ''; };
+      const has = () => /\d/.test(val());
+      const findBtn = () => {
+        const inp = box(); if (!inp) return null;
+        let b = q('#btnLaySoThuTu', m);
+        for (let c = inp.parentElement, i = 0; c && i < 4 && !(b && vis(b)); c = c.parentElement, i++) {
+          b = qa('button, a, span.input-group-addon, span.input-group-btn > *, i', c).filter(vis).find((x) =>
+            x !== inp && (/^(…|\.\.\.)$/.test(norm(x.textContent)) || x.matches('.fa-ellipsis-h, .fa-ellipsis') ||
+              !!q('.fa-ellipsis-h, .fa-ellipsis', x))) || null;
+        }
+        if (!(b && vis(b))) return null;
+        return b.tagName === 'I' ? (b.closest('button, a') || b) : b;
+      };
+      if (a.read) return { found: !!box(), value: val(), btn: !!findBtn() };
+      must(box(), 'ô «Số thứ tự hồ sơ thủ tục đăng ký»');
+      // hộp hỏi lấy số / thông báo: Đồng ý; hộp lỗi / hộp hỏi khác → dừng (không đoán)
+      const answer = async () => {
+        const al = takeAlert();
+        if (al) throw new Error('Trang báo lỗi khi lấy Số thứ tự hồ sơ: ' + al);
+        const j = openJc(); if (!j) return false;
+        const i = jcInfo(j);
+        if (/lay so thu tu/.test(fold(i.title + ' ' + i.text))) {
+          if (!(await jcYes(j, /^(dong y|co|ok)$/))) throw new Error('Không thấy nút «Đồng ý» trong hộp lấy số thứ tự hồ sơ');
+          log.push('Hộp «lấy số thứ tự hồ sơ … mới?» → Đồng ý');
+          return true;
+        }
+        if (isErrorNotice(i)) throw new Error(`Lấy Số thứ tự hồ sơ: ${i.title} – ${i.text}`);
+        const sole = jcSole(j);
+        if (sole) { click(sole); await sleep(DELAY); log.push(`Thông báo: ${i.title} – ${i.text}`); return true; }
+        throw new Error(`Hộp thoại không mong đợi khi lấy Số thứ tự hồ sơ: ${i.title} – ${i.text}`);
+      };
+      const waitNum = async (ms) => {
+        let t0 = Date.now();
+        while (Date.now() - t0 < ms) {
+          await sleep(400);
+          if (await answer()) { t0 = Date.now(); continue; }
+          if (has()) return true;
+        }
+        return has();
+      };
+      // hộp hỏi đang mở (bấm «…» tay từ trước) → trả lời rồi mới đọc ô
+      if (openJc()) await waitNum(8000);
+      if (!has()) { await sleep(600); }
+      if (has()) { log.push('Số thứ tự hồ sơ đã có: ' + val()); return { value: val(), taken: false }; }
+      click(must(findBtn(), 'nút «…» cạnh ô Số thứ tự hồ sơ'));
+      log.push('Bấm «…» lấy Số thứ tự hồ sơ (một lần)');
+      if (!(await waitNum(20000))) throw new Error('Đã bấm «…» lấy Số thứ tự hồ sơ mà ô vẫn trống sau 20 giây – không bấm lại (mỗi lần bấm VBDLIS cấp một số mới), xem trang');
+      await waitIdle(m, 'điền Số thứ tự hồ sơ');
+      log.push('Số thứ tự hồ sơ: ' + val());
+      return { value: val(), taken: true };
+    },
+
     async B_donInfo(a, log) {
       const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
       const dk = must(q('select[name="dieuKienCapGiay"]', m), 'Điều kiện cấp giấy');
@@ -1097,7 +1224,10 @@ JS = r'''/*
       await sleep(600);
       { const j0 = openJc(); if (j0 && /đã tồn tại|trùng|đã được sử dụng/i.test(jcInfo(j0).title + ' ' + jcInfo(j0).text)) return await parcelDup({ j: j0 }); }
       await fill(dts()[0], dt, { numeric: true, label: 'Diện tích thửa' });
-      const pl = q('input[name="dienTichPhapLy"]', pm); if (pl) await fill(pl, dt, { numeric: true, label: 'Diện tích PL' });
+      // Diện tích pháp lý ĐỂ TRỐNG (tiện ích 1.22.3 clearPL, video «Nhập bước 2») – trang có thể tự chép diện tích sang → xoá
+      const plEl = () => q('input[name="dienTichPhapLy"]', pm);
+      const clearPL = async () => { const x = plEl(); if (x && norm(x.value)) { setVal(x, ''); await sleep(200); } };
+      await clearPL();
 
       const md = must(q('select[name="loaiMucDichSuDungId"]', pm), 'MĐSD cấp giấy');
       let code = resolveMdsd(md, a.loaiDat);
@@ -1116,8 +1246,10 @@ JS = r'''/*
       if (dts()[2]) await fill(dts()[2], dt, { numeric: true, label: 'Diện tích nguồn gốc' });
       await sel2Search(q('select[name="toDanPhoId"]', pm), a.thon, log);
       await sleep(300);
+      await clearPL();                  // xoá lại trước khi Lưu (như checkThua của tiện ích)
       // kiểm tra lại toàn bộ
       const errs = [];
+      if (plEl() && norm(plEl().value)) errs.push(`Diện tích PL "${plEl().value}" (phải để trống)`);
       const vThua = q('input[name="soThuTuThua"]', pm).value, vTo = q('input[name="soHieuToBanDo"]', pm).value;
       if (!sameVal(q('input[name="soThuTuThua"]', pm), a.thua, false)) errs.push(`Số thửa "${vThua}" ≠ ${a.thua}`);
       if (!sameVal(q('input[name="soHieuToBanDo"]', pm), a.to, false)) errs.push(`Số tờ "${vTo}" ≠ ${a.to}`);
@@ -1190,6 +1322,13 @@ JS = r'''/*
 
     async B_finishDK(a, log) {
       const m = must(q('#mdlRemoteForm'), 'popup Nhập đơn');
+      // kiểm lại Mã đơn = Số biên nhận ngay trước Lưu (tiện ích 1.22.3 checkMa) – khác thì không lưu gì
+      if (a.soBN) {
+        const md = q('#mdlRemoteForm input[name="maDon"]');
+        const v = md ? norm(md.value) : '';
+        if (norm(v) !== norm(a.soBN)) throw new Error(`Mã đơn "${v}" khác số biên nhận "${a.soBN}" – không Lưu đơn`);
+      }
+      if (a.checkOnly) return { maDon: a.soBN };
       const notices = [];
       await actAndSettle(must(q('#btnLuuDangKyThongTinDangKy'), 'nút Lưu thông tin đăng ký'), null, 'Lưu thông tin đăng ký', notices, { timeout: 30000, quietMs: 5000 });
       log.push('Lưu thông tin đăng ký xong' + (notices.length ? ' – ' + notices.map((n) => n.title + ': ' + n.text).join(' | ') : ' (không có thông báo)'));
@@ -1285,72 +1424,185 @@ JS = r'''/*
     },
 
     // ---------- Giấy tờ đính kèm ----------
+    // Giấy tờ đính kèm (video «Bước 4», tiện ích 1.22.3): ĐƠN ĐĂNG KÝ / GIẤY TỜ / THÔNG BÁO THỬA tờ_thửa – mỗi tên đúng 1 dòng
+    // (gõ «Tên tài liệu muốn thêm» → «+»), tải file đã ký số lên dòng chưa có tập tin, tích «Giấy tờ gửi về một cửa», chọn tất cả
+    // (như Việt Yên) → bấm «Cập nhật» MỘT lần → chờ «Cập nhật thành công!» (ít nhất 2 phút, 12 giây mỗi dòng) → Đóng → tích «Đã xử lý».
+    // Vừa mở từ Quy trình (a.fresh) mà đã đủ dòng + tập tin + một cửa → lần trước đã lưu, chỉ Đóng.
+    // Trang báo tập tin chưa ký số → Đồng ý, đóng cửa sổ (trang không lưu) → lỗi «CHUA_LUU:» (không khoá TB).
     async B_giayTo(a, log) {
       const m = must(q('#mdlRemoteForm'), 'popup Giấy tờ');
-      const rowsOf = () => qa('table tbody tr', m).filter((r) => r.cells.length > 5);
-      const rowByName = (n) => rowsOf().find((r) => [...r.cells].slice(0, 4).some((c) => norm(c.textContent) === n));
+      const grid = () => gridOf(m, /^ten (giay to|tai lieu)\b/);
+      const rowsOf = () => { const g = grid(); return g ? g.rows : qa('table tbody tr', m).filter((r) => r.cells.length > 5); };
+      const named = (n) => {
+        const g = grid(); const iName = g ? g.col(/^ten (giay to|tai lieu)\b/) : -1;
+        return rowsOf().filter((r) => (iName >= 0 ? [r.cells[iName]] : [...r.cells].slice(0, 4)).some((c) => c && sameName(cellVal(c), n)));
+      };
+      const rowByName = (n) => {
+        const rs = named(n);
+        if (rs.length > 1) throw new Error(`Bảng giấy tờ có ${rs.length} dòng «${n}» – app không đoán, bạn xoá bớt dòng thừa`);
+        return rs[0] || null;
+      };
+      const fileOf = (r) => {
+        if (!r) return false;
+        const x = q('input[name="tepDinhKem"]', r);
+        return !!(x && x.value) || qa('[id^="btnReviewFile"], [id^="btnDeleteFile"]', r).some(vis);
+      };
+      const motCol = () => { const g = grid(); return g ? g.col(/gui ve mot cua/) : -1; };
+      const mcOf = (r) => {
+        if (!r) return null;
+        const i = motCol();
+        if (i >= 0 && r.cells[i]) return q('input[type="checkbox"]', r.cells[i]);
+        return q('input[name="dongBoLenMotCua"]', r);
+      };
+      const kyOf = (r) => {
+        const g = grid(); const i = g ? g.col(/^da ky so\b/) : -1;
+        const cb = i >= 0 && r && r.cells[i] ? q('input[type="checkbox"]', r.cells[i]) : null;
+        return cb ? cb.checked : null;
+      };
+      const rowOk = (d) => {
+        const rs = named(d.name);
+        if (rs.length !== 1 || !fileOf(rs[0])) return false;
+        if (!d.motCua) return true;
+        const mc = mcOf(rs[0]);
+        return mc ? mc.checked : motCol() < 0;
+      };
+      const complete = () => a.docs.every(rowOk);
+      const finish = async () => {
+        await closeWin(m, 'cửa sổ Giấy tờ đính kèm');
+        await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+        await sleep(500);
+        return await ensureTicks(['GiayToDinhKem'], log);
+      };
+      // tập tin chưa ký số: Đồng ý hộp 1 nút → đóng cửa sổ (trang không lưu) → lỗi không khoá TB
+      const kySo = async (j, when) => {
+        const one = jcSole(j);
+        if (!one) throw new Error(`Giấy tờ đính kèm: trang báo tập tin chưa được ký số ${when} – hộp có câu hỏi / nhiều nút, app không tự bấm – kiểm tra tay`);
+        click(one);
+        await waitFor(() => !openJc(), 5000, 100, 'đóng hộp ký số').catch(() => null);
+        const bad = [];
+        for (const d of a.docs) { try { if (kyOf(rowByName(d.name)) === false) bad.push(d.name); } catch (e) { /* trùng dòng: bỏ qua khi liệt kê */ } }
+        try { await closeWin(m, 'cửa sổ Giấy tờ đính kèm'); }
+        catch (e) { throw new Error(`Giấy tờ đính kèm: trang báo tập tin chưa được ký số ${when}, app chưa đóng được cửa sổ (${e.message}) – kiểm tra tay`); }
+        throw new Error(`CHUA_LUU: Tập tin ${bad.length ? 'dòng ' + bad.join(', ') + ' ' : ''}chưa được ký số (trang báo ${when}, không lưu) – app đã đóng cửa sổ Giấy tờ đính kèm; ký số file rồi chạy lại`);
+      };
+      await waitIdle(m, 'tải Giấy tờ đính kèm');
+      // đọc bảng tới khi 2 lần liền giống nhau (bảng nạp chậm → tưởng thiếu dòng → thêm trùng)
+      {
+        const t0 = Date.now(); let prev = null;
+        for (;;) {
+          const rs = rowsOf();
+          const sg = rs.length + '#' + rs.map((r) => norm(r.textContent).slice(0, 80) + ':' + (fileOf(r) ? 1 : 0)).join('|');
+          if (sg === prev && !busy(m)) break;
+          prev = sg;
+          if (Date.now() - t0 > 20000) break;
+          await sleep(700);
+        }
+      }
+      for (const d of a.docs) rowByName(d.name);           // trùng tên → dừng trước khi đụng vào bảng
+      // (dòng có «Đã ký số» bỏ trống → chưa coi là xong: làm tiếp, «Cập nhật» sẽ cho trang báo chưa ký số nếu đúng là chưa ký)
+      if (a.fresh && complete() && a.docs.every((d) => kyOf(rowByName(d.name)) !== false)) {
+        log.push('Mở ra đã đủ dòng, đủ tập tin, đã tích «gửi về một cửa» – đã lưu từ trước, chỉ Đóng');
+        return { already: true, ticks: await finish() };
+      }
       for (const d of a.docs) {
-        let r = rowByName(d.name);
-        if (!r) {
+        // 1. thêm dòng còn thiếu: gõ tên → «+» (chưa thấy dòng thì không bấm lại, tránh thêm trùng)
+        if (!rowByName(d.name)) {
           await waitIdle(m, 'trước khi thêm ' + d.name);
           setVal(must(q('#txtFileName', m), 'ô Tên tài liệu'), d.name, { blur: false });
           await sleep(400);
           click(must(q('#btnNewFile', m), 'nút + Thêm tài liệu'));
           const rr = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const x = rowByName(d.name); return x ? { x } : null; }, 15000, 200, 'dòng giấy tờ ' + d.name);
           if (rr.al) throw new Error(`Trang báo lỗi khi thêm dòng ${d.name}: ${rr.al}`);
-          r = rr.x;
           await waitIdle(m, 'sau khi thêm ' + d.name);
           await sleep(800);
           log.push('Thêm dòng giấy tờ ' + d.name);
         }
-        const hid = () => { const rr = rowByName(d.name); return rr ? q('input[name="tepDinhKem"]', rr) : null; };
-        if (!(hid() && hid().value)) {
-          const fi = must(q('input[type="file"]', rowByName(d.name)), 'ô chọn file dòng ' + d.name);
-          const bin = atob(d.b64); const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const file = new File([bytes], d.fileName, { type: d.mime || 'application/pdf' });
-          const dtf = new DataTransfer(); dtf.items.add(file); fi.files = dtf.files;
+        // 2. tải file đã ký số lên dòng chưa có tập tin (dòng đã có tập tin: giữ nguyên, không xoá tệp)
+        if (!fileOf(rowByName(d.name))) {
+          let fi = q('input[type="file"]', rowByName(d.name));
+          if (!fi) { const all = qa('input[type="file"]', m); if (all.length === 1) fi = all[0]; }
+          must(fi, 'ô chọn file dòng ' + d.name);
+          const dtf = new DataTransfer(); dtf.items.add(b64File(d)); fi.files = dtf.files;
           fi.dispatchEvent(new Event('change', { bubbles: true }));
-          const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return hid() && hid().value ? { ok: true } : null; }, 120000, 400, 'tải lên ' + d.fileName);
+          const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return fileOf(rowByName(d.name)) ? { ok: true } : null; }, 120000, 400, 'tải lên ' + d.fileName);
           if (up.al) throw new Error(`Trang báo lỗi khi tải ${d.fileName}: ${up.al}`);
           if (up.j) {
             const i = jcInfo(up.j);
+            if (KY_SO.test(fold(i.title + ' ' + i.text))) await kySo(up.j, 'khi tải lên ' + d.name);
             if (isErrorNotice(i)) throw new Error(`Tải lên ${d.fileName}: ${i.title} – ${i.text}`);
             log.push(`Thông báo khi tải ${d.name}: ${i.title} – ${i.text}`);
             await jcClick(up.j, 'ok');
-            await waitFor(() => hid() && hid().value, 60000, 400, 'tải lên ' + d.fileName);
+            await waitFor(() => fileOf(rowByName(d.name)), 60000, 400, 'tải lên ' + d.fileName);
           }
           log.push(`Đã tải lên ${d.name}: ${d.fileName}`);
+          if (kyOf(rowByName(d.name)) === false) log.push(`⚠ Cột «Đã ký số» dòng ${d.name} chưa tích – xem file đã ký số chưa`);
         }
-        const mc = q('input[name="dongBoLenMotCua"]', rowByName(d.name));
-        if (mc && mc.checked !== !!d.motCua) { click(mc); await waitFor(() => mc.checked === !!d.motCua, 3000, 100, 'Gửi về một cửa ' + d.name); }
+        // 3. tích «Giấy tờ gửi về một cửa»
+        if (d.motCua) {
+          const mc = mcOf(rowByName(d.name));
+          if (!mc) { if (motCol() >= 0) throw new Error(`Dòng «${d.name}» không có ô «Giấy tờ gửi về một cửa»`); }
+          else if (!mc.checked) {
+            if (mc.disabled) throw new Error(`Ô «Giấy tờ gửi về một cửa» dòng «${d.name}» đang bị khoá`);
+            click(mc);
+            await waitFor(() => { const y = mcOf(rowByName(d.name)); return !!(y && y.checked); }, 3000, 100, '«Giấy tờ gửi về một cửa» ' + d.name);
+            log.push('Tích «Giấy tờ gửi về một cửa»: ' + d.name);
+          }
+        }
       }
-      // chọn tất cả
-      await waitIdle(m, 'trước khi chọn tất cả');
+      // 4. kiểm đủ rồi mới Cập nhật
+      await waitIdle(m, 'trước khi Cập nhật');
       await sleep(DELAY);
-      const sa = must(q('thead input[name="selectAll"]', m), 'ô Chọn tất cả');
-      const allSel = () => rowsOf().length > 0 && rowsOf().every((r) => r.classList.contains('selected'));
-      if (!allSel()) {
-        if (sa.checked) { click(sa); await sleep(400); }
-        click(sa);
-        await waitFor(allSel, 6000, 150, 'chọn tất cả giấy tờ');
+      const lack = a.docs.filter((d) => !rowOk(d)).map((d) => d.name);
+      if (lack.length) throw new Error('Bảng giấy tờ chưa đủ dòng / tập tin / ô «gửi về một cửa»: ' + lack.join(', ') + ' – app không bấm «Cập nhật»');
+      { const j0 = openJc(); if (j0) { const i = jcInfo(j0); throw new Error(`Giấy tờ đính kèm: trang đang hiện hộp "${i.title} – ${i.text}" – app không bấm «Cập nhật»`); } }
+      // chọn tất cả (như Việt Yên)
+      const sa = q('thead input[name="selectAll"]', m);
+      if (sa && vis(sa)) {
+        const allSel = () => rowsOf().length > 0 && rowsOf().every((r) => r.classList.contains('selected'));
+        if (!allSel()) {
+          if (sa.checked) { click(sa); await sleep(400); }
+          click(sa);
+          await waitFor(allSel, 6000, 150, 'chọn tất cả giấy tờ').catch(() => log.push('⚠ Chưa thấy các dòng giấy tờ được chọn – vẫn bấm Cập nhật'));
+        }
       }
-      // cập nhật
+      // 5. Cập nhật – MỘT lần
+      const cap = must(qa('#btnUpdateAttactFile', m).find(vis) || btnOne(m, /^cap nhat$/), 'nút Cập nhật');
+      const lim = Math.max(120000, 12000 * a.docs.length);
+      const nhap = () => { const rs = rowsOf(); return rs.length > 0 && rs.every((r) => /Nhập thông tin/.test(r.textContent)); };
+      const nhap0 = nhap();
       const notices = [];
-      await actAndSettle(must(q('#btnUpdateAttactFile', m), 'nút Cập nhật'), () => rowsOf().every((r) => /Nhập thông tin/.test(r.textContent)) && !openJc(), 'Cập nhật giấy tờ', notices, { timeout: Math.max(120000, 12000 * rowsOf().length) });
-      log.push('Cập nhật giấy tờ' + (notices.length ? ' – ' + notices.map((n) => n.title + ': ' + n.text).join(' | ') : ''));
-      // kiểm tra
-      for (const d of a.docs) {
-        const rr = rowByName(d.name);
-        if (!rr || !q('input[name="tepDinhKem"]', rr) || !q('input[name="tepDinhKem"]', rr).value) throw new Error('Giấy tờ ' + d.name + ' chưa có tệp');
+      const seen = new Set(toastEls());
+      click(cap);
+      const t0 = Date.now(); let ok = '';
+      while (!ok) {
+        await sleep(500);
+        const j = openJc();
+        if (j) {
+          const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+          if (KY_SO.test(f)) await kySo(j, 'khi Cập nhật');
+          notices.push(i);
+          const one = jcSole(j);
+          if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); ok = 'hộp thành công'; break; }
+          if (isErrorNotice(i) || ERR_W.test(f)) throw new Error(`Cập nhật Giấy tờ đính kèm: hệ thống báo "${i.title} – ${i.text}"${errHint(i)} (app không bấm lại)`);
+          throw new Error(`Cập nhật Giấy tờ đính kèm: trang hiện hộp lạ "${i.title} – ${i.text}" – app không bấm, kiểm tra tay`);
+        }
+        for (const x of newToasts(seen)) {
+          notices.push(x);
+          if (toastBad(x)) throw new Error(`Cập nhật Giấy tờ đính kèm: trang báo "${x.text}" (app không bấm lại)`);
+          if (toastOk(x) && /cap nhat thanh cong/.test(fold(x.text))) ok = '«Cập nhật thành công!»';
+        }
+        if (ok) break;
+        if (!nhap0 && vis(m) && !busy(m) && nhap()) { ok = 'các dòng đã có «Nhập thông tin»'; break; }   // dấu hiệu đã lưu kiểu Việt Yên
+        if (!vis(m) && !busy(document)) throw new Error('Cửa sổ Giấy tờ đính kèm đã đóng mà chưa thấy «Cập nhật thành công!» – kiểm tra tay (app không bấm lại)');
+        if (Date.now() - t0 > lim) throw new Error(`Hết thời gian chờ: ${Math.round(lim / 60000)} phút chưa thấy «Cập nhật thành công!» Giấy tờ đính kèm – xem trên VBDLIS (app không bấm lại)`);
       }
-      // đóng popup
-      const close = must(byText(m, 'button, a.btn', 'Đóng'), 'nút Đóng');
-      click(close);
-      await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
-      await sleep(500);
-      const ticks = await ensureTicks(['GiayToDinhKem'], log);
-      return { notices, ticks };
+      log.push(`Cập nhật giấy tờ – ${ok}` + (notices.length ? ' – ' + notices.map((n) => (n.title ? n.title + ': ' : '') + String(n.text || '').slice(0, 120)).join(' | ') : ''));
+      if (vis(m)) {
+        await waitIdle(m, 'sau Cập nhật');
+        const miss = a.docs.filter((d) => !fileOf(rowByName(d.name))).map((d) => d.name);
+        if (miss.length) throw new Error('Sau Cập nhật giấy tờ chưa có tệp: ' + miss.join(', '));
+      }
+      return { notices, ticks: await finish() };
     },
 
     // ================= Giai đoạn 2: Chuyên viên hoàn tất hồ sơ (bước 4) =================
@@ -1431,6 +1683,8 @@ JS = r'''/*
 
     async HT_openTask(a, log) {
       const m = must(q(QT), 'popup Quy trình xử lý');
+      // tiện ích 1.22.3 / video «Bước 4»: tác vụ pháp lý, lưu kho tích «Đã xử lý» TRƯỚC rồi mới «Xử lý tác vụ» (Kết ISO thì không)
+      if (a.tickFirst) await ensureTicks([a.code], log);
       click(must(q(`a.btnXuLyTacVu[data-actioncode="${a.code}"]`, m), 'Xử lý tác vụ ' + a.code));
       const R = '#mdlRemoteForm';
       const marker = { CapNhatDuLieuPhapLy: '#btnCapNhatDuLieuPhapLy', LuuKhoHoSoQuet: '#btnAddHoSoQuet', KetISO: '#btnLuuKetISO', TraHoSo: '#btnLuuTraHoSo' }[a.code];
@@ -1539,104 +1793,259 @@ JS = r'''/*
       return { notices, ticks: await ensureTicks(['CapNhatDuLieuPhapLy'], log), ok: okToast };
     },
 
-    // Lưu kho hồ sơ quét: chọn đơn → kiểm tra có thửa → Thêm mới → thêm 2 dòng tập tin, gán ĐK/TB → Cập nhật → Đóng
+    // Lưu kho hồ sơ quét (video «Bước 4», tiện ích 1.22.3): chọn đơn đúng số biên nhận (như Việt Yên) → Lưu kho đã có hồ sơ quét thì:
+    // ô «Đã xử lý» đã tích TỪ TRƯỚC lần mở này (a.wasTicked) → coi là xong, chỉ Đóng; chưa tích → dừng (không thêm hồ sơ quét thứ hai).
+    // Chưa có: «+» → «Chọn tập tin» → tích đúng các dòng ĐƠN ĐĂNG KÝ / GIẤY TỜ / THÔNG BÁO THỬA còn thiếu → «Chọn» → «Chỉnh sửa» từng
+    // dòng đặt Loại giấy tờ (không ghi đè Mô tả / Tên giấy tờ) → Lưu → «Cập nhật» MỘT lần → chờ hồ sơ quét mới / «Cập nhật thành công!»
+    // → đóng các cửa sổ (con trước) → tích «Đã xử lý».
     async HT_luuKho(a, log) {
       const m = must(q('#mdlRemoteForm'), 'popup Lưu kho hồ sơ quét');
-      const greens = () => qa('#vModuleHoSoQuetChon span.value.green', m).filter(vis).map((x) => norm(x.textContent));
-      const allGreen = () => a.docs.every((d) => greens().includes(d.moTa));
-      if (!allGreen()) {
-        // 1. chọn đơn đăng ký đúng mã đơn
-        const item = await waitFor(() => qa('#lstDonDangKy .dondangky-item', m).find((x) => hasSoBN(norm(x.textContent), a.soBN)), 20000, 300, 'đơn đăng ký mã ' + a.soBN + ' trong Danh sách đơn đăng ký');
-        if (!item.classList.contains('selected')) { click(item); await waitFor(() => item.classList.contains('selected'), 8000, 150, 'chọn đơn đăng ký'); }
-        await waitIdle(m, 'tải thông tin đăng ký');
-        await sleep(DELAY);
-        if (allGreen()) log.push('Hồ sơ quét đã có đủ tập tin');
-      }
-      if (!allGreen()) {
-        // 2. phải có thửa đất
+      const modalOf = (sel) => { const x = qa(sel).find(vis); const w = x && x.closest('.modal'); return w && w !== m && vis(w) ? w : null; };
+      const hsqWin = () => topModal('mdlAddHoSoQuet-') || modalOf('#btnCapNhatHoSoQuet');
+      const chonWin = () => topModal('mdlChonFileHoSoQuet-') || modalOf('#btnChonFileHoSoQuet');
+      const ttWin = () => topModal('mdlChiTietHoSoQuet-') || modalOf('#btnLuuHoSoQuet');
+      const recs = () => qa('#lstHoSoQuet .hosoquet-item', m).length;
+      const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // dòng của giấy tờ: ô ghi đúng tên dòng (ĐƠN ĐĂNG KÝ …) hoặc tên tập tin đã tải lên (DDK.pdf, DDK_signed.pdf …)
+      const stemRe = a.docs.map((d) => { const s = fold(d.stem || ''); return s.length >= 2 ? new RegExp('^' + reEsc(s) + '([_. -]|$)') : null; });
+      const wordIn = (t, n) => new RegExp('(^|[^a-z0-9_])' + reEsc(fold(n)) + '($|[^a-z0-9_])').test(t);
+      // bảng «Danh sách tập tin» của cửa sổ Hồ sơ quét: { tr, vals (chữ các ô trừ Loại / Chức năng), loai (null: không có cột), edit }
+      const hsqRows = () => {
+        const w = hsqWin();
+        if (!w) return null;
+        const g = gridOf(w, /^loai ho so quet\b/) || gridOf(w, /^(mo ta|ten giay to)\b/);
+        const trs = g ? g.rows : qa('#tbDanhSachFile tbody tr', w).filter((r) => vis(r) && r.cells.length > 3);
+        const iLoai = g ? g.col(/^loai ho so quet\b/) : -1;
+        const iFn = g ? g.col(/^chuc nang\b/) : -1;
+        return trs.map((tr) => {
+          const cs = [...tr.cells];
+          const vals = cs.filter((_, i) => i !== iLoai && i !== iFn).map(cellVal).filter(Boolean);
+          const lc = iLoai >= 0 ? cs[iLoai] : null;
+          const sl = lc && q('select', lc);
+          const loai = !lc ? null : sl ? norm((sl.options[sl.selectedIndex] || {}).text || '') : cellVal(lc);
+          return { tr, vals, txt: fold(vals.join(' | ')), loai, edit: btnOne(tr, /^chinh sua$/) };
+        });
+      };
+      const docsOfRow = (r) => {
+        let ds = a.docs.filter((d, k) => r.vals.some((v) => sameName(v, d.name) || (stemRe[k] && stemRe[k].test(fold(v)))));
+        if (!ds.length) ds = a.docs.filter((d) => wordIn(r.txt, d.name));
+        return ds;
+      };
+      const rowsFor = (d) => (hsqRows() || []).filter((r) => docsOfRow(r).includes(d));
+      const loaiOk = (r, d) => r.loai === null || sameName(r.loai, d.loai);
+      // cửa sổ «Chọn file hồ sơ quét»: { tr, name (Tên giấy tờ), chk (ô chọn của dòng) }
+      const chonRows = () => {
+        const w = chonWin();
+        if (!w) return null;
+        const g = gridOf(w, /^ten (giay to|tai lieu)\b/);
+        if (!g) return qa('tbody tr', w).filter((x) => vis(x) && x.cells.length > 2 && q('input[type="checkbox"]', x)).map((tr) => ({ tr, name: cellVal(tr.cells[1]), chk: q('input[type="checkbox"]', tr) }));
+        const iName = g.col(/^ten (giay to|tai lieu)\b/);
+        const iKy = g.col(/^da ky so\b/);
+        const iSel = g.hc.findIndex((h) => !!q('input[type="checkbox"]', h));
+        return g.rows.map((tr) => {
+          const cs = [...tr.cells];
+          let chk = iSel >= 0 && cs[iSel] ? q('input[type="checkbox"]', cs[iSel]) : null;
+          if (!chk) chk = cs.map((td, i) => (i !== iKy && i !== iName ? q('input[type="checkbox"]', td) : null)).find(Boolean) || null;
+          return { tr, name: cellVal(cs[iName]), chk };
+        });
+      };
+      const noDlg = (what) => { const j = openJc(); if (j) { const i = jcInfo(j); throw new Error(`Lưu kho hồ sơ quét: trang đang hiện hộp "${i.title} – ${i.text}" – app không bấm ${what}`); } };
+      const finish = async () => {
+        for (const [fn, what] of [[ttWin, 'cửa sổ Thông tin hồ sơ quét'], [chonWin, 'cửa sổ Chọn file hồ sơ quét'], [hsqWin, 'cửa sổ Hồ sơ quét'], [() => m, 'cửa sổ Lưu kho hồ sơ quét']]) {
+          const w = fn();
+          if (w && vis(w)) await closeWin(w, what);
+        }
+        await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
+        await sleep(500);
+        return await ensureTicks(['LuuKhoHoSoQuet'], log);
+      };
+      await waitIdle(m, 'tải Lưu kho hồ sơ quét');
+      let recs0 = recs();
+      if (hsqWin()) {
+        log.push('Cửa sổ Hồ sơ quét đang mở sẵn – làm tiếp trên cửa sổ đó');
+      } else {
+        // 1. chọn đơn đăng ký đúng số biên nhận (như Việt Yên)
+        const items = () => qa('#lstDonDangKy .dondangky-item', m).filter(vis);
+        await waitFor(() => items().length > 0, 15000, 300, '').catch(() => null);
+        const mine = items().filter((x) => hasSoBN(norm(x.textContent), a.soBN));
+        if (items().length && !mine.length) throw new Error(`Danh sách đơn đăng ký của Lưu kho (${items().length} đơn) không có đơn số ${a.soBN} – kiểm tra tay`);
+        if (mine.length > 1) throw new Error(`Danh sách đơn đăng ký của Lưu kho có ${mine.length} đơn số ${a.soBN} – app không đoán`);
+        if (mine.length === 1 && !mine[0].classList.contains('selected')) {
+          click(mine[0]);
+          await waitFor(() => mine[0].classList.contains('selected'), 8000, 150, 'chọn đơn đăng ký');
+          await waitIdle(m, 'tải thông tin đăng ký');
+          await sleep(DELAY);
+        }
+        // 2. hồ sơ quét đã có (đọc tới khi 2 lần liền giống nhau)
+        {
+          const t0 = Date.now(); let prev = '';
+          for (;;) {
+            const list = q('#lstHoSoQuet', m); const tree = q('#treeThongTinDangKy', m);
+            const ready = !!list && !!q('.empty, .hosoquet-item', list) && !(tree && q('.jstree-loading', tree)) && !busy(m);
+            const sg = ready ? recs() + '#' + norm(list.textContent).length : '';
+            if (sg && sg === prev) break;
+            prev = sg;
+            if (Date.now() - t0 > 30000) throw new Error('Hết thời gian chờ: cửa sổ Lưu kho hồ sơ quét chưa tải xong danh sách hồ sơ quét – chờ trang tải xong rồi chạy lại');
+            await sleep(500);
+          }
+        }
+        recs0 = recs();
+        if (recs0 > 0) {
+          const cb = q('input[type="checkbox"][data-actioncode="LuuKhoHoSoQuet"]', q(QT));
+          const was = a.wasTicked != null ? !!a.wasTicked : !!(cb && cb.checked);
+          if (was) {
+            log.push(`Lưu kho đã có ${recs0} hồ sơ quét, ô «Đã xử lý» đã tích từ trước – coi là xong, chỉ Đóng`);
+            return { already: true, ticks: await finish() };
+          }
+          throw new Error(`Lưu kho đã có ${recs0} hồ sơ quét mà ô «Đã xử lý» chưa tích trước khi app mở tác vụ – app không thêm hồ sơ quét thứ hai; `
+            + 'bạn xem: đúng hồ sơ quét của TB thì để ô «Đã xử lý» đang tích (app vừa tích theo thứ tự video) rồi chạy lại; sai thì xoá tay hồ sơ quét đó, bỏ tích rồi chạy lại');
+        }
+        // 3. phải có thửa đất (như Việt Yên)
         const thua = () => qa('#treeThongTinDangKy li.jstree-node', m).map((l) => norm((l.querySelector(':scope > a') || l).textContent)).filter((t) => /^Thửa đất\s/.test(t));
         try { await waitFor(() => thua().length > 0, 15000, 300, 'thửa đất trong Thông tin đăng ký'); }
         catch (e) { return { noParcel: true }; }
         log.push('Thửa đất: ' + thua().map((t) => t.slice(0, 60)).join(' | '));
-        if (greens().length) throw new Error('Hồ sơ quét đã có một phần tập tin (' + greens().join(', ') + ') – cần xử lý tay');
-        // 3. Thêm mới hồ sơ quét
-        const plus = await waitFor(() => { const b = q('#btnAddHoSoQuet', m); return vis(b) ? b : null; }, 60000, 300, 'nút + Thêm mới hồ sơ quét');
+        // 4. «+» thêm hồ sơ quét (Lưu kho còn tải thông tin đăng ký → chờ nút hiện, tối đa 60 giây)
+        const donList = () => { const it = items(); return `Danh sách đơn đăng ký: ${it.length} đơn, ${it.filter((x) => x.classList.contains('selected')).length} đang chọn`; };
+        const plus = await waitFor(() => { const b = qa('#btnAddHoSoQuet', m).find(vis) || qa('#btnAddHoSoQuet').find(vis); return b || null; }, 60000, 300, '')
+          .catch(() => { throw new Error(`Không thấy nút «+» của khung Thông tin hồ sơ quét sau 60 giây (${donList()}${q('#btnAddHoSoQuet') ? '; nút có mà đang ẩn' : ''})`); });
+        noDlg('«+»');
         click(plus);
-        const am = await waitFor(() => topModal('mdlAddHoSoQuet-'), 20000, 200, 'popup Hồ sơ quét');
-        await waitIdle(am, 'tải popup Hồ sơ quét');
+        await waitFor(() => hsqWin(), 40000, 200, 'cửa sổ Hồ sơ quét sau khi bấm «+» (' + donList() + ')');
+        await waitIdle(hsqWin(), 'tải cửa sổ Hồ sơ quét');
         await sleep(DELAY);
-        const rowsOf = () => qa('#tbDanhSachFile tbody tr', am).filter((r) => r.cells.length > 3);
-        const rowOf = (moTa) => rowsOf().find((r) => norm(r.cells[0].textContent) === moTa);
-        const hasFile = (r) => !!(r && qa('a[id="btnReviewFileHoSoQuet"]', r).some(vis));
-        for (const d of a.docs) {
-          // 3a. thêm dòng tập tin
-          if (!rowOf(d.moTa)) {
-            click(must(q('#btnAddFileHoSoQuet', am), 'nút Thêm tập tin'));
-            const cm = await waitFor(() => topModal('mdlChiTietHoSoQuet-'), 15000, 200, 'popup Thông tin hồ sơ quét');
+        log.push('Bấm «+» – mở cửa sổ Hồ sơ quét');
+      }
+      // 5. cửa sổ «Thông tin hồ sơ quét» còn mở từ lần trước → đóng (không lưu), làm theo bảng
+      if (ttWin()) { await closeWin(ttWin(), 'cửa sổ Thông tin hồ sơ quét'); log.push('Đóng cửa sổ Thông tin hồ sơ quét còn mở (không lưu)'); }
+      // 6. «Chọn tập tin» → tích ĐÚNG các dòng còn thiếu (bỏ tích dòng khác) → «Chọn»
+      for (const d of a.docs) { const n = rowsFor(d).length; if (n > 1) throw new Error(`Danh sách tập tin có ${n} dòng «${d.name}» – app không đoán, bạn xem`); }
+      const miss = a.docs.filter((d) => !rowsFor(d).length);
+      if (!miss.length) {
+        if (chonWin()) await closeWin(chonWin(), 'cửa sổ Chọn file hồ sơ quét');
+      } else {
+        if (!chonWin()) {
+          const w = hsqWin();
+          const b = (w && qa('#btnOpenFormChonFileHoSoQuet', w).find(vis)) || btnOne(w, /^chon tap tin$/);
+          noDlg('«Chọn tập tin»');
+          click(must(b, 'nút «Chọn tập tin» của cửa sổ Hồ sơ quét'));
+          await waitFor(() => chonWin(), 20000, 200, 'cửa sổ Chọn file hồ sơ quét');
+        }
+        await waitIdle(chonWin(), 'tải danh sách file');
+        let rows = null;
+        {
+          const t0 = Date.now(); let prev = null;
+          for (;;) {
+            const rs = chonRows() || [];
+            const sg = rs.length + '#' + rs.map((r) => fold(r.name) + ':' + (r.chk ? (r.chk.checked ? 1 : 0) : '-')).join('|');
+            if (rs.length && sg === prev) { rows = rs; break; }
+            prev = sg;
+            if (Date.now() - t0 > 15000) { rows = rs; break; }
             await sleep(500);
-            await sel2(must(q('select[name="loaiHoSoQuet"]', cm), 'Loại giấy tờ'), d.loai);
-            setVal(must(q('input[name="moTa"]', cm), 'Mô tả'), d.moTa);
-            setVal(must(q('input[name="tenGiayTo"]', cm), 'Tên giấy tờ'), d.tenGiayTo);
-            await sleep(200);
-            if (!isOpt(q('select[name="loaiHoSoQuet"]', cm), d.loai) || norm(q('input[name="moTa"]', cm).value) !== d.moTa) throw new Error('Không ghi được thông tin giấy tờ ' + d.moTa);
-            const n1 = [];
-            await actAndSettle(must(q('#btnLuuHoSoQuet', cm), 'nút Lưu giấy tờ'), () => !vis(cm) && !!rowOf(d.moTa), 'Lưu giấy tờ ' + d.moTa, n1, { timeout: 20000 });
-            n1.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
-            log.push(`Thêm tập tin: ${d.moTa} (loại ${d.loai})`);
-            await sleep(400);
-          }
-          // 3b'. Việt Yên: tải file từ máy lên ngay tại dòng này (nút "Tải lên")
-          if (a.upload && !hasFile(rowOf(d.moTa))) {
-            if (!d.b64) throw new Error('Không có file để tải lên cho ' + d.moTa);
-            const row = rowOf(d.moTa);
-            const btn = qa('[id="btnUploadFile"]', row).find(vis);
-            const how = await pickFileVia(btn || null, b64File(d), () => q('input[type="file"]', rowOf(d.moTa)));
-            const up = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return hasFile(rowOf(d.moTa)) ? { ok: true } : null; }, 120000, 400, 'tải lên ' + d.fileName);
-            if (up.al) throw new Error(`Trang báo lỗi khi tải ${d.fileName}: ${up.al}`);
-            if (up.j) {
-              const i = jcInfo(up.j);
-              if (isErrorNotice(i)) throw new Error(`Tải lên ${d.fileName}: ${i.title} – ${i.text}`);
-              log.push(`Thông báo khi tải ${d.moTa}: ${i.title} – ${i.text}`);
-              await jcClick(up.j, 'ok');
-              await waitFor(() => hasFile(rowOf(d.moTa)), 60000, 400, 'tải lên ' + d.fileName);
-            }
-            log.push(`Tải lên ${d.fileName} → ${d.moTa} (${how === 'button' ? 'nút Tải lên' : 'ô file'})`);
-            await sleep(400);
-          }
-          // 3b. gán file đã đính kèm (ĐK/TB)
-          if (!a.upload && !hasFile(rowOf(d.moTa))) {
-            click(must(qa('a[id="btnSelectFile"]', rowOf(d.moTa)).find(vis), 'nút Chọn tập tin dòng ' + d.moTa));
-            const fm = await waitFor(() => topModal('mdlChonFileHoSoQuet-'), 15000, 200, 'popup Chọn file hồ sơ quét');
-            await waitIdle(fm, 'tải danh sách file');
-            const frows = await waitFor(() => { const r = qa('tbody tr', fm).filter((x) => x.cells.length > 2 && q('input[type="checkbox"]', x)); return r.length ? r : null; }, 15000, 200, 'danh sách file đính kèm');
-            const nameOf = (r) => norm(r.cells[1].textContent);
-            if (!frows.some((r) => nameOf(r) === d.file)) throw new Error(`Popup Chọn file không có giấy tờ "${d.file}" (đang có: ${frows.map(nameOf).join(', ') || 'trống'})`);
-            for (const r of frows) {
-              const cb = q('input[type="checkbox"]', r); const want = nameOf(r) === d.file;
-              if (cb.checked !== want) { click(cb); await waitFor(() => cb.checked === want, 3000, 100, 'tick ' + nameOf(r)); }
-            }
-            const n2 = [];
-            await actAndSettle(must(q('#btnChonFileHoSoQuet', fm), 'nút Chọn'), () => !vis(fm) && hasFile(rowOf(d.moTa)), 'Gán ' + d.file + ' cho ' + d.moTa, n2, { timeout: 20000 });
-            n2.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
-            log.push(`Gán ${d.file} → ${d.moTa}`);
-            await sleep(400);
           }
         }
-        const miss = a.docs.filter((d) => !hasFile(rowOf(d.moTa))).map((d) => d.moTa);
-        if (miss.length) throw new Error('Chưa có tập tin cho: ' + miss.join(', '));
-        // 4. Cập nhật
-        const n3 = [];
-        await actAndSettle(must(q('#btnCapNhatHoSoQuet', am), 'nút Cập nhật hồ sơ quét'), () => !vis(am), 'Cập nhật hồ sơ quét', n3, { timeout: Math.max(150000, 12000 * a.docs.length) });
-        n3.forEach((n) => log.push('Thông báo: ' + n.title + ' – ' + n.text));
-        try { await waitFor(allGreen, 20000, 300, 'tập tin xanh trong Thông tin hồ sơ quét'); }
-        catch (e) { throw new Error('Sau Cập nhật chưa thấy đủ tập tin xanh – đang có: ' + (greens().join(', ') || 'không có')); }
+        for (const d of miss) {
+          const n = rows.filter((r) => sameName(r.name, d.name)).length;
+          if (n !== 1) throw new Error(n ? `Cửa sổ Chọn file hồ sơ quét có ${n} dòng «${d.name}» – app không đoán, bạn xem`
+            : `Cửa sổ Chọn file hồ sơ quét không có dòng «${d.name}» (Giấy tờ đính kèm chưa có dòng này?) – bạn xem`);
+        }
+        const on = (r) => miss.some((d) => sameName(r.name, d.name));
+        for (const r of rows) {
+          if (!r.chk) { if (on(r)) throw new Error(`Dòng «${r.name}» của cửa sổ Chọn file hồ sơ quét không có ô chọn`); continue; }
+          if (r.chk.checked === on(r)) continue;
+          if (r.chk.disabled) { if (on(r)) throw new Error(`Ô chọn của dòng «${r.name}» đang bị khoá`); continue; }
+          click(r.chk);
+        }
+        await sleep(400);
+        const wrong = (chonRows() || []).filter((r) => r.chk && !r.chk.disabled && r.chk.checked !== on(r));
+        if (wrong.length) throw new Error('Chưa tích / bỏ tích được đúng các dòng ở cửa sổ Chọn file hồ sơ quét');
+        const go = qa('#btnChonFileHoSoQuet', chonWin()).find(vis) || btnOne(chonWin(), /^chon$/);
+        noDlg('«Chọn»');
+        click(must(go, 'nút «Chọn» của cửa sổ Chọn file hồ sơ quét'));
+        const rr = await waitFor(() => {
+          const al = takeAlert(); if (al) return { al };
+          const j = openJc(); if (j) return { j };
+          return !chonWin() && miss.every((d) => rowsFor(d).length === 1) ? { ok: true } : null;
+        }, 15000, 200, 'Danh sách tập tin có đủ dòng sau khi bấm «Chọn»');
+        if (rr.al) throw new Error(`Bấm «Chọn», trang báo: ${rr.al}`);
+        if (rr.j) { const i = jcInfo(rr.j); throw new Error(`Bấm «Chọn» (Chọn file hồ sơ quét), trang báo "${i.title} – ${i.text}" – kiểm tra tay`); }
+        await waitIdle(hsqWin(), 'sau khi chọn tập tin');
+        log.push('Chọn tập tin: ' + miss.map((d) => d.name).join(', '));
       }
-      log.push('Thông tin hồ sơ quét: ' + greens().join(', '));
-      // 5. Đóng
-      click(must(byText(m, 'button, a.btn', 'Đóng'), 'nút Đóng'));
-      await waitFor(() => !vis(m) && vis(q(QT)), 15000, 200, 'quay về Quy trình xử lý');
-      await sleep(500);
-      return { ticks: await ensureTicks(['LuuKhoHoSoQuet'], log) };
+      // 7. mỗi dòng: «Chỉnh sửa» → Loại giấy tờ (đúng rồi thì bỏ qua) → Lưu
+      for (const d of a.docs) {
+        const rs = rowsFor(d);
+        if (rs.length !== 1) throw new Error(rs.length ? `Danh sách tập tin có ${rs.length} dòng «${d.name}» – app không đoán, bạn xem` : `Danh sách tập tin chưa có dòng «${d.name}»`);
+        if (loaiOk(rs[0], d)) continue;
+        noDlg('«Chỉnh sửa»');
+        click(must(rs[0].edit, `nút «Chỉnh sửa» dòng «${d.name}»`));
+        const w = await waitFor(() => ttWin(), 15000, 200, 'cửa sổ Thông tin hồ sơ quét');
+        await waitIdle(w, 'tải Thông tin hồ sơ quét');
+        await sleep(400);
+        const sl = qa('select[name="loaiHoSoQuet"]', w).find((x) => vis(x) || (x.nextElementSibling && vis(x.nextElementSibling)))
+          || qa('select', w).find((s) => [...s.options].some((o) => sameName(o.text, d.loai)));
+        must(sl, 'ô Loại giấy tờ của cửa sổ Thông tin hồ sơ quét');
+        if (!isOpt(sl, d.loai)) await sel2(sl, d.loai);
+        await sleep(300);
+        if (!isOpt(sl, d.loai)) throw new Error(`Chưa chọn được Loại giấy tờ «${d.loai}» cho dòng «${d.name}»`);
+        const save = qa('#btnLuuHoSoQuet', w).find(vis) || btnOne(w, /^luu$/);
+        click(must(save, 'nút Lưu của cửa sổ Thông tin hồ sơ quét'));
+        const sv = await waitFor(() => { const al = takeAlert(); if (al) return { al }; const j = openJc(); if (j) return { j }; return !ttWin() ? { ok: true } : null; }, 15000, 200, 'đóng cửa sổ Thông tin hồ sơ quét sau Lưu');
+        if (sv.al) throw new Error(`Lưu Thông tin hồ sơ quét (${d.name}), trang báo: ${sv.al}`);
+        if (sv.j) { const i = jcInfo(sv.j); throw new Error(`Lưu Thông tin hồ sơ quét (${d.name}), trang báo "${i.title} – ${i.text}" – kiểm tra tay`); }
+        await waitFor(() => { const x = rowsFor(d); return x.length === 1 && loaiOk(x[0], d); }, 10000, 200, `Loại giấy tờ «${d.loai}» ở dòng «${d.name}»`);
+        log.push(`Loại giấy tờ: ${d.name} → ${d.loai}`);
+      }
+      // 8. kiểm bảng rồi «Cập nhật» MỘT lần
+      await waitIdle(hsqWin(), 'trước khi Cập nhật hồ sơ quét');
+      await sleep(DELAY);
+      const rows = hsqRows() || [];
+      const lack = a.docs.filter((d) => rowsFor(d).length !== 1).map((d) => d.name);
+      if (lack.length) throw new Error(`Danh sách tập tin chưa đúng (${lack.join(', ')}) – app không bấm «Cập nhật»`);
+      const odd = rows.filter((r) => docsOfRow(r).length !== 1);
+      if (odd.length) throw new Error(`Danh sách tập tin có ${odd.length} dòng không phải giấy tờ bước 4 của TB – app không bấm «Cập nhật», bạn xem`);
+      if (a.docs.some((d) => !loaiOk(rowsFor(d)[0], d))) throw new Error('Còn dòng chưa đúng Loại giấy tờ – app không bấm «Cập nhật»');
+      // dòng còn hiện «Chọn tập tin» / «Tải lên» (chưa có file) → Giấy tờ đính kèm chưa có file của dòng đó
+      const empty = a.docs.filter((d) => qa('[id="btnSelectFile"], [id="btnUploadFile"]', rowsFor(d)[0].tr).some(vis)).map((d) => d.name);
+      if (empty.length) throw new Error(`Dòng ${empty.join(', ')} của Danh sách tập tin chưa có tập tin – app không bấm «Cập nhật», bạn xem Giấy tờ đính kèm`);
+      noDlg('«Cập nhật»');
+      const h = hsqWin();
+      const cap = must(h && (qa('#btnCapNhatHoSoQuet', h).find(vis) || btnOne(h, /^cap nhat$/)), 'nút «Cập nhật» của cửa sổ Hồ sơ quét');
+      const lim = Math.max(150000, 12000 * a.docs.length);
+      const notices = [];
+      const seen = new Set(toastEls());
+      click(cap);
+      const t0 = Date.now(); let okAt = 0, goneAt = 0;
+      for (;;) {
+        await sleep(500);
+        const j = openJc();
+        if (j) {
+          const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+          notices.push(i);
+          if (KY_SO.test(f)) throw new Error('Trang báo tập tin chưa được ký số khi Cập nhật hồ sơ quét – bạn xem (app không bấm lại)');
+          const one = jcSole(j);
+          if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); okAt = okAt || Date.now(); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
+          if (isErrorNotice(i) || ERR_W.test(f)) throw new Error(`Cập nhật hồ sơ quét: hệ thống báo "${i.title} – ${i.text}"${errHint(i)} (app không bấm lại)`);
+          throw new Error(`Cập nhật hồ sơ quét: trang hiện hộp lạ "${i.title} – ${i.text}" – app không bấm, kiểm tra tay`);
+        }
+        for (const x of newToasts(seen)) {
+          notices.push(x);
+          if (toastBad(x)) throw new Error(`Cập nhật hồ sơ quét: trang báo "${x.text}" (app không bấm lại)`);
+          if (toastOk(x) && /cap nhat thanh cong/.test(fold(x.text))) okAt = okAt || Date.now();
+        }
+        const open = !!hsqWin();
+        if (!open && (recs() > recs0 || okAt)) break;
+        if (open && okAt && Date.now() - okAt > 5000) { await closeWin(hsqWin(), 'cửa sổ Hồ sơ quét'); continue; }   // báo thành công mà chưa tự đóng
+        if (!open && !busy(document)) {
+          if (!goneAt) goneAt = Date.now();
+          if (Date.now() - goneAt > 10000) throw new Error('Cửa sổ Hồ sơ quét đã đóng mà chưa thấy hồ sơ quét mới trong Lưu kho – kiểm tra tay (app không bấm lại)');
+        } else goneAt = 0;
+        if (Date.now() - t0 > lim) throw new Error(`Hết thời gian chờ: ${Math.round(lim / 60000)} phút chưa thấy hồ sơ quét được lưu – xem trên VBDLIS (app không bấm lại)`);
+      }
+      await waitIdle(m, 'sau Cập nhật hồ sơ quét').catch(() => null);
+      log.push(`Cập nhật hồ sơ quét – ${okAt ? '«Cập nhật thành công!»' : 'Lưu kho có hồ sơ quét mới'}`
+        + (notices.length ? ' – ' + notices.map((n) => (n.title ? n.title + ': ' : '') + String(n.text || '').slice(0, 120)).join(' | ') : ''));
+      return { notices, ticks: await finish() };
     },
 
     // Kết ISO (như tiện ích 1.22.3): Trạng thái 0 (Đã kết ISO thành công), không tick "Bỏ qua kiểm tra" → Thực hiện →
@@ -1825,6 +2234,23 @@ JS = r'''/*
         if (!cb.checked) { click(cb); await waitFor(() => cb.checked, 3000, 100, 'tick Đã ký số'); }
         log.push('Đã tick «Đã ký số»');
       }
+      // «Giấy tờ gửi về một cửa» (tiện ích 1.22.3 bước 6, video «Nhập bước 1»): tích đúng dòng giấy tờ này, đọc lại
+      if (a.motCua) {
+        const heads = qa('thead th, thead td', tbl());
+        const idx = heads.findIndex((h) => /gửi về một cửa|một cửa/i.test(norm(h.textContent)));
+        const cbOf = () => {
+          const row = rowByName(a.name); if (!row) return null;
+          let x = idx >= 0 && row.cells[idx] ? q('input[type="checkbox"]', row.cells[idx]) : null;
+          return x || q('input[name="dongBoLenMotCua"]', row) ||
+            qa('input[type="checkbox"]', row).find((y) => /motcua|mot_cua/i.test((y.name || '') + ' ' + (y.id || ''))) || null;
+        };
+        must(cbOf(), 'ô «Giấy tờ gửi về một cửa» của ' + a.name);
+        if (!cbOf().checked) {
+          click(cbOf());
+          await waitFor(() => { const x = cbOf(); return x && x.checked; }, 3000, 100, 'tick Giấy tờ gửi về một cửa');
+        }
+        log.push('Đã tick «Giấy tờ gửi về một cửa»');
+      }
       return { file: hasFile() };
     },
 
@@ -1864,7 +2290,7 @@ JS = r'''/*
           const t0 = Date.now(); let said = false;
           while (Date.now() - (window.__vbdBlUserAt || 0) < 3000 && Date.now() - t0 < 120000) { if (!said) { log.push('Bạn đang thao tác trên trang – chờ bạn ngừng 3 giây'); said = true; } await sleep(300); }
           // hộp thông báo lạ đang mở từ trước (không phải bước này tạo ra) → không làm gì trên trang
-          if (!['A_addThua', 'A_save', 'A_fill', 'A_readSBN'].includes(step)) {
+          if (!['A_addThua', 'A_save', 'A_fill', 'A_readSBN', 'B_soThuTu'].includes(step)) {
             const j = openJc();
             if (j) { const i = jcInfo(j); throw new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – trả lời / đóng hộp đó trước`); }
           }

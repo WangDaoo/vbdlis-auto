@@ -207,8 +207,32 @@ class TestEngine(unittest.TestCase):
         self.assertFalse(any(s.startswith("Mở Tiếp nhận") for s in steps), steps)
 
     def test_warn_continues(self):
-        res, _ = run(self.ds, self.store, plan={("9103", "Thửa "): ["W-TONTAI-MOITHUA"]})
+        # mã «warn» chỉ ghi cảnh báo, TB làm tiếp tới Chuyển LĐ
+        res, _ = run(self.ds, self.store, plan={("9103", "Thửa "): ["W-GTTT-TONTAI"]})
         self.assertEqual(res["9103"].status, ST_CHUYENLD)
+        self.assertIn("W-GTTT-TONTAI", [i.code for i in res["9103"].issues])
+
+    def test_thua_da_ton_tai_trong_nhap_don_tam_hoan_tb(self):
+        # tiện ích 1.22.3: thửa đã tồn tại trong cửa sổ Nhập đơn → tạm hoãn cả TB, không Lưu đơn thiếu thửa
+        self.assertEqual(catalog.action_of("W-TONTAI-MOITHUA"), "skip_tb")
+        res, ev = run(self.ds, self.store, plan={("9103", "Thửa "): ["W-TONTAI-MOITHUA"]})
+        self.assertEqual(res["9103"].status, ST_LOI)
+        self.assertEqual(self.store.get("9103")["done"], ST_TIEPNHAN)
+        steps = [e[2]["step"] for e in ev if e[0] == "tb" and e[1] == "9103"]
+        self.assertFalse(any(s.startswith("⚠ Lưu đơn") for s in steps), steps)
+        self.assertEqual(res["9102"].status, ST_CHUYENLD)
+
+    def test_loi_an_toan_sau_khi_bam_khong_khoa(self):
+        # trang báo chưa ký số, app đã đóng cửa sổ, trang không lưu (CHUA_LUU) → không khoá M, gỡ dấu «đã bấm»
+        class Safe(Scripted):
+            def do(self, h, stage, step, attempt):
+                if h.tb == "9102" and step.startswith("⚠ Lưu đơn"):
+                    raise StepError("W-KYSO", "chưa ký số – không lưu", safe=True)
+        res, _ = run(self.ds, self.store, runner_cls=Safe)
+        self.assertEqual(res["9102"].status, ST_LOI)
+        self.assertEqual(self.store.pending_marks("9102"), [])
+        done = self.store.get("9102").get("marks_done", [])
+        self.assertTrue(any(m.startswith("boqua:⚠ Lưu đơn") for m in done), done)
 
     def test_worker_logout_requeues(self):
         res, _ = run(self.ds, self.store, open_fail={1: "S-DANGXUAT"})
