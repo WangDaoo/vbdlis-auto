@@ -790,4 +790,4 @@ Cổng DevTools: BASE_PORT = 9221; luồng N dùng cổng 9221+N (cổng 9222…
 - TB `⚠ Cần kiểm tra tay` không thể tự chạy lại; giao diện cần chỉ rõ cách mở khóa (chuột phải → «Đã kiểm»).
 - Chế độ Thật yêu cầu hộp xác nhận trước khi chạy (không chạy thử). Nhãn `l_mode` ở đáy màu đỏ khi chạy thật.
 - Chip lọc bảng giúp tập trung vào nhóm TB cần xử lý (vd. «Cần kiểm tra tay» hoặc «Lỗi lúc chạy»).
-- CAPTCHA slider là mã người dùng viết riêng (`sider-captcha-solver`): app thử tự động trước, nếu không được thì đưa Chrome lên để người dùng làm tay và bấm Tiếp tục.
+- CAPTCHA slider là mã người dùng viết riêng (`sider-captcha-solver`): app thử tự động trước, nếu không được thì đưa Chrome lên để người dùng giải tay. Khi CAPTCHA còn hiện hoặc chưa đọc được trang, luồng tiếp tục chờ. Nút «Tiếp tục» yêu cầu kiểm tra lại ngay. Chỉ nhập tiếp khi trang đã sẵn sàng và CAPTCHA đã biến mất.

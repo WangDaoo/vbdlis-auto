@@ -3704,7 +3704,7 @@ class App(tk.Tk):
                 who = ", ".join(f"L{n}" for n in cap_w)
                 b = ("captcha", ORANGE,
                      f"⚠ Vui lòng giải CAPTCHA trên cửa sổ Chrome ({who}) – luồng đang chờ, "
-                     "sẽ tự chạy tiếp khi CAPTCHA biến mất hoặc khi bạn bấm «Tiếp tục».",
+                     "chỉ nhập tiếp khi CAPTCHA đã biến mất. Bấm «Tiếp tục» để kiểm tra lại.",
                      "▶ Tiếp tục", self._resume_captcha)
         if not b and running and self.engine.paused:
             b = ("pause", AMBER, "⏸ Đã tạm dừng – các luồng dừng lại sau bước đang làm.", "▶ Chạy tiếp", self._pause)
@@ -3938,7 +3938,7 @@ class App(tk.Tk):
         resumed = self.engine.resume_captcha()
         if resumed:
             who = ", ".join(f"L{n}" for n in resumed)
-            self.log_line("ℹ", f"Bấm Tiếp tục sau khi giải CAPTCHA ({who})")
+            self.log_line("ℹ", f"Yêu cầu kiểm tra lại CAPTCHA ({who})")
         self._refresh()
 
     def _stop(self):

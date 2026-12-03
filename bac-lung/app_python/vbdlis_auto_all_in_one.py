@@ -3566,6 +3566,18 @@ class Session:
                 pass
         return cdp.has_captcha(self.n, self.settings)
 
+    def manual_input_ready(self) -> bool:
+        """Chỉ cho nhập khi đọc được biểu mẫu của phiên và ô xác minh đã biến mất."""
+        from .cdp import CAPTCHA_DETECT_JS
+        if self.driver is None:
+            return False
+        script = ("return document.readyState === 'complete' && location.href.startsWith(arguments[0])"
+                  " && !(" + CAPTCHA_DETECT_JS + ");")
+        try:
+            return self.driver.execute_script(script, self.settings.base_url) is True
+        except Exception:
+            return False
+
     def _say(self, msg: str) -> None:
         try:
             print(f"[Luong {self.n}] {msg}", flush=True)
@@ -7026,7 +7038,7 @@ class RealRunner:
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
         """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
         Nếu phát hiện CAPTCHA: engine thử AI kéo slider trước; không được thì đưa Chrome lên,
-        báo «Vui lòng giải CAPTCHA» và chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục»,
+        báo «Vui lòng giải CAPTCHA» và chờ tới khi xác nhận CAPTCHA đã biến mất,
         rồi mới đẩy file tiếp theo."""
         uploaded: list[str] = []
         waiter = wait_captcha or getattr(self, "_wait_captcha", None)
@@ -7842,7 +7854,7 @@ class Engine:
                         self._page_changed.notify_all()
 
     def resume_captcha(self, n: int | None = None) -> list[int]:
-        """Người dùng bấm «Tiếp tục» sau khi giải CAPTCHA trên Chrome. Trả về các luồng đã mở chờ."""
+        """Người dùng bấm «Tiếp tục» sau khi giải CAPTCHA trên Chrome. Trả về các luồng đã nhận yêu cầu kiểm tra lại."""
         with self._lock:
             targets = [n] if n is not None else list(self._captcha_ev)
             resumed = []
@@ -7882,11 +7894,23 @@ class Engine:
         self._log("⚠", f"L{n} TB {h.tb}: AI không giải được CAPTCHA – đưa Chrome lên để giải tay")
         return False
 
-    def wait_for_captcha(self, n: int, runner, h: HoSo, step: str = "", detail: str = "") -> bool:
+    def wait_for_captcha(self, n: int, runner, h: HoSo, step: str = "", detail: str = "",
+                         *, manual_only: bool = False) -> bool:
         """Phát hiện CAPTCHA → thử AI kéo slider. Không được thì đưa Chrome lên trước,
-        báo «Vui lòng giải CAPTCHA», chờ tới khi CAPTCHA biến mất hoặc người dùng bấm «Tiếp tục».
+        báo «Vui lòng giải CAPTCHA», chờ tới khi đã kiểm tra CAPTCHA biến mất. Nút «Tiếp tục» yêu cầu kiểm tra ngay.
         Trả về False nếu bị Dừng."""
-        if self._try_ai_captcha(n, runner, h, detail or step):
+        ready = getattr(getattr(runner, "sess", None), "manual_input_ready", None)
+        has_fn = getattr(runner, "has_captcha", None)
+
+        def page_clear():
+            try:
+                if callable(ready):
+                    return ready() is True
+                return callable(has_fn) and has_fn() is False
+            except Exception:
+                return False
+
+        if not manual_only and self._try_ai_captcha(n, runner, h, detail or step) and (not callable(ready) or page_clear()):
             return True
         show_fn = getattr(runner, "show_for_captcha", None)
         if callable(show_fn):
@@ -7907,17 +7931,18 @@ class Engine:
         ev = threading.Event()
         with self._lock:
             self._captcha_ev[n] = ev
-        has_fn = getattr(runner, "has_captcha", None)
         try:
             while not self._stop.is_set():
-                if ev.wait(timeout=self.captcha_poll):
+                ev.wait(timeout=self.captcha_poll)
+                ev.clear()
+                if self._stop.is_set():
                     break
-                if callable(has_fn):
-                    try:
-                        if not has_fn():
-                            break
-                    except Exception:
-                        pass
+                if not page_clear():
+                    continue
+                result = self._after_captcha(n, runner, h, ctx)
+                if not (isinstance(result, dict) and result.get("captcha")) and page_clear():
+                    break
+                self._set(h, step=f"⚠ {msg}")
         finally:
             with self._lock:
                 if self._captcha_ev.get(n) is ev:
@@ -7927,7 +7952,6 @@ class Engine:
             return False
         self._log("✓", f"L{n} TB {h.tb}: Đã qua CAPTCHA – tiếp tục {ctx}".strip())
         self._w(n, "chạy", f"TB {h.tb}", h.tb)
-        self._after_captcha(n, runner, h, ctx)
         return True
 
     def _after_captcha(self, n: int, runner, h: HoSo, ctx: str = "") -> dict | None:
@@ -8258,7 +8282,14 @@ class Engine:
                     self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
                 attempt = 0
                 pre = getattr(runner, "precheck", None)
+                ready = getattr(getattr(runner, "sess", None), "manual_input_ready", None)
+                wait_for_hand = False
                 while True:
+                    if wait_for_hand:
+                        if not self.wait_for_captcha(n, runner, h, step, manual_only=True):
+                            return "stopped"
+                        self._set(h, step=f"{STAGE_NAME[stage]}: {step}")
+                        wait_for_hand = False
                     pressed = False
                     self._context.step = (stage, step, attempt + 1)
                     try:
@@ -8266,6 +8297,9 @@ class Engine:
                             if not admitted:
                                 self._set(h, status=self._base_status(h), step=f"Dừng trước «{step}»")
                                 return "stopped"
+                            if callable(ready) and ready() is not True:
+                                wait_for_hand = True
+                                continue
                             began = time.monotonic()
                             self._log("ℹ", f"L{n} TB {h.tb}: {stage} · {step} · bắt đầu lần {attempt + 1}")
                             if mcode and callable(pre) and pre(h, stage, step):
@@ -12191,7 +12225,7 @@ class App(tk.Tk):
                 who = ", ".join(f"L{n}" for n in cap_w)
                 b = ("captcha", ORANGE,
                      f"⚠ Vui lòng giải CAPTCHA trên cửa sổ Chrome ({who}) – luồng đang chờ, "
-                     "sẽ tự chạy tiếp khi CAPTCHA biến mất hoặc khi bạn bấm «Tiếp tục».",
+                     "chỉ nhập tiếp khi CAPTCHA đã biến mất. Bấm «Tiếp tục» để kiểm tra lại.",
                      "▶ Tiếp tục", self._resume_captcha)
         if not b and running and self.engine.paused:
             b = ("pause", AMBER, "⏸ Đã tạm dừng – các luồng dừng lại sau bước đang làm.", "▶ Chạy tiếp", self._pause)
@@ -12425,7 +12459,7 @@ class App(tk.Tk):
         resumed = self.engine.resume_captcha()
         if resumed:
             who = ", ".join(f"L{n}" for n in resumed)
-            self.log_line("ℹ", f"Bấm Tiếp tục sau khi giải CAPTCHA ({who})")
+            self.log_line("ℹ", f"Yêu cầu kiểm tra lại CAPTCHA ({who})")
         self._refresh()
 
     def _stop(self):

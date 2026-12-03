@@ -1,5 +1,5 @@
 """Kiểm thử cơ chế phát hiện CAPTCHA → đưa Chrome lên trước (cdp.show) → chờ người dùng giải
-(tự tiếp tục khi CAPTCHA biến mất hoặc khi bấm nút Tiếp tục) trước khi đẩy file DDK / TBXN tiếp theo."""
+(chỉ tiếp tục khi trang xác nhận CAPTCHA đã biến mất) trước khi đẩy file DDK / TBXN tiếp theo."""
 import os
 import queue
 import shutil
@@ -54,6 +54,13 @@ class TestCaptchaWait(unittest.TestCase):
         else:
             os.environ["VBDLIS_AUTO_HOME"] = self._old_home
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_manual_input_requires_positive_browser_read(self):
+        sess = chrome.Session(1, config.Settings())
+        self.assertFalse(sess.manual_input_ready())
+        sess.driver = mock.Mock()
+        sess.driver.execute_script.side_effect = [RuntimeError("page changed"), None, False, True]
+        self.assertEqual([sess.manual_input_ready() for _ in range(4)], [False, False, False, True])
 
     def test_ordered_scan_files_ddk_then_tbxn(self):
         ds = _make_dataset()
@@ -136,7 +143,7 @@ class TestCaptchaWait(unittest.TestCase):
         self.assertTrue(any(k == "worker" and d.get("state") == "captcha" for k, _, d in events))
         self.assertTrue(any(k == "log" and "Vui lòng giải CAPTCHA" in d for k, _, d in events))
 
-    def test_resume_button_continues_even_if_detector_still_true(self):
+    def test_resume_rechecks_and_waits_for_clear_page(self):
         ds = _make_dataset()
         store = StateStore(os.path.join(self.tmp, "f2.xlsx"))
         store.update("9101", status=ST_CHUYENLD, done=ST_CHUYENLD)
@@ -188,17 +195,23 @@ class TestCaptchaWait(unittest.TestCase):
         self.assertEqual(eng.waiting_captcha(), [1])
         self.assertGreaterEqual(state["shown"], 1)
 
-        # Bấm nút Tiếp tục (mô phỏng qua resume_captcha)
-        for _ in range(5):
-            if ds.hoso[0].status == ST_XONG:
-                break
+        try:
+            for pending in (True, None):
+                state["captcha"] = pending
+                for _ in range(3):
+                    eng.resume_captcha()
+                    time.sleep(.06)
+                self.assertEqual(eng.waiting_captcha(), [1])
+                self.assertEqual(state["uploaded"], [])
+            state["captcha"] = False
             eng.resume_captcha()
-            time.sleep(0.05)
-
-        t0 = time.time()
-        while eng.alive > 0 and time.time() - t0 < 3:
-            eng.resume_captcha()
-            time.sleep(0.02)
+            for thread in eng.threads:
+                thread.join(3)
+                self.assertFalse(thread.is_alive())
+        finally:
+            eng.stop()
+            for thread in eng.threads:
+                thread.join(3)
 
         self.assertEqual(state["uploaded"], ["DDK", "TBXN"])
         self.assertEqual(ds.hoso[0].status, ST_XONG)

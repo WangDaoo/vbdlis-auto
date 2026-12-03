@@ -550,6 +550,18 @@ class Session:
                 pass
         return cdp.has_captcha(self.n, self.settings)
 
+    def manual_input_ready(self) -> bool:
+        """Chỉ cho nhập khi đọc được biểu mẫu của phiên và ô xác minh đã biến mất."""
+        from .cdp import CAPTCHA_DETECT_JS
+        if self.driver is None:
+            return False
+        script = ("return document.readyState === 'complete' && location.href.startsWith(arguments[0])"
+                  " && !(" + CAPTCHA_DETECT_JS + ");")
+        try:
+            return self.driver.execute_script(script, self.settings.base_url) is True
+        except Exception:
+            return False
+
     def _say(self, msg: str) -> None:
         try:
             print(f"[Luong {self.n}] {msg}", flush=True)
