@@ -383,8 +383,9 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
 
     def test_khung_phai_suot_chieu_cao_va_hang_loc_du_nut(self):
         """v44: khung bên phải (hộp 1–4 + «Điều khiển») chạy suốt chiều cao cửa sổ, cạnh cả 3 tầng – không nằm trong
-        tầng trên hay các ô kéo giãn nên không bị cắt. Hàng lọc: «✎ Sửa dữ liệu» / «Chạy lại lỗi kỹ thuật» gói bên
-        phải TRƯỚC ô tìm + chip (luôn còn chỗ). Nhãn nút nói bằng lời, không còn «§»."""
+        tầng trên hay các ô kéo giãn nên không bị cắt. Bảng dữ liệu: hàng 1 = ô tìm + «✎ Sửa dữ liệu» (+ «Chạy lại
+        lỗi kỹ thuật» CHỈ khi có TB lỗi mã K-); hàng 2 = chip lọc riêng cả bề ngang (không bị ô tìm / nút chèn thành
+        1 cột như ở 1366×768). Nhãn nút nói bằng lời, không còn «§»."""
         app = self.app
         app.update_idletasks()
         for w in (app.side, app.side_fixed):
@@ -393,12 +394,25 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
             self.assertFalse(_inside(w, app.top), str(w))
         self.assertFalse(_inside(app._side_wrap, app.pw))
         bar = app.b_edit.master
-        self.assertIs(app._chip_flow.master, bar)
-        order = bar.pack_slaves()
-        for w in (app.b_edit, app.b_retry):
-            self.assertLess(order.index(w), order.index(app._chip_flow), str(w))
+        lf = bar.master
+        self.assertIs(app._chip_flow.master, lf)
+        order = lf.pack_slaves()
+        self.assertLess(order.index(bar), order.index(app._chip_flow))
+        self.assertLess(order.index(app._chip_flow), order.index(app.grid_frame))
         self.assertIn("Sửa dữ liệu", str(app.b_edit.cget("text")))
-        self.assertEqual(str(app.b_retry.cget("text")), "Chạy lại lỗi kỹ thuật (0)")
+        self.assertEqual(app.b_retry.winfo_manager(), "")       # chưa có TB lỗi kỹ thuật → không hiện nút
+        app.load_file(GOOD)
+        h = app.ds.hoso[0]
+        h.status, h.errors = "✗ Lỗi", ["K-CHUAPORT – mô phỏng"]
+        app._refresh()
+        self.assertEqual(app.b_retry.winfo_manager(), "pack")
+        self.assertIs(app.b_retry.master, bar)
+        order = bar.pack_slaves()
+        self.assertLess(order.index(app.b_retry), order.index(app.b_edit))   # hiện bên phải «✎ Sửa dữ liệu»
+        self.assertEqual(str(app.b_retry.cget("text")), "» Chạy lại lỗi kỹ thuật (1)")
+        h.status, h.errors = "", []
+        app._refresh()
+        self.assertEqual(app.b_retry.winfo_manager(), "")
         btns = _texts(app, BUTTON_CLASSES)
         for t in ("Tạo file mẫu…", "Xuất TB lỗi…"):
             self.assertIn(t, btns)

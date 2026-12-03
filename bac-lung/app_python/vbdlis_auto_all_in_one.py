@@ -7902,8 +7902,8 @@ _SOURCES['vbdlis_auto.ui'] = r'''
 │ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                   │ 1. Đăng nhập: trạng thái    │
 │  ô đếm · bảng luồng · bảng lỗi kiểm tra dữ liệu                    │    + nút «Đăng nhập…»       │
 ├ Bảng dữ liệu Excel ────────────────────────────────────────────────┤ 2. Dữ liệu: file Excel,     │
-│ [Tìm…] [Tất cả][Chưa chạy][Dở dang][Kiểm tay]…  ✎ Sửa dữ liệu      │    thư mục Thông báo        │
-│        (nút lọc thiếu chỗ thì tự xuống dòng, không bị cắt)         │ 3. Chạy: giai đoạn 1/2/3,   │
+│ [Tìm…]         ✎ Sửa dữ liệu  » Chạy lại lỗi KT (khi có)  x/y dòng │    thư mục Thông báo        │
+│ [Tất cả][Chưa chạy][Dở dang][✓ Xong]…  (hàng riêng, tự xuống dòng) │ 3. Chạy: giai đoạn 1/2/3,   │
 │ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Vấn đề / Lỗi │ …    │    Chạy thử, Ẩn Chrome      │
 ├ Thông báo lỗi ───────────────┬ Nhật ký hoạt động ──────────────────┤                             │
 │ mã lỗi · TB · cách xử lý     │ giờ · luồng · việc đang làm         │ Điều khiển  ▶  ‖  ■         │
@@ -9660,8 +9660,9 @@ class App(tk.Tk):
         st.configure("ValSm.TLabel", font=(F, 9, "bold"))
         st.configure("Run.TButton", font=(F, 10, "bold"), padding=(6, 4))
         st.configure("TButton", padding=(6, 2), background="#ecebe8", bordercolor=LINE)
-        st.configure("Chip.TButton", padding=(6, 1))
-        st.configure("ChipOn.TButton", padding=(6, 1), background=HEAD, foreground="white")
+        # width=0: chip co theo chữ (clam đặt TButton -width -11 → chip ngắn cũng rộng ~11 ký tự, hàng lọc dài gấp đôi)
+        st.configure("Chip.TButton", padding=(6, 1), width=0)
+        st.configure("ChipOn.TButton", padding=(6, 1), width=0, background=HEAD, foreground="white")
         st.map("ChipOn.TButton", background=[("active", "#3d5a73")], foreground=[("active", "white")])
         st.configure("TNotebook", background=BG)
         st.configure("TNotebook.Tab", padding=(12, 3))
@@ -9721,8 +9722,11 @@ class App(tk.Tk):
         if h < 200:
             self.after(100, self._init_sashes)
             return
-        self.pw.sashpos(0, int(h * 0.40))   # v44: tầng trên chỉ còn các tab – nhường chỗ cho bảng dữ liệu
-        self.pw.sashpos(1, int(h * 0.78))
+        # v44: tầng trên chỉ còn các tab – nhường chỗ cho bảng dữ liệu; cửa sổ thấp (màn 1366×768, phóng to chữ)
+        # nhường thêm cho bảng (tab phía trên vẫn cuộn được, thanh chia vẫn kéo được)
+        low = h < 800
+        self.pw.sashpos(0, int(h * (0.30 if low else 0.40)))
+        self.pw.sashpos(1, int(h * (0.80 if low else 0.78)))
 
     def _toggle_top(self):
         """Không dùng từ v44 (nút «▲ Thu gọn trên» đã ẩn khỏi giao diện) – giữ lại."""
@@ -10463,22 +10467,23 @@ class App(tk.Tk):
         lf.pack(fill="both", expand=True)
         bar = ttk.Frame(lf)
         bar.pack(fill="x", pady=(0, 4))
-        # v44: nút bên phải xếp TRƯỚC nên luôn đủ chỗ (trước đây «✎ Sửa dữ liệu» bị đẩy mất khi cửa sổ hẹp);
-        # các nút lọc nằm trong _Flow – thiếu chỗ thì tự xuống dòng thay vì bị cắt
+        # v44: hàng 1 = ô tìm (trái) + «✎ Sửa dữ liệu» · «Chạy lại lỗi kỹ thuật» · «Hiển thị x / y» (phải, xếp TRƯỚC
+        # nên luôn đủ chỗ); hàng 2 = các nút lọc (_Flow riêng, cả bề ngang – thiếu chỗ thì tự xuống dòng).
+        # Trước đây chip nằm chung hàng 1 nên cửa sổ 1366×768 dồn chip thành 1 cột hẹp, che mất cả bảng.
         self.l_shown = ttk.Label(bar, text="", foreground=MUTED)
-        self.l_shown.pack(side="right", anchor="n", pady=(px(4), 0))
+        self.l_shown.pack(side="right")
         self.b_collapse = ttk.Button(bar, text="▲ Thu gọn trên", command=self._toggle_top)
-        self.b_collapse.pack(side="right", anchor="n", padx=(0, 8))
+        self.b_collapse.pack(side="right", padx=(0, 8))
+        # chỉ gói (hiện) khi có TB lỗi kỹ thuật mã K- – xem _refresh; nút mờ «(0)» thường trực chỉ gây rối
         self.b_retry = ttk.Button(bar, text="Chạy lại lỗi kỹ thuật (0)", command=self._retry_k)
-        self.b_retry.pack(side="right", anchor="n", padx=(0, 8))
         self.b_edit = b_edit = ttk.Button(bar, text="✎ Sửa dữ liệu", command=self.open_editor)
-        b_edit.pack(side="right", anchor="n", padx=(0, 4))
+        b_edit.pack(side="right", padx=(0, 4))
         _Tip.set(b_edit, "Thêm / sửa / xoá dòng, thêm TB mới, nạp thêm từ CSV/Excel – lưu vào chính file đang nạp (Ctrl+E)")
         _Tip.set(self.b_retry, "Chạy lại các TB lỗi kỹ thuật (mã K-: hết giờ chờ, mất kết nối…) – "
                                "không đụng TB lỗi dữ liệu")
         self.v_search = tk.StringVar()
         e = ttk.Entry(bar, textvariable=self.v_search, width=26)
-        e.pack(side="left", anchor="n", padx=(0, 8))
+        e.pack(side="left", padx=(0, 8))
         e.bind("<Escape>", lambda ev: self.v_search.set(""))
         _Tip.set(e, "Tìm theo số TB, số biên nhận hoặc tên chủ (Esc để xóa)")
         ph = tk.Label(bar, text="Tìm Số TB / Số biên nhận…", bg=CARD, fg="#8a8a8a", font=(F, 9), cursor="xterm")
@@ -10497,8 +10502,8 @@ class App(tk.Tk):
         e.bind("<FocusOut>", _ph, add="+")
         self.after_idle(_ph)
         self.v_search.trace_add("write", lambda *a: (_ph(), self._fill_grid()))
-        self._chip_flow = _Flow(bar, padx=px(4), pady=px(3))
-        self._chip_flow.pack(side="left", fill="x", expand=True)
+        self._chip_flow = _Flow(lf, padx=px(4), pady=px(3))
+        self._chip_flow.pack(fill="x", pady=(0, 4))
         self.chips = {}
         for key, label in CHIPS:
             b = ttk.Button(self._chip_flow, text=label, style="Chip.TButton",
@@ -11483,6 +11488,10 @@ class App(tk.Tk):
         nk = len(self._k_errors())
         self.b_retry.configure(text=f"» Chạy lại lỗi kỹ thuật ({nk})" if nk else "Chạy lại lỗi kỹ thuật (0)")
         self.b_retry.state(["!disabled"] if nk and not running else ["disabled"])
+        if nk and not self.b_retry.winfo_manager():
+            self.b_retry.pack(side="right", padx=(0, 8), before=self.b_edit)
+        elif not nk and self.b_retry.winfo_manager():
+            self.b_retry.pack_forget()
         self._paint_progress()
         self._paint_filter()
         self._paint_status()
