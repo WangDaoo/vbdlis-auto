@@ -970,25 +970,33 @@ class RealRunner:
             raise StepError("S-CAPTCHA", "Lưu kho: dừng khi chờ CAPTCHA", safe=True)
         loai_of = {d["ten"]: d["loai"] for d in docs}
         t_save = max(300, 120 + min(240, 12 * len(names)))   # JS chờ «Cập nhật» tới min(240, max(150, 12·n)) giây
+        # sau = 1 lần gọi HT_lkSave TRƯỚC đã bấm «Cập nhật» (báo «CAPTCHA: sau khi bấm …»). JS chỉ biết lần gọi của nó:
+        # gọi lại mà gặp hộp hỏi / ô CAPTCHA / lỗi «CHUA_LUU:» thì với bước này vẫn là SAU khi bấm → dừng = khoá M-LUUKHO
+        sau = False
         while True:
             try:
                 r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of}, timeout=t_save) or {}
             except StepError as e:
                 if e.code != "S-CAPTCHA":
+                    if sau and e.safe:           # «CHUA_LUU:» đúng cho riêng lần gọi này – lần trước đã bấm «Cập nhật»
+                        raise StepError(e.code, e.detail) from e
                     raise                        # trước «Cập nhật» JS báo CHUA_LUU: (safe); sau khi bấm → khoá M-LUUKHO
                 self._lk_resume = h.tb           # cửa sổ còn mở → lần thử sau không mở lại tác vụ
                 # JS: «CAPTCHA: sau khi bấm «Cập nhật» …» = đã bấm; CAPTCHA khác (hộp hỏi xác thực đang mở) = chưa bấm
-                sau = not e.safe and "sau khi bấm" in str(e.detail or "")
+                sau = sau or (not e.safe and "sau khi bấm" in str(e.detail or ""))
                 what = "sau khi bấm «Cập nhật»" if sau else "trước khi bấm «Cập nhật»"
                 if waiter is not None and waiter(f"Lưu kho: CAPTCHA {what}"):
                     continue                     # gọi lại: JS nhận ra đã lưu → late; chưa lưu → kiểm rồi bấm
-                if sau:
-                    raise                        # đã bấm «Cập nhật» mà dừng / không chờ được → engine khoá M-LUUKHO
+                if sau:                          # đã bấm «Cập nhật» mà dừng / không chờ được → engine khoá M-LUUKHO
+                    raise StepError(e.code, e.detail) from e
                 raise StepError("S-CAPTCHA", f"Lưu kho: CAPTCHA {what}", safe=True) from e
-            if r.get("captcha"):                 # CAPTCHA TRƯỚC khi bấm «Cập nhật» (JS chưa bấm)
-                if waiter is not None and waiter("Lưu kho: CAPTCHA trước khi Cập nhật"):
-                    continue
+            if r.get("captcha"):                 # CAPTCHA TRƯỚC khi bấm «Cập nhật» của lần gọi này (JS chưa bấm)
                 self._lk_resume = h.tb
+                if waiter is not None and waiter("Lưu kho: CAPTCHA " + ("sau khi bấm «Cập nhật»" if sau
+                                                                       else "trước khi Cập nhật")):
+                    continue
+                if sau:
+                    raise StepError("S-CAPTCHA", "Lưu kho: CAPTCHA – lần gọi trước đã bấm «Cập nhật», dừng khi chờ")
                 raise StepError("S-CAPTCHA", "Lưu kho: CAPTCHA trước khi Cập nhật – chưa bấm «Cập nhật»", safe=True)
             break
         self._lk_resume = None

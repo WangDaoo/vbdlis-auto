@@ -29,6 +29,7 @@ SBN = "749812026000101"
 LK = "⚠ Lưu kho hồ sơ quét"
 CAP_SAU = "CAPTCHA: sau khi bấm «Cập nhật» trang hiện CAPTCHA – giải rồi bấm Tiếp tục"
 CAP_FILE = "CAPTCHA: trang hiện CAPTCHA khi chọn file"
+CAP_HOI = 'CAPTCHA: trang đang hỏi "Xác thực" – bạn xác nhận / giải rồi bấm Tiếp tục'   # hộp mở sẵn trước lần gọi JS
 
 
 def tearDownModule():
@@ -599,6 +600,23 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual((cm.exception.code, cm.exception.safe), ("S-CAPTCHA", False))   # engine khoá M-LUUKHO
         self.assertEqual(r._lk_resume, h.tb)
 
+    def test_da_bam_cap_nhat_thi_lan_goi_lai_van_la_sau_khi_bam(self):
+        # lần 1 đã bấm «Cập nhật» rồi gặp CAPTCHA (chờ xong); lần gọi lại JS chỉ thấy hộp hỏi / ô CAPTCHA / lỗi «CHUA_LUU:»
+        # của RIÊNG lần đó (JS không biết lần trước đã bấm) → Dừng / lỗi vẫn là SAU khi bấm → engine khoá M-LUUKHO
+        sau = "Lưu kho: CAPTCHA sau khi bấm «Cập nhật»"
+        for lan2, code, n_cho in ((CAP_HOI, "S-CAPTCHA", 2), ({"captcha": True}, "S-CAPTCHA", 2),
+                                  ("CHUA_LUU: Lưu kho: trang báo lỗi khi kiểm hồ sơ quét", "W-TOAST-LOI", 1)):
+            r = self.runner(HT_lkSave=[CAP_SAU, lan2])
+            waits = []
+            r._wait_captcha = lambda detail="", w=waits: (w.append(detail), len(w) == 1)[1]   # lần 1 qua, lần 2 Dừng
+            h = _ho_so()
+            with self.assertRaises(StepError) as cm:
+                r.do(h, "C", LK, 0)
+            self.assertEqual((cm.exception.code, cm.exception.safe), (code, False), lan2)
+            self.assertEqual(waits, [sau] * n_cho, lan2)
+            self.assertEqual(r.sess.driver.steps().count("HT_lkSave"), 2, lan2)
+            self.assertEqual(r._lk_resume, h.tb, lan2)
+
     def test_loi_truoc_khi_bam_deu_an_toan(self):
         for err, code in (('CAPTCHA: trang đang hỏi "Xác thực" – bạn xác nhận / giải rồi bấm Tiếp tục', "S-CAPTCHA"),
                           ("CHUA_LUU: CAPTCHA: trang hiện CAPTCHA", "S-CAPTCHA"),
@@ -668,6 +686,23 @@ class LuuKhoEngineTest(_Base):
         self.assertEqual(self.store.pending_marks("9101"), [LK])
         self.assertEqual(eng.counts["lock"], 1)
         self.assertTrue(h.errors[-1].startswith("M-LUUKHO"), h.errors)
+
+    def test_dung_khi_cho_lan_hai_sau_khi_cap_nhat_van_khoa(self):
+        # lần 1: bấm «Cập nhật» rồi gặp CAPTCHA – AI giải; gọi lại: trang còn hộp hỏi (JS không ghi «sau khi bấm»),
+        # AI không giải được, người dùng bấm Dừng → vẫn khoá M-LUUKHO (không coi là «chưa bấm»)
+        def lan2(a, d):
+            d.sess.ai_ok, d.sess.cap = False, True
+            return CAP_HOI
+        _Real.SCRIPT = {**C_SCRIPT, "HT_lkSave": [lambda a, d: (setattr(d.sess, "cap", True), CAP_SAU)[1], lan2]}
+        _Real.AI_OK = True
+        h = _ho_so()
+        eng, _ = self.chay([h], _s("C"), stop_khi_cho=True)
+        self.assertEqual(h.status, ST_KIEMTAY)
+        self.assertEqual(self.store.pending_marks("9101"), [LK])
+        self.assertEqual(eng.counts["lock"], 1)
+        self.assertTrue(h.errors[-1].startswith("M-LUUKHO"), h.errors)
+        self.assertEqual(self.drv().steps().count("HT_lkSave"), 2)
+        self.assertEqual(_Real.INST[-1].sess.ai, 2)
 
     def test_ai_giai_captcha_sau_khi_cap_nhat(self):
         _Real.SCRIPT = {**C_SCRIPT, "HT_lkSave": [CAP_SAU, {"saved": True, "late": True}]}
