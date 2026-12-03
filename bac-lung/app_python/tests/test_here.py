@@ -45,9 +45,12 @@ class PureTest(unittest.TestCase):
         cases = [_sc(jc={"title": "Lỗi", "text": "x"}), dict(_sc(sel=0), qt=None), dict(_sc(sel=2), qt=None),
                  dict(_sc(win="KetISO"), qt=None), dict(_sc(), qt=None, jc={"title": "Hỏi", "text": "x"}),
                  dict(_sc(), qt={"tasks": [{"code": c} for c in C5], "settled": False}),
-                 _sc(codes=["KetISO", "TraHoSo"]), _sc(codes=["XyZ"]), _sc(win="khac"), _sc(sel=2), _sc(sel=0)]
+                 _sc(codes=["XyZ"]), _sc(win="khac"), _sc(sel=2), _sc(sel=0)]
         for sc in cases:
             self.assertTrue(E.read_screen(sc)["problem"], sc)
+        # từ v44: Quy trình còn Kết ISO + Trả hồ sơ (sau Thực thi → Trả kết quả) = bước app làm («⚠ Trả hồ sơ»)
+        rs = E.read_screen(_sc(codes=["KetISO", "TraHoSo"]))
+        self.assertEqual((rs["variant"], rs["stage"], rs["problem"]), ("tra", "C", ""))
 
     def test_read_screen_trang_cap_nhat_ho_so(self):
         sc = _sc(codes=["TiepNhan"], sel=0, rowCount=0, pageSBN="749812026000777")
@@ -258,6 +261,9 @@ class _DsReal(E.RealRunner):
     def _docs_giay_to(self, h):
         return []
 
+    def _check_files(self, h):           # từ v44 kiểm file Lưu kho trước khi bấm «Xử lý hồ sơ» – ở đây coi như đủ
+        return []
+
     def _js(self, step, args=None, timeout=300):
         self.calls.append(step)
         if step == "SCR_detect":
@@ -291,11 +297,12 @@ class DsTest(unittest.TestCase):
         res = r.do(h, "C", E.STEP_DOICHIEU, 0)
         self.assertIn("khớp", res["note"])
         self.assertIn("B_openTask", r.calls)
-        self.assertNotIn("W_closeRemote", r.calls)
-        self.assertEqual(r.here["win"], "NhapDangKy")
+        # từ v44 không «Lưu lại Nhập đơn»: đối chiếu (chỉ xem) xong luôn đóng cửa sổ Nhập đăng ký
+        self.assertEqual(r.calls[-1], "W_closeRemote")
+        self.assertEqual(r.here["win"], "")
         n = len(r.calls)
-        r.do(h, "C", "⚠ Lưu lại Nhập đơn", 0)     # dùng cửa sổ đang mở, không mở lại
-        self.assertNotIn("B_openTask", r.calls[n:])
+        r.do(h, "C", "⚠ Cập nhật dữ liệu pháp lý", 0)     # tác vụ kế tiếp tự mở (không dùng cửa sổ Nhập đơn)
+        self.assertEqual(r.calls[n:], ["HT_openTask", "HT_phapLy"])
 
     def test_doi_chieu_lech_thi_dung(self):
         h = _ho_so(sbn="749812026000123", thua=(("18", "35"), ("18", "82")))

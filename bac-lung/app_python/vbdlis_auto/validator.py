@@ -233,7 +233,8 @@ def _check_tb(h: HoSo) -> None:
 
 
 def _check_files(h: HoSo) -> None:
-    # Bắc Lũng («Bước 4»): ĐƠN ĐĂNG KÝ + GIẤY TỜ + THÔNG BÁO từng thửa, đều là bản ký số
+    # Lưu kho (từ v44): Đơn đăng ký + Thông báo từng thửa (không có TBT thì TBXN), bản ký số; Giấy tờ không đẩy
+    # (P10 chỉ còn là nhắc nhở – giữ lại)
     chon = P.chon_file(h.files, h.thua)
     for label in chon["thieu"]:
         _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")

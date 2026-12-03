@@ -53,6 +53,17 @@ class StateStore:
         ok = {m.split("@")[0][8:] for m in marks if m.startswith("xacnhan:")}
         return [b for b in bam if b not in ok]
 
+    def mark_names(self, tb: str, kind: str) -> list[str]:
+        """Tên các mốc `kind` ('bam' / 'xacnhan' / …) theo thứ tự ghi: lịch sử ('marks_done') rồi mốc hiện tại.
+        Dùng để biết bước nào đã xác nhận xong kể cả khi người dùng đã gỡ mốc (Đã kiểm tay)."""
+        rec = self.get(tb)
+        out = []
+        for m in list(rec.get("marks_done") or []) + list(rec.get("marks") or []):
+            head = str(m).split("@")[0]
+            if head.startswith(kind + ":"):
+                out.append(head[len(kind) + 1:])
+        return out
+
     def drop_bam(self, tb: str, name: str, note: str) -> None:
         """Bấm rồi nhưng trang không lưu gì (app đã đóng cửa sổ) → gỡ dấu 'bam' cuối của nút đó, ghi lại vào 'marks_done'."""
         with self._lock:

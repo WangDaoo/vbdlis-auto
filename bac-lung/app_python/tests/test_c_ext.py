@@ -30,11 +30,31 @@ class _R(RealRunner):
         self.args[step] = args
         return self.replies.get(step, {})
 
+    def has_captcha(self):               # không có Chrome: trang không hiện CAPTCHA
+        return False
+
 
 def _hs():
     h = HoSo(tb="1", row=2)
     h.so_bien_nhan = "749812026000123"
     h.thua = [{"so_thua": "35", "so_to": "18"}, {"so_thua": "82", "so_to": "18"}]
+    return h
+
+
+def _hs_lk(tc, thua=("35", "82")):
+    """_hs() kèm file Lưu kho trên đĩa (thư mục tạm, tc dọn): Đơn đăng ký + 1 Giấy tờ + Thông báo từng thửa tờ 18
+    (đều bản ký số)."""
+    d = tempfile.mkdtemp(prefix="vbdlis_lk_")
+    tc.addCleanup(shutil.rmtree, d, True)
+    h = _hs()
+    h.thua = [{"so_thua": t, "so_to": "18"} for t in thua]
+    files = [("DDK", "DDK_signed.pdf", {}), ("GT", "GT_signed.pdf", {})]
+    files += [("TBT", f"TBT 18_{t}_signed.pdf", {"to": "18", "thua": t}) for t in thua]
+    for kind, name, extra in files:
+        p = os.path.join(d, name)
+        with open(p, "wb") as f:
+            f.write(b"%PDF-1.4\n")
+        h.files.append({"kind": kind, "path": p, "signed": True, **extra})
     return h
 
 
@@ -50,25 +70,37 @@ class RunnerC(unittest.TestCase):
         self.assertEqual(a["dieuKienCapGiay"], config.Settings().dieu_kien_cap_giay)
 
     def test_luu_kho_co_giay_to(self):
-        # video «Bước 4»: tích «Đã xử lý» rồi mới mở; «Chọn tập tin» theo tên giấy tờ, «Chỉnh sửa» Loại theo cài đặt
+        # từ v44 (DESIGN §4.1–4.2): không tích trước khi mở; 1 hồ sơ quét = Đơn đăng ký + Thông báo từng thửa, mỗi dòng
+        # «Tên giấy tờ» = «Mô tả»; có file Giấy tờ cũng KHÔNG đẩy; «Cập nhật» 1 lần (HT_lkSave)
         r = _R()
-        r.do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
-        self.assertEqual(r.calls, ["HT_openTask", "HT_luuKho"])
-        self.assertEqual(r.args["HT_openTask"], {"code": "LuuKhoHoSoQuet", "tickFirst": True})
-        a = r.args["HT_luuKho"]
+        h = _hs_lk(self)
+        r.do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
+        self.assertEqual(r.calls, ["HT_openTask", "HT_lkOpen", "HT_lkFile", "HT_lkFile", "HT_lkFile", "HT_lkSave"])
+        self.assertEqual(r.args["HT_openTask"], {"code": "LuuKhoHoSoQuet"})
+        a = r.args["HT_lkOpen"]
         self.assertEqual(a["soBN"], "749812026000123")
-        self.assertEqual([(d["name"], d["loai"], d["stem"]) for d in a["docs"]],
-                         [("ĐƠN ĐĂNG KÝ", "Đơn", "a"), ("GIẤY TỜ", "Giấy tờ", "b"), ("THÔNG BÁO THỬA 18_35", "TB", "c")])
-        self.assertIsNone(a["wasTicked"])            # không qua precheck → JS tự đọc ô «Đã xử lý»
+        self.assertEqual(a["names"], ["Đơn đăng ký", "TBT 18_35", "TBT 18_82"])
+        self.assertIsNone(a["wasTicked"])            # không qua precheck → JS tự đọc ô «Đã xử lý» (chỉ ghi log)
+        s = r.args["HT_lkSave"]
+        self.assertEqual(s["names"], ["Đơn đăng ký", "TBT 18_35", "TBT 18_82"])
+        self.assertEqual(s["loaiOf"], {"Đơn đăng ký": r.s.loai_hsq_don, "TBT 18_35": r.s.loai_hsq_thong_bao,
+                                       "TBT 18_82": r.s.loai_hsq_thong_bao})
+        f = r.args["HT_lkFile"]                      # lần gọi cuối: Thông báo thửa 18_82
+        self.assertEqual((f["ten"], f["moTa"], f["loai"], f["fileName"]),
+                         ("TBT 18_82", "TBT 18_82", r.s.loai_hsq_thong_bao, "TBT 18_82_signed.pdf"))
+        self.assertTrue(f["b64"])
 
     def test_luu_kho_nho_o_da_tich_truoc_khi_mo(self):
-        # precheck đọc ô «Đã xử lý» TRƯỚC khi app tích → JS phân biệt «đã tích từ trước» với «app vừa tích»
-        for ticked in (True, False):
-            r = _R({"QT_ticked": {"found": True, "checked": ticked}})
-            h = _hs()
-            self.assertFalse(r.precheck(h, "C", "⚠ Lưu kho hồ sơ quét"))   # đã tích vẫn mở xem nội dung
-            r.do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
-            self.assertIs(r.args["HT_luuKho"]["wasTicked"], ticked)
+        # từ v44 app không tích trước khi mở → ô «Đã xử lý» đã tích = Lưu kho đã xong (lần trước / làm tay) → bỏ qua;
+        # chưa tích → làm, ô đọc lúc precheck chuyển cho JS (wasTicked – chỉ ghi log)
+        r = _R({"QT_ticked": {"found": True, "checked": True}})
+        self.assertTrue(r.precheck(_hs_lk(self), "C", "⚠ Lưu kho hồ sơ quét"))
+        self.assertEqual(r.calls, ["QT_ticked"])
+        r = _R({"QT_ticked": {"found": True, "checked": False}})
+        h = _hs_lk(self)
+        self.assertFalse(r.precheck(h, "C", "⚠ Lưu kho hồ sơ quét"))
+        r.do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
+        self.assertIs(r.args["HT_lkOpen"]["wasTicked"], False)
 
     def test_giay_to_tich_truoc_roi_mo(self):
         # video «Bước 4»: tích «Đã xử lý» rồi mở; 3 dòng ĐƠN ĐĂNG KÝ / GIẤY TỜ / THÔNG BÁO THỬA, đều «gửi về một cửa»
@@ -95,9 +127,13 @@ class RunnerC(unittest.TestCase):
         self.assertTrue(all(x["b64"] for x in a["docs"]))
 
     def test_luu_kho_khong_co_thua_la_loi(self):
+        r = _R({"HT_lkOpen": {"noParcel": True}})
         with self.assertRaises(StepError) as cm:
-            _R({"HT_luuKho": {"noParcel": True}}).do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
+            r.do(_hs_lk(self), "C", "⚠ Lưu kho hồ sơ quét", 0)
         self.assertEqual(cm.exception.code, "W-TOAST-LOI")
+        self.assertTrue(cm.exception.safe)           # chưa bấm «Cập nhật» → không khoá M-LUUKHO
+        self.assertNotIn("HT_lkFile", r.calls)
+        self.assertNotIn("HT_lkSave", r.calls)
 
     def test_phap_ly_khong_the_cap_nhat_ghi_chu(self):
         r = _R({"HT_phapLy": {"nothing": True, "note": "Cập nhật dữ liệu pháp lý: … – làm tiếp"}})
@@ -168,15 +204,24 @@ class JsC(unittest.TestCase):
         self.assertIn('Math.max(150000, 12000 * a.docs.length)', js)
 
     def test_luu_kho_cho_theo_so_giay_to(self):
+        # Python chờ lâu hơn JS: HT_lkSave chờ «Cập nhật» min(240, max(150, 12·n)) giây (+ kiểm / đóng cửa sổ)
         seen = {}
 
         class _T(_R):
             def _js(self, step, args=None, timeout=300):
                 seen[step] = timeout
                 return super()._js(step, args, timeout)
-        _T().do(_hs(), "C", "⚠ Lưu kho hồ sơ quét", 0)
-        self.assertEqual(seen["HT_luuKho"], 600 + 30 * 3)
-        self.assertGreater(seen["HT_luuKho"] * 1000, 150000)
+        h = _hs_lk(self)
+        _T().do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
+        n = 3
+        self.assertGreaterEqual(seen["HT_lkOpen"], 240)
+        self.assertGreaterEqual(seen["HT_lkFile"], 300)
+        self.assertEqual(seen["HT_lkSave"], max(300, 120 + min(240, 12 * n)))
+        self.assertGreaterEqual(seen["HT_lkSave"] * 1000, min(240000, max(150000, 12000 * n)) + 60000)
+        h = _hs_lk(self, [str(i) for i in range(1, 31)])     # 30 thửa → 31 giấy tờ: JS chờ tối đa 240 giây
+        _T().do(h, "C", "⚠ Lưu kho hồ sơ quét", 0)
+        self.assertEqual(seen["HT_lkSave"], 120 + 240)
+        self.assertGreaterEqual(seen["HT_lkSave"] * 1000, 240000 + 60000)
 
 
 # ---------- engine: ghi chú → cảnh báo của TB; thiếu file không tính cầu dao ----------

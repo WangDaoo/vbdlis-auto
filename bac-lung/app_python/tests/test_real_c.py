@@ -47,17 +47,20 @@ class RealStageCTest(unittest.TestCase):
         self.assertEqual(cm.exception.code[:2], "K-")
 
     def test_tac_vu_da_tick(self):
-        # đã tích «Đã xử lý» → bỏ qua; riêng Giấy tờ đính kèm / Lưu kho vẫn mở xem nội dung
-        # (video «Bước 4» tích trước khi làm → đã tích chưa chắc đã xong)
+        # từ v44 (nghiệp vụ Việt Yên): app không tích trước khi mở → đã tích «Đã xử lý» = việc đã xong → bỏ qua
+        # (Pháp lý, Lưu kho hồ sơ quét, Kết ISO). «Giấy tờ đính kèm» (không dùng từ v44 – giữ lại) vẫn mở xem.
         from vbdlis_auto.engine import QT_CODE_C, plan_steps
         h = self._ho_so()
         steps = [s for s, m in plan_steps(h, "C") if m and s in QT_CODE_C]
-        self.assertEqual(len(steps), 5)               # tên bước trong kế hoạch khớp bảng mã
+        self.assertEqual([QT_CODE_C[s] for s in steps],      # tên bước trong kế hoạch khớp bảng mã
+                         ["CapNhatDuLieuPhapLy", "LuuKhoHoSoQuet", "KetISO"])
         for st in steps:
             code = QT_CODE_C[st]
             r = _Runner(ticked=True)
-            self.assertEqual(r.precheck(h, "C", st), code not in ("GiayToDinhKem", "LuuKhoHoSoQuet"), st)
-            self.assertEqual(r._qt_was, {code: True})  # ô trước khi app tích – Lưu kho dùng để biết «đã tích từ trước»
+            self.assertTrue(r.precheck(h, "C", st), st)
+            self.assertEqual(r._qt_was, {code: True})  # ô «Đã xử lý» lúc precheck (Lưu kho gửi JS để ghi log)
+        r = _Runner(ticked=True)
+        self.assertFalse(r.precheck(h, "C", "⚠ Giấy tờ đính kèm"))
 
     def test_buoc_khac_khong_kiem_truoc(self):
         r = _Runner(ticked=True)

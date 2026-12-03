@@ -296,17 +296,20 @@ def parse_file_line(line: str) -> dict:
 def chon_file(files: list[dict], thua: list[dict]) -> dict:
     """Chọn file cho từng chỗ cần tải lên (ưu tiên bản ký số «_signed» cho Hoàn tất).
 
-    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tiep_nhan": path|"", "thieu": [nhãn…]}
-      Thiếu Giấy tờ (gt rỗng) không tính là thiếu – bỏ qua chỗ tải Giấy tờ.
-      tiep_nhan = file gắn ở Tiếp nhận («Đơn đăng ký+GT»): TB thửa đầu bản ĐÃ KÝ SỐ (tiện ích 1.22.3 bước 5,
-      video «Nhập bước 1»), không có thì Đơn đăng ký (ưu tiên bản ký số).
+    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tbxn": path|"", "tiep_nhan": path|"", "thieu": [nhãn…]}
+      Lưu kho hồ sơ quét (Hoàn tất) đẩy: Đơn đăng ký + Thông báo từng thửa (TBT); không có TBT nào khớp thửa mà có
+      TBXN (1 thông báo cho cả hồ sơ, kiểu Việt Yên) → Đơn đăng ký + TBXN. Giấy tờ (gt) KHÔNG bắt buộc, không đẩy.
+      thieu: thiếu Đơn đăng ký; thiếu TBT của thửa nào đó – trừ khi không có TBT nào khớp và có TBXN.
+      tiep_nhan = file gắn ở Tiếp nhận theo luồng cũ («Đơn đăng ký+GT», không dùng từ v44 – giữ lại cho kiểm P11):
+      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký (ưu tiên bản ký số).
     """
     def best(cands: list[dict], signed: bool) -> str:
         cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
         return cands[0]["path"] if cands else ""
 
     by = lambda k: [f for f in files if f.get("kind") == k]
-    out = {"ddk": best(by("DDK"), True), "gt": best(by("GT"), True), "tb": {}, "tiep_nhan": "", "thieu": []}
+    out = {"ddk": best(by("DDK"), True), "gt": best(by("GT"), True), "tb": {}, "tbxn": best(by("TBXN"), True),
+           "tiep_nhan": "", "thieu": []}
     tbt = by("TBT")
     for t in thua:
         key = f"{t.get('so_to')}.{t.get('so_thua')}"
@@ -316,7 +319,8 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
     if not out["ddk"]:
         out["thieu"].append("Đơn đăng ký (DON DANG KY…_signed.pdf)")
     # Giấy tờ không bắt buộc: dữ liệu đợt 2 chỉ có DDK.pdf + TBT tờ_thửa.pdf (validator cảnh báo P10)
-    for t in thua:
+    # Không có TBT nào khớp mà có TBXN → chỉ cần Đơn đăng ký + TBXN (một thông báo cho cả hồ sơ)
+    for t in ([] if not out["tb"] and out["tbxn"] else thua):
         key = f"{t.get('so_to')}.{t.get('so_thua')}"
         if key not in out["tb"]:
             out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "

@@ -21,8 +21,9 @@ STAGE_STATUS = {"A": ST_TIEPNHAN, "B": ST_CHUYENLD, "C": ST_XONG}
 STAGE_NAME = {"A": "Tiếp nhận", "B": "Nhập đơn", "C": "Hoàn tất"}
 DONE_LEVEL = {ST_TIEPNHAN: 1, ST_CHUYENLD: 2, ST_XONG: 3}
 STAGE_LEVEL = {"A": 1, "B": 2, "C": 3}
-# Giai đoạn C (Quy trình 5 tác vụ): bước ⚠ → mã tác vụ; ô «Đã xử lý» đã tích thì bỏ qua bước đó
-# (theo tiện ích 1.22.3: Lưu lại Nhập đơn KHÔNG bấm Hoàn tất – chỉ Sửa thửa → Lưu → Lưu thông tin đăng ký → Đóng)
+# Giai đoạn C (Quy trình 5 tác vụ): bước ⚠ → mã tác vụ; ô «Đã xử lý» đã tích thì bỏ qua bước đó (precheck).
+# Từ v44 (nghiệp vụ Việt Yên) plan C chỉ còn Pháp lý / Lưu kho / Kết ISO; «Lưu lại Nhập đơn» và «Giấy tờ đính kèm»
+# không dùng nữa (Chuyển tiếp tích bù ô «Đã xử lý») – giữ lại trong bảng cho chạy ở màn hình đang mở / tương thích.
 QT_CODE_C = {"⚠ Lưu lại Nhập đơn": "NhapDangKy", "⚠ Cập nhật dữ liệu pháp lý": "CapNhatDuLieuPhapLy",
              "⚠ Giấy tờ đính kèm": "GiayToDinhKem", "⚠ Lưu kho hồ sơ quét": "LuuKhoHoSoQuet", "⚠ Kết ISO": "KetISO"}
 REQUEUE_CODES = {"S-DANGXUAT", "K-CRASH"}
@@ -30,7 +31,8 @@ REQUEUE_CODES = {"S-DANGXUAT", "K-CRASH"}
 NO_BREAKER = {"W-THIEUFILE", "W-KHONGTHAYHS"}
 # Chạy lẻ ở màn hình đang mở (như tiện ích): Quy trình xử lý → giai đoạn; cửa sổ tác vụ đang mở → chỉ làm tác vụ đó
 C5_CODES = frozenset(QT_CODE_C.values())
-VARIANT_STAGE = {"tn": "A", "cv": "B", "kq": "C", "ds": "C"}     # ds = danh sách, app tự bấm Xử lý hồ sơ
+# ds = danh sách, app tự bấm Xử lý hồ sơ; tra = Quy trình còn Kết ISO + Trả hồ sơ (sau Thực thi → Trả kết quả)
+VARIANT_STAGE = {"tn": "A", "cv": "B", "kq": "C", "ds": "C", "tra": "C"}
 VARIANT_NAME = {"tn": "Tiếp nhận hồ sơ", "cv": "Chuyên viên – 2 tác vụ (Nhập đơn)",
                 "kq": "Chuyên viên – 5 tác vụ (Hoàn tất)", "tra": "Trả hồ sơ",
                 "ds": "Danh sách Xử lý công việc – app bấm «Xử lý hồ sơ» rồi làm 5 tác vụ", "la": "Quy trình lạ", "": "(không có)"}
@@ -52,6 +54,12 @@ STEP_MO_LAI_HS = "Mở lại hồ sơ đã lưu"
 STEP_HERE = "Kiểm hồ sơ đang mở trên màn hình"
 STEP_DOICHIEU = "Đối chiếu chủ sử dụng, số thửa (Nhập đăng ký – chỉ xem)"
 STEP_SO_THU_TU = "⚠ Lấy Số thứ tự hồ sơ"
+STEP_THUCTHI_KQ = "⚠ Thực thi → Trả kết quả"
+STEP_MO_LAI_TRA = "Mở lại hồ sơ – Trả hồ sơ"
+STEP_TRA = "⚠ Trả hồ sơ"
+# Lưu kho hồ sơ quét: «Tên giấy tờ» = «Mô tả» của từng dòng (Thông báo thửa: «TBT <tờ>_<thửa>», xem scan_docs)
+TEN_DON = "Đơn đăng ký"
+TEN_TBXN = "Thông báo xác nhận kết quả đăng ký"    # TBXN dự phòng: 1 thông báo cho cả hồ sơ (như Việt Yên)
 
 
 def qt_variant(codes) -> str:
@@ -97,12 +105,10 @@ def read_screen(sc: dict) -> dict:
                "(có thể mở thêm 1 tác vụ) rồi bấm lại")
     elif not qt.get("settled"):
         why = "Cửa sổ Quy trình xử lý đang tải – chờ xong rồi bấm lại"
-    elif variant == "tra":
-        why = "Hồ sơ đang ở bước Trả hồ sơ – app chưa làm bước này"
     elif not out["stage"]:
         codes = ", ".join(str(t.get("code", "")) for t in tasks) or "trống"
         why = (f"Quy trình xử lý có tác vụ app không làm ({codes}) – app làm Tiếp nhận, "
-               "Nhập đơn (2 tác vụ), Hoàn tất (5 tác vụ)")
+               "Nhập đơn (2 tác vụ), Hoàn tất (5 tác vụ), Trả hồ sơ")
     elif win == "khac":
         why = "Đang mở 1 cửa sổ app không nhận ra – đóng nó (để lại Quy trình xử lý) rồi bấm lại"
     elif not sbn:
@@ -114,19 +120,26 @@ def read_screen(sc: dict) -> dict:
     return out
 
 
-def here_plan(h: HoSo, stage: str, win: str = "", ticked=()) -> list[tuple[str, str | None]]:
+def here_plan(h: HoSo, stage: str, win: str = "", ticked=(), variant: str = "") -> list[tuple[str, str | None]]:
     """Các bước khi chạy ở màn hình đang mở. Có cửa sổ tác vụ → chỉ làm tác vụ đó (không chuyển bước);
     chỉ có Quy trình xử lý → làm hết giai đoạn (bỏ bước tìm hồ sơ). Không làm được → ValueError(lý do).
-    ticked = mã tác vụ đã tích «Đã xử lý» trên Quy trình: Nhập đăng ký đã tích → không nhập lại (trùng chủ/thửa)."""
+    ticked = mã tác vụ đã tích «Đã xử lý» trên Quy trình: Nhập đăng ký đã tích → không nhập lại (trùng chủ/thửa).
+    variant = loại Quy trình (read_screen): «tra» (còn Kết ISO + Trả hồ sơ) → chỉ bước «⚠ Trả hồ sơ»."""
     first = [(STEP_HERE, None)]
     ticked = set(ticked or ())
     wname = WIN_NAME.get(win, win)
+    if stage == "C" and variant == "tra":
+        if win in ("", "TraHoSo"):
+            return first + [(STEP_TRA, "M-TRAHOSO")]
+        raise ValueError(f"Quy trình đang ở bước Trả hồ sơ – app chỉ làm «Trả hồ sơ»; đóng cửa sổ «{wname}» "
+                         "(để lại Quy trình xử lý) rồi bấm lại")
     if stage == "C":
         full = plan_steps(h, "C")
         if win:
             st = [(x, m) for x, m in full if QT_CODE_C.get(x) == win]
             if not st:
-                raise ValueError(f"Cửa sổ «{wname}» không thuộc 5 tác vụ – đóng nó (để lại Quy trình xử lý) rồi bấm lại")
+                raise ValueError(f"Cửa sổ «{wname}» không thuộc tác vụ app làm (Cập nhật dữ liệu pháp lý, Lưu kho hồ sơ "
+                                 "quét, Kết ISO) – đóng nó (để lại Quy trình xử lý) rồi bấm lại")
             return first + st
         return first + [(STEP_DOICHIEU, None)] + full[1:]
     if stage == "B":
@@ -153,20 +166,24 @@ def here_plan(h: HoSo, stage: str, win: str = "", ticked=()) -> list[tuple[str, 
     raise ValueError("Quy trình đang mở không phải bước app làm được")
 
 
-def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, str | None]]:
-    """Các bước của 1 giai đoạn theo quy trình Xã Bắc Lũng (3 video «Nhập bước 1», «Nhập bước 2», «Bước 4»).
+def plan_steps(h: HoSo, stage: str, sau_luu: bool = False,
+               sau_thuc_thi: bool = False) -> list[tuple[str, str | None]]:
+    """Các bước của 1 giai đoạn – nghiệp vụ Việt Yên trên trang Xã Bắc Lũng (từ v44; khác Việt Yên ở Lưu kho:
+    1 dòng Đơn đăng ký + N dòng Thông báo, mỗi thửa 1 dòng).
 
     Phần tử 2 = mã khóa M- nếu là nút ⚠ không hoàn tác được (chạy thử dừng trước bước đó).
-    A – Tiếp nhận (video 1): Phường/Xã + Quy trình → người nộp → giấy tờ «Đơn đăng ký+GT» (TB thửa đầu đã ký số,
-        tích «Giấy tờ gửi về một cửa») → Lưu (VBDLIS tự cấp Số biên nhận) → Xử lý hồ sơ (không tích «Đã xử lý») →
-        Chuyển tiếp «2. Chuyên viên».
-    B – Nhập đơn (video 2, tiện ích 1.22.3): tìm theo Số biên nhận → Nhập đăng ký (kiểm Mã đơn, «…» lấy Số thứ tự
-        hồ sơ, thông tin đơn, chủ, thửa) → Lưu → Hoàn tất → Chuyển tiếp «3. Lãnh đạo».
-    C – Hoàn tất (video 4): lưu lại Nhập đơn → Cập nhật dữ liệu pháp lý → Giấy tờ đính kèm (file đã ký số) →
-        Lưu kho hồ sơ quét → Kết ISO → Chuyển tiếp «5. Trả kết quả».
+    A – Tiếp nhận: Phường/Xã + Quy trình → thêm thửa đầu (kiểm thửa, địa chỉ tài sản) → người nộp → Lưu (VBDLIS tự
+        cấp Số biên nhận) → Xử lý hồ sơ (tích «Đã xử lý» Tiếp nhận) → Chuyển tiếp «2. Chuyên viên».
+        Không đính kèm giấy tờ nữa (bước «Đính kèm giấy tờ» cũ không dùng từ v44 – giữ code).
+    B – Nhập đơn (tiện ích 1.22.3): tìm theo Số biên nhận → Nhập đăng ký (kiểm Mã đơn, «…» lấy Số thứ tự hồ sơ,
+        thông tin đơn, mọi chủ «Thêm → Cá nhân», mọi thửa) → Lưu → Hoàn tất → tích 2 ô «Đã xử lý» → Chuyển tiếp
+        «3. Lãnh đạo».
+    C – Hoàn tất & Trả hồ sơ: Cập nhật dữ liệu pháp lý → Lưu kho hồ sơ quét (Đơn + Thông báo từng thửa) → Kết ISO
+        → Chuyển tiếp «5. Trả kết quả» (tích bù các ô «Đã xử lý» còn thiếu) → mở lại hồ sơ → Trả hồ sơ.
 
     sau_luu: lần trước app đã Lưu hồ sơ (VBDLIS đã cấp Số biên nhận) nhưng Tiếp nhận chưa xong → chỉ còn mở lại
     hồ sơ, Chuyển tiếp, Thực thi (không Lưu lần nữa, cũng không nhảy sang Nhập đơn khi hồ sơ còn ở Tiếp nhận).
+    sau_thuc_thi: lần trước đã xác nhận «⚠ Thực thi → Trả kết quả» mà chưa Trả hồ sơ → chỉ còn mở lại + Trả hồ sơ.
     """
     thua = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
     if stage == "A":
@@ -175,10 +192,10 @@ def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, st
                     ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")]
         if h.so_bien_nhan:
             return [(STEP_DA_CO_SBN, None)]
-        return [("Mở Tiếp nhận hồ sơ", None), ("Điền Phường/Xã, Quy trình", None),
-                ("Điền người nộp", None), ("Đính kèm giấy tờ", None),
-                ("⚠ Lưu hồ sơ", "M-LUUHOSO"), ("Mở Xử lý hồ sơ", None),
-                ("Chuyển tiếp → Chuyên viên", None), ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")]
+        return ([("Mở Tiếp nhận hồ sơ", None), ("Điền Phường/Xã, Quy trình", None)]
+                + [(f"Thêm thửa {p}", None) for p in thua[:1]]
+                + [("Điền người nộp", None), ("⚠ Lưu hồ sơ", "M-LUUHOSO"), ("Mở Xử lý hồ sơ", None),
+                   ("Chuyển tiếp → Chuyên viên", None), ("⚠ Thực thi → Chuyên viên", "M-THUCTHI")])
     if stage == "B":
         return ([("Tìm hồ sơ", None), ("Mở Nhập đơn đăng ký – kiểm Mã đơn", None),
                  (STEP_SO_THU_TU, "M-SOTHUTU"), ("Thông tin đơn", None)]
@@ -187,33 +204,58 @@ def plan_steps(h: HoSo, stage: str, sau_luu: bool = False) -> list[tuple[str, st
                 + [("Đối chiếu", None), ("⚠ Lưu đơn – Hoàn tất", "M-LUUHOSO"),
                    ("Chuyển tiếp → Lãnh đạo", None), ("⚠ Thực thi → Lãnh đạo", "M-THUCTHI")])
     if stage == "C":
-        return [("Tìm hồ sơ thụ lý", None), ("⚠ Lưu lại Nhập đơn", "M-LUUHOSO"),
-                ("⚠ Cập nhật dữ liệu pháp lý", "M-PHAPLY"), ("⚠ Giấy tờ đính kèm", "M-GIAYTO"),
+        tra = [(STEP_MO_LAI_TRA, None), (STEP_TRA, "M-TRAHOSO")]
+        if sau_thuc_thi:
+            return tra
+        return [("Tìm hồ sơ thụ lý", None), ("⚠ Cập nhật dữ liệu pháp lý", "M-PHAPLY"),
                 ("⚠ Lưu kho hồ sơ quét", "M-LUUKHO"), ("⚠ Kết ISO", "M-KETISO"),
-                ("Chuyển tiếp → Trả kết quả", None), ("⚠ Thực thi → Trả kết quả", "M-THUCTHI")]
+                ("Chuyển tiếp → Trả kết quả", None), (STEP_THUCTHI_KQ, "M-THUCTHI")] + tra
     return []
 
 
 def ordered_scan_files(h: HoSo) -> list[dict]:
-    """File của TB theo thứ tự đẩy lên: Đơn đăng ký, Giấy tờ, Thông báo từng thửa (theo thứ tự thửa),
-    TBXN (dạng cũ), rồi file khác. Mỗi chỗ lấy 1 file (ưu tiên bản ký số)."""
+    """File của TB theo thứ tự đẩy lên Lưu kho hồ sơ quét (từ v44): Đơn đăng ký rồi Thông báo từng thửa (TBT, theo
+    thứ tự thửa); không có TBT nào khớp thửa mà có TBXN → TBXN (1 thông báo cả hồ sơ, như Việt Yên).
+    Mỗi chỗ lấy 1 file (ưu tiên bản ký số – theo parsing.chon_file). KHÔNG bao giờ đẩy Giấy tờ (GT) hay file khác."""
     from . import parsing as P
     pick = P.chon_file(h.files, h.thua)
-    want = [pick["ddk"], pick["gt"]] + [pick["tb"][k] for k in
-                                        (f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua) if k in pick["tb"]]
+    tbs = [pick["tb"][k] for k in (f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua) if k in pick["tb"]]
+    want = [pick["ddk"]] + (tbs or [pick.get("tbxn", "")])
     out, seen = [], set()
     for path in want:
+        if not path or path in seen:
+            continue
         f = next((x for x in h.files if x.get("path") == path), None)
-        if f is not None and path not in seen:
+        if f is not None:
             out.append(f)
             seen.add(path)
-    tbxn = [f for f in h.files if f.get("kind") == "TBXN"]
-    if tbxn:
-        out.append(tbxn[0])
-        seen.add(tbxn[0].get("path"))
-    for f in h.files:
-        if f.get("kind") not in ("DDK", "GT", "TBT", "TBXN") and f.get("path") not in seen:
-            out.append(f)
+    return out
+
+
+def _so(x) -> str:
+    """«018» → «18» (số tờ / số thửa không số 0 đầu); không phải số thì giữ nguyên (bỏ khoảng trắng)."""
+    s = str(x if x is not None else "").strip()
+    return str(int(s)) if s.isdigit() else s
+
+
+def scan_docs(h: HoSo, s) -> list[dict]:
+    """Các dòng Lưu kho hồ sơ quét theo đúng thứ tự ordered_scan_files: [{path, kind, ten, moTa, loai}].
+    Đơn đăng ký → «Đơn đăng ký»; Thông báo thửa → «TBT <tờ>_<thửa>»; TBXN dự phòng → «Thông báo xác nhận kết quả
+    đăng ký». Tên giấy tờ = Mô tả (JS phân biệt các dòng Thông báo cùng loại bằng Tên giấy tờ)."""
+    loai_don = str(getattr(s, "loai_hsq_don", "") or TEN_DON)
+    loai_tb = str(getattr(s, "loai_hsq_thong_bao", "") or TEN_TBXN)
+    out = []
+    for f in ordered_scan_files(h):
+        kind = f.get("kind")
+        if kind == "DDK":
+            ten, loai = TEN_DON, loai_don
+        elif kind == "TBT":
+            ten, loai = f"TBT {_so(f.get('to'))}_{_so(f.get('thua'))}", loai_tb
+        elif kind == "TBXN":
+            ten, loai = TEN_TBXN, loai_tb
+        else:
+            continue
+        out.append({"path": f.get("path", ""), "kind": kind, "ten": ten, "moTa": ten, "loai": loai})
     return out
 
 
@@ -222,8 +264,8 @@ def ordered_scan_files(h: HoSo) -> list[dict]:
 class DemoRunner:
     """Mô phỏng: không mở trang nào, chỉ ngủ và tung lỗi giả theo bảng lỗi thật."""
     FAULTS = [  # (mã, giai đoạn, tiền tố tên bước)
+        ("W-THUA-TONTAI", "A", "Thêm thửa"),
         ("K-TIMEOUT", "A", "Điền người nộp"),
-        ("W-TOAST-LOI", "A", "Đính kèm giấy tờ"),
         ("M-LUUHOSO", "A", "⚠ Lưu hồ sơ"),
         ("W-CHONNGUOI", "A", "Chuyển tiếp"),
         ("W-MADON", "B", "Mở Nhập đơn"),
@@ -231,7 +273,9 @@ class DemoRunner:
         ("W-TONTAI-MOITHUA", "B", "Thửa"),
         ("W-DOICHIEU", "B", "Đối chiếu"),
         ("M-PHAPLY", "C", "⚠ Cập nhật dữ liệu pháp lý"),
+        ("K-TIMEOUT", "C", "⚠ Lưu kho"),
         ("W-KETISO-LK3", "C", "⚠ Kết ISO"),
+        ("M-TRAHOSO", "C", "⚠ Trả hồ sơ"),
     ]
 
     def __init__(self, n: int, settings, run_seed: int = 0):
@@ -265,12 +309,16 @@ class DemoRunner:
         if stage == "A" and step.startswith("⚠ Lưu hồ sơ") and not (f and f[1] == "A" and step.startswith(f[2])):
             digits = "".join(c for c in h.tb if c.isdigit()) or "0"
             return {"so_bien_nhan": f"749812026{int(digits) % 1000000:06d}"}   # VBDLIS tự cấp – giả lập
+        if stage == "C" and step == "⚠ Kết ISO" and not getattr(self.s, "tu_ket_iso", True):
+            raise StepError("W-KETISO-TAY", f"(mô phỏng) {step}", safe=True)   # dừng TRƯỚC khi bấm – không khoá
         if f and f[1] == stage and step.startswith(f[2]):
             if f[0] == "K-TIMEOUT" and attempt > 0:
                 return  # lần thử lại thành công
             if f[0] not in ("K-TIMEOUT",):
                 self.fault = None if catalog.action_of(f[0]) in ("warn", "skip_thua") else f
-            raise StepError(f[0], f"(mô phỏng) {step}")
+            # lỗi thử lại / cảnh báo ở bước ⚠ (vd. K-TIMEOUT ở Lưu kho) xảy ra TRƯỚC khi bấm → không khoá M
+            safe = f[0][:2] == "K-" or catalog.action_of(f[0]) in ("warn", "skip_thua")
+            raise StepError(f[0], f"(mô phỏng) {step}", safe=safe)
 
     def screenshot(self, path: str) -> str:
         return ""
@@ -412,6 +460,8 @@ class RealRunner:
 
     @staticmethod
     def _code_of(err: str) -> str:
+        if err.startswith("CAPTCHA:"):           # JS Lưu kho (v44) thấy CAPTCHA: cửa sổ để nguyên, engine chờ rồi làm tiếp
+            return "S-CAPTCHA"
         e = err.lower()
         if err.startswith(("TRÙNG:", "TRÙNG_DLG")) or "đã được sử dụng" in e:
             return "W-SBN-DUNG"
@@ -431,7 +481,8 @@ class RealRunner:
 
     def _need_sbn(self, h: HoSo) -> str:
         if not h.so_bien_nhan:
-            raise StepError("W-SBN-THIEU", "chưa có Số biên nhận (chạy Tiếp nhận trước hoặc ghi vào Excel)")
+            # chưa bấm gì trên VBDLIS → an toàn (không khoá M kể cả khi gặp ở bước ⚠); engine bỏ qua TB
+            raise StepError("W-SBN-THIEU", "chưa có Số biên nhận (chạy Tiếp nhận trước hoặc ghi vào Excel)", safe=True)
         return h.so_bien_nhan
 
     @staticmethod
@@ -493,16 +544,21 @@ class RealRunner:
             raise StepError("K-CHUAPORT", STEP_HERE)
         win = str(here.get("win") or "")
         rs = read_screen(self.detect_screen())
+        files_ok = False
         if here.get("ds") and rs["variant"] == "ds" and not rs["problem"]:
             if rs["sbn"] != P.norm(h.so_bien_nhan):
                 raise StepError("W-MANHINH", f"dòng đang chọn là {rs['sbn']}, không phải {h.so_bien_nhan} của TB {h.tb}")
-            self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
+            self._check_files(h)             # thiếu file → dừng trước khi bấm «Xử lý hồ sơ»
+            files_ok = True
             self._js("L_openWorkflow", {"soBN": h.so_bien_nhan, "waitCode": "CapNhatDuLieuPhapLy"})
             rs = read_screen(self.detect_screen())
         if rs["problem"]:
             why = rs["problem"]
         elif rs["stage"] != stage:
             why = f"Quy trình đang mở là «{VARIANT_NAME.get(rs['variant'], rs['variant'])}», khác lúc bấm"
+        elif (here.get("variant") == "tra") != (rs["variant"] == "tra"):
+            why = (f"Quy trình đang mở là «{VARIANT_NAME.get(rs['variant'], rs['variant'])}», khác lúc bấm "
+                   f"«{VARIANT_NAME.get(str(here.get('variant') or ''), here.get('variant'))}»")
         elif rs["win"] != win:
             why = (f"cửa sổ đang mở là «{WIN_NAME.get(rs['win'], rs['win']) or 'chỉ Quy trình'}», "
                    f"khác lúc bấm «{WIN_NAME.get(win, win) or 'chỉ Quy trình'}»")
@@ -516,13 +572,76 @@ class RealRunner:
         if why:
             raise StepError("W-MANHINH", why)
         here["maDon"], here["used"] = rs["maDon"], False
-        if stage == "C" and win in ("", "GiayToDinhKem", "LuuKhoHoSoQuet"):
-            self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
-        # Tiếp nhận: không tích «Đã xử lý» (video «Nhập bước 1», tiện ích 1.22.3) – Chuyển tiếp thẳng «2. Chuyên viên»
+        if stage == "C" and not files_ok and here.get("variant") != "tra" and win in ("", "LuuKhoHoSoQuet"):
+            self._check_files(h)             # thiếu file Lưu kho → dừng trước khi bấm gì
+        # Tiếp nhận ở màn hình đang mở: chỉ Chuyển tiếp + Thực thi (ô «Đã xử lý» Tiếp nhận tích ở «Mở Xử lý hồ sơ»)
+
+    def _check_files(self, h: HoSo) -> list[dict]:
+        """File cho Lưu kho hồ sơ quét (từ v44): Đơn đăng ký + Thông báo từng thửa (không có TBT thì TBXN) – đủ và có
+        trên đĩa, trước khi bấm gì. Thiếu → W-THIEUFILE (safe: chưa mở / bấm gì trên trang – kể cả khi file bị xoá
+        giữa chừng và lỗi xảy ra ở đầu bước «⚠ Lưu kho» → không khoá M-LUUKHO). Trả scan_docs (đúng thứ tự đẩy)."""
+        import os
+        from . import parsing as P
+        pick = P.chon_file(h.files, h.thua)
+        if pick["thieu"]:
+            raise StepError("W-THIEUFILE", "; ".join(pick["thieu"]), safe=True)
+        docs = scan_docs(h, self.s)
+        if not docs:
+            raise StepError("W-THIEUFILE", "không có file Đơn đăng ký / Thông báo nào cho Lưu kho hồ sơ quét", safe=True)
+        lost = [d["path"] for d in docs if not os.path.isfile(d["path"])]
+        if lost:
+            raise StepError("W-THIEUFILE", "không thấy file " + "; ".join(lost)[:250], safe=True)
+        return docs
+
+    def _them_thua_a(self, h: HoSo) -> dict | None:
+        """Tiếp nhận (Việt Yên): chỉ thêm thửa đầu (Nhập đơn thêm các thửa sau) → kiểm bảng thửa → Địa chỉ tài sản.
+        «Thửa đất đã tồn tại» → ghi chú W-THUA-TONTAI rồi làm tiếp (Nhập đơn thêm thửa sau)."""
+        if not h.thua:
+            raise StepError("W-TOAST-LOI", f"TB {h.tb} không có thửa để thêm ở Tiếp nhận")
+        t = h.thua[0]
+        chu1 = h.chu[0] if h.chu else {}
+        thua, to = str(t.get("so_thua") or ""), str(t.get("so_to") or "")
+        dc = str(t.get("dia_chi") or chu1.get("dia_chi") or h.dia_chi or "")   # địa chỉ thửa, trống thì địa chỉ chủ
+        r = self._js("A_addThua", {"thua": thua, "to": to,
+                                   "dienTich": str(t.get("dien_tich") or t.get("dien_tich_raw") or ""),
+                                   "diaChi": dc}) or {}
+        out = None
+        if r.get("dupParcel"):
+            n = r.get("notice") or {}
+            msg = (f"thửa {to}.{thua}: {n.get('title', '')} – {n.get('text', '')} – bỏ qua thêm thửa ở Tiếp nhận, "
+                   "Nhập đơn thêm sau")
+            out = {"note": msg, "warn": msg, "warn_code": "W-THUA-TONTAI"}
+        self._js("A_checkThua", {"parcels": [{"thua": thua, "to": to}]})   # không có thửa lạ / thửa thêm 2 lần
+        ts = next((str(x.get("dia_chi")) for x in h.thua if x.get("dia_chi")), "") or dc
+        if ts:
+            self._js("A_taiSanAddr", {"diaChi": ts})                     # trang không có ô → JS bỏ qua
+        return out
+
+    def _nguoi_nop(self, h: HoSo) -> dict:
+        """Người nộp (Việt Yên): dòng người nộp, không có thì chủ 1. Không ghi số giấy tờ mà trùng họ tên một chủ
+        → lấy số giấy tờ của chủ đó. Không có địa chỉ → địa chỉ chủ 1 / địa chỉ chung của TB."""
+        import re
+        import unicodedata
+
+        def ten(x) -> str:
+            return " ".join(unicodedata.normalize("NFC", str(x or "")).split()).casefold()
+
+        chu1 = h.chu[0] if h.chu else {}
+        nn = h.nguoi_nop or chu1
+        ho_ten = str(nn.get("ho_ten") or "").strip()
+        if not ho_ten:
+            raise StepError("W-TOAST-LOI", f"TB {h.tb}: không có họ tên người nộp")
+        so = re.sub(r"\D", "", str(nn.get("so_giay_to") or ""))
+        if not so:
+            p = next((c for c in h.chu if ten(c.get("ho_ten")) == ten(ho_ten) and c.get("so_giay_to")), None)
+            so = re.sub(r"\D", "", str(p.get("so_giay_to") or "")) if p else ""
+        dc = str(nn.get("dia_chi") or chu1.get("dia_chi") or h.dia_chi or "")
+        return {"hoTen": ho_ten, "giayChungMinh": so, "diaChi": dc}
 
     def _doi_chieu_nd(self, h: HoSo, sbn: str) -> dict:
         """Mở Nhập đăng ký (CHỈ XEM): chủ sử dụng + số thửa (đúng tờ/thửa) trên đơn khớp dữ liệu mới làm tiếp 5 tác vụ.
-        Lệch → W-DOICHIEU (chưa bấm nút ⚠ nào). Khớp → để cửa sổ mở cho «Lưu lại Nhập đơn» (đã tích thì đóng)."""
+        Lệch → W-DOICHIEU (chưa bấm nút ⚠ nào). Khớp → đóng cửa sổ Nhập đăng ký (từ v44 không «Lưu lại Nhập đơn»;
+        ô «Đã xử lý» của nó tích bù ở bước Chuyển tiếp)."""
         from . import parsing as P
         rs = read_screen(self.detect_screen())
         if rs["problem"] or rs["stage"] != "C":
@@ -550,11 +669,7 @@ class RealRunner:
             bad.insert(0, f"đơn trên VBDLIS có {cnt} thửa, dữ liệu TB {h.tb} có {len(h.thua)} thửa")
         if bad:
             raise StepError("W-DOICHIEU", "; ".join(bad)[:300])
-        here = getattr(self, "here", None)
-        if self._js("QT_ticked", {"code": "NhapDangKy"}).get("checked") or not isinstance(here, dict):
-            self._js("W_closeRemote")
-        else:                                # «⚠ Lưu lại Nhập đơn» dùng luôn cửa sổ đang mở (đã kiểm Mã đơn)
-            here.update(win="NhapDangKy", used=False, maDon=sbn)
+        self._js("W_closeRemote")            # chỉ xem – không lưu lại Nhập đơn (không dùng từ v44)
         return {"note": f"đối chiếu khớp: {len(h.chu)} chủ sử dụng, {cnt} thửa"
                         + (" – lưu ý: " + "; ".join(warn)[:200] if warn else "")}
 
@@ -627,11 +742,15 @@ class RealRunner:
         if not r.get("found"):
             raise StepError("K-KHONGTHAY", f"Không thấy tác vụ {step.lstrip('⚠ ')} trong cửa sổ Quy trình xử lý")
         self._qt_was = {code: bool(r.get("checked"))}
-        if code in ("GiayToDinhKem", "LuuKhoHoSoQuet"):
-            # video «Bước 4»: tích «Đã xử lý» TRƯỚC khi mở → đã tích chưa chắc đã làm xong; mở tác vụ, xem nội dung (như tiện ích):
-            # Giấy tờ đủ dòng + tập tin + «một cửa» → chỉ Đóng; Lưu kho đã có hồ sơ quét mà ô đã tích từ trước → chỉ Đóng
+        if code == "GiayToDinhKem":
+            # (không dùng từ v44 – giữ lại) luồng cũ tích «Đã xử lý» TRƯỚC khi mở → đã tích chưa chắc đã làm xong: mở xem
             return False
-        return bool(r.get("checked"))       # đã tích «Đã xử lý» (lần chạy trước / làm tay) → không làm lại, như tiện ích
+        if code == "KetISO" and not r.get("checked") and not getattr(self.s, "tu_ket_iso", True):
+            # Cài đặt bỏ «Tự Kết ISO»: dừng TB TRƯỚC khi bấm gì (không khoá M); Kết ISO tay xong → lượt sau bỏ qua bước này
+            raise StepError("W-KETISO-TAY", "Kết ISO chưa tích «Đã xử lý» – Cài đặt đang để Kết ISO làm tay", safe=True)
+        # từ v44 (nghiệp vụ Việt Yên): app không tích trước khi mở → đã tích «Đã xử lý» (lần chạy trước / làm tay) là
+        # việc đã xong → không làm lại (Pháp lý, Lưu kho hồ sơ quét, Kết ISO), như tiện ích
+        return bool(r.get("checked"))
 
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
         s = self.s
@@ -645,12 +764,11 @@ class RealRunner:
                 self._goto("dc/TiepNhanHoSo")
             elif step.startswith("Điền Phường/Xã"):
                 self._js("A_quyTrinhBL", {"xaId": s.phuong_xa, "quyTrinh": s.quy_trinh})
+            elif step.startswith("Thêm thửa"):     # Việt Yên: chỉ thêm thửa đầu ở Tiếp nhận (Nhập đơn thêm các thửa sau)
+                return self._them_thua_a(h)
             elif step == "Điền người nộp":
-                nn = h.nguoi_nop or (h.chu[0] if h.chu else {})
-                if not nn.get("ho_ten"):
-                    raise StepError("W-TOAST-LOI", "không có họ tên người nộp")
-                self._js("A_nguoiNopBL", {"hoTen": nn["ho_ten"]})
-            elif step == "Đính kèm giấy tờ":
+                self._js("A_nguoiNopBL", self._nguoi_nop(h))
+            elif step == "Đính kèm giấy tờ":      # (không dùng từ v44 – giữ lại) luồng cũ «Đơn đăng ký+GT»
                 from . import parsing as P
                 f = self._b64(P.chon_file(h.files, h.thua)["tiep_nhan"])
                 self._js("A_giayToBL", {"name": s.ten_giay_to_tn, "daKySo": True, "motCua": True, **f}, timeout=300)
@@ -667,10 +785,12 @@ class RealRunner:
                     time.sleep(0.5)
                 r = self._js("A_readSBN", timeout=120)
                 return {"so_bien_nhan": r.get("soBN", "")}
-            elif step == "Mở Xử lý hồ sơ":
+            elif step == "Mở Xử lý hồ sơ":    # Việt Yên: tích «Đã xử lý» tác vụ Tiếp nhận hồ sơ rồi mới Chuyển tiếp
                 self._js("A_openWorkflow")
-            elif step == STEP_MO_LAI_HS:     # chạy lại sau lỗi: tìm theo Số biên nhận → Quy trình xử lý (không tích – như video)
+                self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
+            elif step == STEP_MO_LAI_HS:     # chạy lại sau lỗi: tìm theo Số biên nhận → Quy trình xử lý → tích Tiếp nhận
                 self._tim_ho_so(h, "TiepNhan")
+                self._js("B_ensureTicks", {"codes": ["TiepNhan"]})
             elif step.startswith("Chuyển tiếp"):
                 self._chuyen(s.tk_chuyen_vien, "Chuyên viên")
             elif step.startswith("⚠ Thực thi"):
@@ -696,16 +816,12 @@ class RealRunner:
                 i = int(step.split()[1]) - 1
                 p = h.chu[i]
                 a = self._person(p)
-                if i == 0:          # chủ 1 = Thêm → Hộ gia đình → + Chủ hộ (Tổ dân phố theo thôn)
-                    thon = self._thon(p.get("dia_chi"), h.dia_chi)
-                    if not thon:
-                        raise StepError("W-TOAST-LOI", f"chủ 1 ({a['hoTen']}) không có địa chỉ / thôn")
-                    self._js("B_addHGD", {**a, "loaiChu": "2", "thon": thon})
-                else:               # người đồng sử dụng = Thêm → Cá nhân
-                    a["thon"] = self._thon(p.get("dia_chi"), h.dia_chi)   # Tổ dân phố như chủ 1
-                    r = self._js("B_addCoOwner", a)
-                    if not r.get("skipped"):
-                        self._js("B_saveCoOwner", a)
+                # Việt Yên (từ v44): MỌI chủ, kể cả chủ 1 = Thêm → Cá nhân (Tổ dân phố theo thôn); đã có trong cây
+                # (cùng số giấy tờ) thì JS bỏ qua. Luồng cũ chủ 1 = Hộ gia đình (B_addHGD) không dùng từ v44 – JS giữ lại.
+                a["thon"] = self._thon(p.get("dia_chi"), h.dia_chi)
+                r = self._js("B_addCoOwner", a)
+                if not r.get("skipped"):
+                    self._js("B_saveCoOwner", a)
             elif step.startswith("Thửa "):
                 key = step.split(" ", 1)[1]
                 t = next(x for x in h.thua if f"{x.get('so_to')}.{x.get('so_thua')}" == key)
@@ -737,6 +853,10 @@ class RealRunner:
             elif step.startswith("⚠ Lưu đơn"):
                 self._js("B_finishDK", {"soBN": self._need_sbn(h)}, timeout=150)
             elif step.startswith("Chuyển tiếp"):
+                # Việt Yên: tích «Đã xử lý» cả Nhập đăng ký lẫn Giấy tờ đính kèm rồi mới chuyển Lãnh đạo
+                # (chưa điền tài khoản Lãnh đạo → _chuyen báo W-CHONNGUOI, không tích gì)
+                if (s.tk_lanh_dao or "").strip():
+                    self._js("B_ensureTicks", {"codes": ["NhapDangKy", "GiayToDinhKem"]})
                 self._chuyen(s.tk_lanh_dao, "Lãnh đạo")
             elif step.startswith("⚠ Thực thi"):
                 self._js("W_execute")
@@ -751,7 +871,7 @@ class RealRunner:
             elif step == STEP_DOICHIEU:
                 return self._doi_chieu_nd(h, sbn)
             elif step == "Tìm hồ sơ thụ lý":
-                self._docs_giay_to(h)            # thiếu file → dừng trước khi bấm gì
+                self._check_files(h)             # thiếu file Lưu kho (Đơn + Thông báo) → dừng trước khi bấm gì
                 self._tim_ho_so(h, "CapNhatDuLieuPhapLy")
             elif step.startswith("⚠ Lưu lại Nhập đơn"):
                 self._open_task("B_openTask", "NhapDangKy", timeout=150, soBN=sbn)
@@ -759,7 +879,8 @@ class RealRunner:
                                        "parcels": [{"thua": str(t.get("so_thua") or ""), "to": str(t.get("so_to") or "")}
                                                    for t in h.thua]}, timeout=240)
             elif step == "⚠ Cập nhật dữ liệu pháp lý":
-                self._open_task("HT_openTask", "CapNhatDuLieuPhapLy", tickFirst=True)
+                # Việt Yên (từ v44): mở tác vụ KHÔNG tích «Đã xử lý» trước (trang tự tích khi xong; Chuyển tiếp tích bù)
+                self._open_task("HT_openTask", "CapNhatDuLieuPhapLy")
                 r = self._js("HT_phapLy", {"soBN": sbn}, timeout=260) or {}
                 if r.get("note"):             # trang báo "Không thể cập nhật" → đã Đồng ý, tích, làm tiếp (như tiện ích)
                     return {"note": r["note"], "warn": r["note"], "warn_code": "W-PHAPLY"}
@@ -769,15 +890,13 @@ class RealRunner:
                 r0 = self._open_task("B_openTask", "GiayToDinhKem", tickFirst=True) or {}
                 self._js("B_giayTo", {"docs": docs, "fresh": not r0.get("here")}, timeout=600 + 30 * len(docs))
             elif step == "⚠ Lưu kho hồ sơ quét":
-                import os
-                docs = [{"name": d["name"], "loai": d["loai"], "stem": os.path.splitext(os.path.basename(d["path"]))[0]}
-                        for d in self._docs_giay_to(h)]          # như tiện ích: Đơn + Giấy tờ (nếu có) + từng TB
-                was = (getattr(self, "_qt_was", None) or {}).get("LuuKhoHoSoQuet")   # ô «Đã xử lý» TRƯỚC khi app tích
-                self._open_task("HT_openTask", "LuuKhoHoSoQuet", tickFirst=True)
-                r = self._js("HT_luuKho", {"soBN": sbn, "docs": docs, "wasTicked": was}, timeout=600 + 30 * len(docs))
-                if r.get("noParcel"):
-                    raise StepError("W-TOAST-LOI", "Lưu kho: Thông tin đăng ký chưa có thửa đất")
+                # từ v44: 1 hồ sơ quét = Đơn đăng ký + Thông báo từng thửa (HT_lkOpen / HT_lkFile / HT_lkSave);
+                # luồng cũ HT_luuKho (Đơn + Giấy tờ + Thông báo, tích trước) giữ ở _luu_kho_cu – không gọi
+                return self._luu_kho(h, sbn)
             elif step == "⚠ Kết ISO":           # đã tick sẵn thì precheck() bỏ qua bước này trước khi tới đây
+                if not getattr(s, "tu_ket_iso", True):
+                    # Cài đặt bỏ «Tự Kết ISO» (kể cả khi người dùng mở sẵn cửa sổ Kết ISO): không bấm gì, dừng TB
+                    raise StepError("W-KETISO-TAY", "Cài đặt đang để Kết ISO làm tay – app không bấm Kết ISO", safe=True)
                 self._open_task("HT_openTask", "KetISO")
                 r = self._js("HT_ketISO", timeout=150) or {}
                 if r and not r.get("autoTick"):  # không tự tích thay trang – bước Chuyển tiếp sẽ dừng (M-KETISO)
@@ -785,19 +904,108 @@ class RealRunner:
                     return {"note": note, "warn": note, "warn_code": "W-KETISO-TICK"}
             elif step.startswith("Chuyển tiếp"):
                 t = self._js("HT_ticks") or {}
-                need = [c for c, v in t.items() if c != "KetISO" and not v]
-                if need:                         # như tiện ích: tích nốt ô «Đã xử lý» còn thiếu trước khi chuyển
+                # Việt Yên: tích bù ô «Đã xử lý» còn thiếu của 5 tác vụ (Nhập đăng ký, Giấy tờ đính kèm… app không mở)
+                # TRỪ Kết ISO (trang tự tích khi Kết ISO xong) rồi mới chuyển
+                need = [c for c, v in t.items() if c != "KetISO" and c in C5_CODES and not v]
+                if need:
                     self._js("B_ensureTicks", {"codes": need})
                 if t and "KetISO" in t and not t["KetISO"]:
                     raise StepError("M-KETISO", "Kết ISO: trang chưa tự tích «Đã xử lý» – xem trên VBDLIS; "
                                                 "đã Kết ISO thật thì tích tay rồi chạy lại")
                 self._chuyen(s.tk_chuyen_vien, "Trả kết quả")   # cùng 1 chuyên viên
-            elif step.startswith("⚠ Thực thi"):
+            elif step.startswith("⚠ Thực thi"):    # «⚠ Thực thi → Trả kết quả»
                 self._js("W_execute")
+            elif step == STEP_MO_LAI_TRA:          # hồ sơ về lại «Xử lý công việc» ở bước Trả kết quả
+                self._tim_ho_so(h, "TraHoSo")
+            elif step == STEP_TRA:
+                self._open_task("HT_openTask", "TraHoSo")
+                self._js("HT_traHoSo", {}, timeout=360)    # JS chờ tới 5 phút «Đang xử lý…»
             else:
                 raise StepError("K-CHUAPORT", step)
             return None
         raise StepError("K-CHUAPORT", step)
+
+    def _luu_kho(self, h: HoSo, sbn: str) -> dict:
+        """⚠ Lưu kho hồ sơ quét (từ v44, DESIGN §3–4): mở tác vụ → HT_lkOpen → đẩy từng file (Đơn đăng ký, Thông báo
+        từng thửa) bằng upload_scan_files (CAPTCHA: AI / người dùng giải rồi đẩy tiếp) → HT_lkSave («Cập nhật» 1 lần).
+        Mọi lỗi TRƯỚC khi bấm «Cập nhật» là an toàn (safe=True → không khoá M-LUUKHO; cửa sổ Hồ sơ quét để nguyên
+        khi gặp CAPTCHA → lần thử sau làm tiếp trên cửa sổ đó, không mở lại tác vụ)."""
+        docs = self._check_files(h)
+        names = [d["ten"] for d in docs]
+        was = (getattr(self, "_qt_was", None) or {}).get("LuuKhoHoSoQuet")   # ô «Đã xử lý» lúc precheck (chỉ để JS ghi log)
+        waiter = getattr(self, "_wait_captcha", None)
+        resume = getattr(self, "_lk_resume", None) == h.tb
+        self._lk_resume = None
+
+        def safe(e: StepError) -> StepError:
+            if e.code == "S-CAPTCHA":
+                self._lk_resume = h.tb           # cửa sổ Hồ sơ quét còn mở → lần sau làm tiếp trên đó
+            return e if e.safe else StepError(e.code, e.detail, safe=True)
+
+        try:
+            if not (resume and read_screen(self.detect_screen()).get("win") == "LuuKhoHoSoQuet"):
+                self._open_task("HT_openTask", "LuuKhoHoSoQuet")
+            r = self._js("HT_lkOpen", {"soBN": sbn, "names": names, "wasTicked": was}, timeout=240) or {}
+        except StepError as e:
+            raise safe(e) from e
+        if r.get("noParcel"):
+            raise StepError("W-TOAST-LOI", "Lưu kho: Thông tin đăng ký chưa có thửa đất", safe=True)
+        if r.get("already"):
+            return {"note": "Lưu kho: đã đủ hồ sơ quét từ trước – chỉ tích «Đã xử lý»"}
+        by_path = {d["path"]: d for d in docs}
+
+        def up(f: dict) -> dict:
+            d = by_path.get(f.get("path"))
+            if d is None:                        # không xảy ra: upload_scan_files lặp đúng ordered_scan_files như scan_docs
+                raise StepError("W-THIEUFILE", f"file {f.get('path')} không thuộc danh sách Lưu kho")
+            return self._js("HT_lkFile", {"ten": d["ten"], "moTa": d["moTa"], "loai": d["loai"],
+                                          **self._b64(d["path"])}, timeout=300)
+
+        try:
+            ok = self.upload_scan_files(h, upload_fn=up, wait_captcha=waiter)
+        except StepError as e:
+            raise safe(e) from e
+        if len(ok) < len(docs):                  # người dùng bấm Dừng khi đang chờ CAPTCHA – chưa bấm «Cập nhật»
+            self._lk_resume = h.tb
+            raise StepError("S-CAPTCHA", "Lưu kho: dừng khi chờ CAPTCHA", safe=True)
+        loai_of = {d["ten"]: d["loai"] for d in docs}
+        t_save = max(300, 120 + min(240, 12 * len(names)))   # JS chờ «Cập nhật» tới min(240, max(150, 12·n)) giây
+        while True:
+            try:
+                r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of}, timeout=t_save) or {}
+            except StepError as e:
+                if e.code != "S-CAPTCHA":
+                    raise                        # trước «Cập nhật» JS báo CHUA_LUU: (safe); sau khi bấm → khoá M-LUUKHO
+                self._lk_resume = h.tb           # cửa sổ còn mở → lần thử sau không mở lại tác vụ
+                # JS: «CAPTCHA: sau khi bấm «Cập nhật» …» = đã bấm; CAPTCHA khác (hộp hỏi xác thực đang mở) = chưa bấm
+                sau = not e.safe and "sau khi bấm" in str(e.detail or "")
+                what = "sau khi bấm «Cập nhật»" if sau else "trước khi bấm «Cập nhật»"
+                if waiter is not None and waiter(f"Lưu kho: CAPTCHA {what}"):
+                    continue                     # gọi lại: JS nhận ra đã lưu → late; chưa lưu → kiểm rồi bấm
+                if sau:
+                    raise                        # đã bấm «Cập nhật» mà dừng / không chờ được → engine khoá M-LUUKHO
+                raise StepError("S-CAPTCHA", f"Lưu kho: CAPTCHA {what}", safe=True) from e
+            if r.get("captcha"):                 # CAPTCHA TRƯỚC khi bấm «Cập nhật» (JS chưa bấm)
+                if waiter is not None and waiter("Lưu kho: CAPTCHA trước khi Cập nhật"):
+                    continue
+                self._lk_resume = h.tb
+                raise StepError("S-CAPTCHA", "Lưu kho: CAPTCHA trước khi Cập nhật – chưa bấm «Cập nhật»", safe=True)
+            break
+        self._lk_resume = None
+        n_tb = sum(1 for d in docs if d["kind"] != "DDK")
+        return {"note": f"Lưu kho: {TEN_DON} + {n_tb} Thông báo"
+                        + (" (đã lưu trong lúc chờ CAPTCHA)" if r.get("late") else "")}
+
+    def _luu_kho_cu(self, h: HoSo, sbn: str) -> None:
+        """(không dùng từ v44 – giữ lại) Lưu kho kiểu cũ HT_luuKho: Đơn + Giấy tờ + Thông báo, tích «Đã xử lý» trước."""
+        import os
+        docs = [{"name": d["name"], "loai": d["loai"], "stem": os.path.splitext(os.path.basename(d["path"]))[0]}
+                for d in self._docs_giay_to(h)]          # như tiện ích: Đơn + Giấy tờ (nếu có) + từng TB
+        was = (getattr(self, "_qt_was", None) or {}).get("LuuKhoHoSoQuet")   # ô «Đã xử lý» TRƯỚC khi app tích
+        self._open_task("HT_openTask", "LuuKhoHoSoQuet", tickFirst=True)
+        r = self._js("HT_luuKho", {"soBN": sbn, "docs": docs, "wasTicked": was}, timeout=600 + 30 * len(docs))
+        if r.get("noParcel"):
+            raise StepError("W-TOAST-LOI", "Lưu kho: Thông tin đăng ký chưa có thửa đất")
 
     def screenshot(self, path: str) -> str:
         return path if self.sess.screenshot(path) else ""
@@ -1062,6 +1270,16 @@ class Engine:
         cur = self._base_status(h)
         return cur if DONE_LEVEL.get(cur, 0) > STAGE_LEVEL[stage] else STAGE_STATUS[stage]
 
+    def _sau_thuc_thi(self, h: HoSo) -> bool:
+        """Lần trước đã xác nhận «⚠ Thực thi → Trả kết quả» (mốc 'xacnhan', kể cả đã chuyển vào lịch sử khi Đã kiểm)
+        mà TB chưa ✓ Xong → giai đoạn C chỉ còn mở lại hồ sơ + Trả hồ sơ (như sau_luu của Tiếp nhận).
+        Chỉ xét mốc «⚠ Thực thi …» CUỐI CÙNG (vd. sau đó lại có «⚠ Thực thi → Lãnh đạo» thì không tính)."""
+        fn = getattr(self.store, "mark_names", None)
+        if not callable(fn):
+            return False
+        xs = [x for x in fn(h.tb, "xacnhan") if str(x).startswith("⚠ Thực thi")]
+        return bool(xs) and xs[-1] == STEP_THUCTHI_KQ
+
     def _fail(self, n: int, h: HoSo, code: str, detail: str, status: str, step: str) -> None:
         msg = catalog.describe(code) + (f" ({detail})" if detail else "")
         h.errors.append(f"{code} – {msg.split(' – ', 1)[-1]}")
@@ -1129,7 +1347,7 @@ class Engine:
                 self._emit_tb(h)
             runner.here = {"win": str(here.get("win") or ""),
                            "nd_ticked": "NhapDangKy" in (here.get("ticked") or ()),
-                           "ds": here.get("variant") == "ds"}
+                           "ds": here.get("variant") == "ds", "variant": str(here.get("variant") or "")}
         try:
             runner.begin_tb(h)
         except StepError as e:
@@ -1138,7 +1356,7 @@ class Engine:
         if here:
             try:
                 plans = [(here["stage"], here_plan(h, here["stage"], str(here.get("win") or ""),
-                                                   here.get("ticked") or ()))]
+                                                   here.get("ticked") or (), variant=str(here.get("variant") or "")))]
             except ValueError as e:
                 return self._handle(n, h, StepError("W-MANHINH", str(e)), STEP_HERE, None)
         else:
@@ -1166,10 +1384,19 @@ class Engine:
                 continue
             elif level < idx - 1:
                 prev = STAGE_NAME.get('ABC'[idx - 2], '')
+                if stage == "B" and not h.so_bien_nhan:
+                    # chỉ chọn Nhập đơn mà TB chưa qua Tiếp nhận (chưa có Số biên nhận): không tạo hồ sơ mới
+                    return self._skip(n, h, "W-SBN-THIEU", f"TB {h.tb}: chưa có Số biên nhận – chưa qua {prev}",
+                                      f"bỏ qua – chưa có Số biên nhận (chưa qua {prev}); chỉ chạy Nhập đơn thì app "
+                                      "không tạo hồ sơ mới – chọn cả Tiếp nhận, hoặc ghi Số biên nhận (15 số) vào "
+                                      "Excel và đặt Trạng thái")
                 return self._skip(n, h, "W-THIEUBUOC", f"TB {h.tb}: chưa qua giai đoạn trước {prev}",
                                   f"bỏ qua – chưa qua {prev} (đã làm trên VBDLIS thì đặt Trạng thái ở ô «Hồ sơ đang chọn»)")
             sau_luu = stage == "A" and bool(sbn_app) and h.so_bien_nhan == sbn_app
-            for step, mcode in (steps if steps is not None else plan_steps(h, stage, sau_luu)):
+            sau_tt = stage == "C" and not here and self._sau_thuc_thi(h)
+            if sau_tt:
+                self._log("ℹ", f"L{n} TB {h.tb}: đã Thực thi → Trả kết quả ở lần trước – chỉ còn Trả hồ sơ")
+            for step, mcode in (steps if steps is not None else plan_steps(h, stage, sau_luu, sau_thuc_thi=sau_tt)):
                 self._pause.wait()
                 if self._stop.is_set():
                     self._set(h, status=self._base_status(h), step=f"Dừng trước «{step}»")
@@ -1226,6 +1453,11 @@ class Engine:
                         if mcode and pressed and e.code[:2] != "M-":   # lỗi trước khi bấm → không khoá M
                             e = StepError(mcode, f"{e.code} sau khi bấm «{step}»")
                         act = catalog.action_of(e.code)
+                        if act == "wait_captcha" and self._stop.is_set():
+                            # đã bấm Dừng khi đang chờ CAPTCHA (vd. Lưu kho, chưa bấm «Cập nhật»): dừng luôn, không gọi
+                            # AI giải lại; mốc «đã bấm» đã gỡ (safe) → lượt sau làm lại bước này
+                            self._set(h, status=self._base_status(h), step=f"Dừng khi chờ CAPTCHA ({step})")
+                            return "stopped"
                         if act == "wait_captcha":
                             if not self.wait_for_captcha(n, runner, h, step, e.detail):
                                 return "stopped"
@@ -1240,6 +1472,25 @@ class Engine:
                             self._emit_tb(h)
                             self._log("⚠", f"L{n} TB {h.tb}: {e.code} – {catalog.ACTION_VI[act].lower()}")
                             break
+                        if e.code == "W-KETISO-TAY" and not pressed:
+                            # Cài đặt để Kết ISO làm tay: dừng TB TRƯỚC khi bấm Kết ISO, giữ trạng thái (không lỗi, không
+                            # khoá); Kết ISO tay xong (ô «Đã xử lý» tích) → lượt sau precheck bỏ qua bước này, làm tiếp
+                            return self._skip(n, h, "W-KETISO-TAY",
+                                              f"TB {h.tb}: {catalog.describe('W-KETISO-TAY')}",
+                                              "bỏ qua – Kết ISO làm tay (Cài đặt bỏ «Tự Kết ISO»): Kết ISO trên VBDLIS "
+                                              "rồi chạy lại, app tự bỏ qua bước đã tích")
+                        if e.code == "W-SBN-THIEU" and not pressed:
+                            return self._skip(n, h, "W-SBN-THIEU",
+                                              f"TB {h.tb}: chưa có Số biên nhận – {e.detail or 'chưa qua Tiếp nhận'}",
+                                              "bỏ qua – chưa có Số biên nhận: chạy Tiếp nhận trước hoặc ghi Số biên "
+                                              "nhận (15 số) vào Excel")
+                        if stage == "C" and not here and e.code == "W-KHONGTHAYHS" and step == STEP_MO_LAI_TRA:
+                            # đã Thực thi → Trả kết quả mà không thấy hồ sơ để Trả: có thể đã trả (tay / lần trước) →
+                            # không tính lỗi, người dùng kiểm trên VBDLIS
+                            return self._skip(n, h, "W-KHONGTHAYHS",
+                                              f"TB {h.tb}: không thấy hồ sơ ở «Xử lý công việc» để Trả hồ sơ – có thể "
+                                              "đã trả rồi; kiểm trên VBDLIS, đã trả thì đặt Trạng thái ✓ Xong",
+                                              "bỏ qua – không thấy hồ sơ để Trả hồ sơ (có thể đã trả) – kiểm trên VBDLIS")
                         if stage == "C" and not here and e.code == "W-KHONGTHAYHS":
                             # chưa thấy hồ sơ ở «Xử lý công việc»: thường là Lãnh đạo chưa ký / chưa chuyển về →
                             # giữ ◐, không tính lỗi, lượt sau tự thử lại
