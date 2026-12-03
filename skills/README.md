@@ -4,7 +4,7 @@ Bản chép các skill trong `%USERPROFILE%\.claude\skills\` (đã làm sạch: 
 
 | Skill | Dùng khi |
 |---|---|
-| `ho-so-dat-dai-bac-lung/` | Nghiệp vụ hồ sơ đất đai xã Bắc Lũng: phân vai tài khoản, TB từng thửa, thư mục đẩy lên `TB <số>/DDK.pdf + TBT <tờ>_<thửa>.pdf`, Lưu kho hồ sơ quét |
+| `ho-so-dat-dai-bac-lung/` | Nghiệp vụ hồ sơ đất đai xã Bắc Lũng: phân vai tài khoản; từ 03/12/2026 mỗi hồ sơ một TB gộp mọi thửa, thư mục ký số `<Thôn> <dd.mm>/TB <số>/KH 2959.07498.<tờ>.<thửa>….DDK.pdf + .TBXN.pdf` (đợt trước: `TB <số>/DDK.pdf + TBT <tờ>_<thửa>.pdf`); làm TB, Excel báo cáo nhập liệu, Lưu kho hồ sơ quét |
 | `lap-excel-vbdlis-bac-lung/` | Lập file Excel `DuLieu` (19 cột) + thư mục scan cho app từ Excel tổng / thư mục chia theo chủ. Script ở `scripts/` |
 | `vbdlis-nhap-don-chu-thua/` | Nhập đơn đăng ký (chủ, thửa) trên VBDLIS – tham chiếu mã nguồn ở `references/` |
 
