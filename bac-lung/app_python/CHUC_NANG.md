@@ -469,6 +469,8 @@ Trường hợp rút gọn:
 - **Nút ⚠ không hoàn tác**: app ghi mốc `bam` trước khi bấm và mốc `xacnhan` sau khi trang xác nhận. Nếu lỗi nằm giữa hai mốc → TB thành `⚠ Cần kiểm tra tay`.
 - **Mở khóa TB ⚠**: người dùng kiểm tay VBDLIS, bấm «Đã kiểm» trong menu chuột phải hoặc hộp xác nhận.
 - **CAPTCHA**: app thử AI slider (thư viện `sider-captcha-solver`); nếu không được → đưa cửa sổ Chrome lên, chờ người dùng giải tay.
+  Sau khi người dùng giải CAPTCHA, ứng dụng kiểm tra màn hình đang mở, ghi nhật ký theo TB và đóng hộp chỉ báo thành công. Hộp hỏi và hộp báo lỗi được giữ để người dùng xử lý.
+  Khi Lưu kho đã nhận thông báo thành công của lần bấm «Cập nhật» trước, ứng dụng đối chiếu danh sách giấy tờ. Nếu chưa xác định được kết quả, hồ sơ cần kiểm tra tay để tránh lưu hai lần.
 - **Thử lại K-**: lỗi K-TIMEOUT / K-KHONGTHAY / K-TRANG-LAI / K-CUASO-SAI → thử lại tối đa 2 lần.
 - **Cầu dao W-5TB-LIEN**: 5 TB liên tiếp lỗi → luồng dừng (không tính W-THIEUFILE và W-KHONGTHAYHS).
 - **Phiên hết / Chrome sập** (S-DANGXUAT / K-CRASH): luồng dừng. TB chưa có mốc chờ xác nhận (`pending_marks`) → `Chờ`, trả lại hàng đợi để luồng khác làm; TB đã có mốc `bam` chưa xác nhận → `✗ Lỗi` (kiểm VBDLIS trước khi chạy lại).

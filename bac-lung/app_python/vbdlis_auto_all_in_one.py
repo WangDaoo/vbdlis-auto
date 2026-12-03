@@ -3723,7 +3723,7 @@ _SOURCES['vbdlis_auto.np_lib'] = r"""
 #   Tên giấy tờ → Lưu → «Tải lên» từng dòng → «Cập nhật» một lần); lỗi trước «Cập nhật» → «CHUA_LUU: …», captcha →
 #   «CAPTCHA: …»; HT_luuKho giữ nguyên (không dùng từ v44 – giữ lại)
 
-VERSION = 44
+VERSION = 46
 
 JS = r'''/*
  * Thư viện thao tác trang VBDLIS (bước riêng của Xã Bắc Lũng) – chạy trong MAIN world của trang (để dùng jQuery/Select2 của trang).
@@ -3731,7 +3731,7 @@ JS = r'''/*
  * Không đọc cookie/token, không gọi API nội bộ – chỉ thao tác giao diện như người dùng.
  */
 (() => {
-  const VERSION = 44;
+  const VERSION = 46;
   let DELAY = 2000; // thời gian chờ tải dữ liệu sau xác nhận/chuyển tiếp (ms), Extension gửi sang
   // Lần cuối NGƯỜI DÙNG bấm / gõ trên trang (sự kiện thật, isTrusted) – luồng Việt Yên không bấm nút khi người dùng đang thao tác
   if (!window.__vbdBlUserHook) {
@@ -3854,12 +3854,24 @@ JS = r'''/*
 
   // ---------- jQuery-confirm ----------
   const openJc = () => qa('.jconfirm.jconfirm-open').filter(vis).pop() || null;
+  // ô captcha (VBDLIS: #vbd-ajax-recaptcha – canvas nền, mảnh ghép, thanh kéo «Thử lại» – nằm trong 1 hộp jconfirm):
+  // nhận theo PHẦN TỬ đang hiện, cùng bộ chọn / cách xét «đang hiện» với cdp.CAPTCHA_DETECT_JS (chữ của hộp có thể không
+  // nói gì tới captcha)
+  const CAP_SEL = '#vbd-ajax-recaptcha, [id*="captcha" i], [class*="captcha" i], [data-sitekey], img[src*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i]';
+  const capShown = (e) => {
+    if (!e || !e.isConnected || e.closest('#vbdlis-auto-hud')) return false;
+    const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+    const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  // hộp jconfirm đang chứa ô captcha → app KHÔNG bấm nút nào của hộp đó (AI / người dùng giải)
+  const jcCap = (j) => !!j && qa(CAP_SEL, j).some(capShown);
   function jcInfo(j) {
     return {
       title: norm(q('.jconfirm-title', j) && q('.jconfirm-title', j).textContent),
       text: norm((q('.jconfirm-content', j) || j).textContent).slice(0, 400),
       buttons: qa('.jconfirm-buttons button', j).map((b) => norm(b.textContent)),
       red: /jconfirm-type-red/.test(j.innerHTML) || !!q('.jconfirm-buttons button.btn-red', j),
+      cap: jcCap(j),
     };
   }
   async function jcClick(j, kind = 'ok') {
@@ -3975,9 +3987,30 @@ JS = r'''/*
   // hộp hỏi được tự Đồng ý (AUTO_DIALOGS của tiện ích)
   const AUTO_F = /cap nhat (lai )?dia chi tai san|giay to tuy than da ton tai|lien ket 3 khoi.*tiep tuc/;
   const ASK_W = /\?|co muon|co chac|ban muon|that su muon|hay khong|xac nhan/;
-  const jcBtns = (j) => qa('.jconfirm-buttons button', j).filter((b) => vis(b) && norm(b.textContent) && !/^[×x]$/.test(norm(b.textContent)));
+  // hộp captcha: không có nút nào để app bấm (jcSole / jcYes / lkAck đều bỏ qua)
+  const jcBtns = (j) => (jcCap(j) ? [] : qa('.jconfirm-buttons button', j).filter((b) => vis(b) && norm(b.textContent) && !/^[×x]$/.test(norm(b.textContent))));
   // hộp chỉ có đúng 1 nút Đồng ý / OK / Đóng và không hỏi gì (soleOk của tiện ích)
   const jcSole = (j) => { const bs = jcBtns(j); const i = jcInfo(j); return bs.length === 1 && /^(dong y|ok|dong)$/.test(fold(bs[0].textContent)) && !ASK_W.test(fold(i.title + ' ' + i.text)) ? bs[0] : null; };
+  // hộp «… thành công» app đã đóng (window.__vbdBlOk, giữ 30 hộp cuối): HT_lkSave gọi lại sau captcha nhờ đó biết trang
+  // đã lưu cho lần bấm «Cập nhật» trước → không bấm lần hai
+  const okNote = (i) => {
+    const a = (window.__vbdBlOk = Array.isArray(window.__vbdBlOk) ? window.__vbdBlOk : []);
+    a.push({ t: Date.now(), title: String(i.title || ''), text: String(i.text || '').slice(0, 200) });
+    if (a.length > 30) a.splice(0, a.length - 30);
+  };
+  // hộp chỉ báo «… thành công» (đúng 1 nút Đồng ý / OK / Đóng, không hỏi, không báo lỗi, không có captcha) còn mở
+  // → bấm cho đóng, ghi lại; trả về chữ của hộp (null: không phải hộp đó, không bấm gì)
+  async function jcOkClose(j, log) {
+    if (!j) return null;
+    const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
+    const one = jcSole(j);
+    if (!one || i.cap || !/thanh cong/.test(f) || ERR_W.test(f) || isErrorNotice(i)) return null;
+    okNote(i);
+    click(one);
+    await waitFor(() => !j.isConnected || !j.classList.contains('jconfirm-open') || !vis(j), 8000, 100, '').catch(() => null);
+    if (log) log.push(`Đóng hộp «${i.title ? i.title + ': ' : ''}${i.text.slice(0, 120)}» còn mở`);
+    return { title: i.title, text: i.text.slice(0, 200) };
+  }
   // trang báo tập tin chưa ký số (KY_SO của tiện ích 1.22.3)
   const KY_SO = /chua duoc ky so|ky so tap tin/;
   // so tên dòng / tên giấy tờ (không dấu, bỏ dấu * cuối)
@@ -4509,6 +4542,24 @@ JS = r'''/*
       if (Date.now() - t0 > ms) throw new Error('Hết thời gian chờ: cửa sổ Lưu kho hồ sơ quét chưa tải xong danh sách hồ sơ quét – chờ trang tải xong rồi chạy lại');
       await sleep(500);
     }
+  }
+  // trang đang ở đâu (chỉ đọc) – để app ghi nhật ký sau khi giải captcha rồi làm tiếp đúng bước
+  function pageWhere() {
+    const out = {}; const say = [];
+    const j = openJc();
+    if (j) { const i = jcInfo(j); out.dlg = { title: i.title, text: i.text.slice(0, 160), cap: i.cap }; say.push(`hộp «${i.title ? i.title + ': ' : ''}${i.text.slice(0, 80)}»`); }
+    if (lkTtWin()) { out.ttWin = true; say.push('cửa sổ Thông tin hồ sơ quét'); }
+    if (lkHsqWin()) {
+      let rs = []; try { rs = lkRows() || []; } catch (e) { rs = []; }
+      out.hsqWin = { rows: rs.length, uploaded: rs.filter((r) => r.uploaded).length };
+      say.push(`cửa sổ Hồ sơ quét (${rs.length} dòng, ${out.hsqWin.uploaded} đã tải tập tin)`);
+    }
+    const m = lkWin();
+    if (m && vis(m)) { out.lkWin = { recs: lkRecs(m).length }; say.push(`cửa sổ Lưu kho (${out.lkWin.recs} hồ sơ quét đã lưu)`); }
+    if (vis(q(QT))) { out.qt = true; say.push('Quy trình xử lý'); }
+    out.path = location.pathname;
+    out.text = say.length ? say.join(' › ') : `trang ${location.pathname}`;
+    return out;
   }
   // «Thêm tập tin» → cửa sổ Thông tin hồ sơ quét: Loại hồ sơ quét / Mô tả / Tên giấy tờ → «Lưu» → chờ dòng «ten» hiện trong bảng
   async function lkAddRow(a, ten, log) {
@@ -6080,6 +6131,7 @@ JS = r'''/*
         const plus = await waitFor(() => qa('#btnAddHoSoQuet', m).find(vis) || qa('#btnAddHoSoQuet').find(vis) || null, 60000, 300, '')
           .catch(() => { throw new Error(`Không thấy nút «+» của khung Thông tin hồ sơ quét sau 60 giây (${donList()}${q('#btnAddHoSoQuet') ? '; nút có mà đang ẩn' : ''}) – chờ trang tải xong rồi chạy lại`); });
         lkNoDlg('«+»');
+        window.__vbdBlLkSaveAt = 0; window.__vbdBlLkPre = null;   // cửa sổ Hồ sơ quét mới: chưa bấm «Cập nhật» lần nào
         click(plus);
         const r = await waitFor(() => {
           const al = takeAlert(); if (al) return { al };
@@ -6139,14 +6191,34 @@ JS = r'''/*
           await sleep(500);
           return { saved: true, count: names.length, ...(late ? { late: true } : {}), ...extra, ticks: await ensureTicks(['LuuKhoHoSoQuet'], log) };
         };
+        // lần bấm «Cập nhật» trước (lúc có captcha) đã được trang báo «… thành công» (hộp đã đóng – window.__vbdBlOk;
+        // không tính hộp / thông báo của chính captcha «Xác thực thành công», cũng không tính «Tải tập tin / Tải lên thành công»)
+        const okAfterSave = () => { const at = Number(window.__vbdBlLkSaveAt) || 0; return at > 0 && (window.__vbdBlOk || []).some((x) => x.t >= at && !/xac thuc|captcha|nguoi may|tai (tap tin|len)|upload/.test(fold(x.title + ' ' + x.text))); };
         // cửa sổ Hồ sơ quét đã đóng: lần gọi trước (hoặc người dùng) đã «Cập nhật» → kiểm Lưu kho
         if (!lkHsqWin()) {
           hard = true;
           if (!m || !vis(m)) throw new Error('Không thấy cửa sổ Hồ sơ quét lẫn cửa sổ Lưu kho – app không biết hồ sơ quét đã lưu chưa; kiểm tay trên VBDLIS rồi tích «Đã xử lý»');
           await lkSettled(m, 15000);
+          if (!lkRecs(m).length && a.again && okAfterSave()) await waitFor(() => lkRecs(m).length > 0, 20000, 500, '').catch(() => null);
           if (listHasAll()) { log.push(`Cửa sổ Hồ sơ quét đã đóng, Lưu kho đã có đủ ${names.length} giấy tờ – coi là đã lưu, không bấm lại`); return await done(true); }
+          if (!lkRecs(m).length && okAfterSave()) throw new Error('Trang đã báo thành công cho lần bấm «Cập nhật» trước, cửa sổ Hồ sơ quét đã đóng mà Lưu kho chưa hiện hồ sơ quét – app không bấm lại; kiểm tay trên VBDLIS rồi tích «Đã xử lý»');
           if (!lkRecs(m).length) { hard = false; throw new Error('Cửa sổ Hồ sơ quét đã đóng mà chưa lưu (Lưu kho chưa có hồ sơ quét) – chạy lại TB này'); }
           throw new Error(`Cửa sổ Hồ sơ quét đã đóng, Lưu kho có ${lkRecs(m).length} hồ sơ quét nhưng không nhận ra đủ giấy tờ – kiểm tay trên VBDLIS rồi tích «Đã xử lý»`);
+        }
+        // gọi lại sau captcha (a.again): lần bấm «Cập nhật» trước (lúc có captcha) mà sau đó trang báo «… thành công» → trang
+        // đã lưu: KHÔNG bấm lại; đóng cửa sổ Hồ sơ quét, chờ Lưu kho hiện hồ sơ quét
+        if (a.again && m && vis(m)) {
+          await lkSettled(m, 15000).catch(() => null);
+          if (okAfterSave() && !lkRecs(m).length) {
+            hard = true;
+            if (lkHsqWin()) { await closeWin(lkHsqWin(), 'cửa sổ Hồ sơ quét'); log.push('Sau captcha trang đã báo thành công cho lần bấm «Cập nhật» trước – đóng cửa sổ Hồ sơ quét, không bấm lại'); }
+            await waitIdle(m, 'tải lại Lưu kho').catch(() => null);
+            await lkSettled(m, 20000).catch(() => null);
+            const got = await waitFor(() => lkRecs(m).length > 0, 20000, 500, '').then(() => true, () => false);
+            if (!got) throw new Error('Sau captcha trang đã báo thành công cho lần bấm «Cập nhật» trước mà Lưu kho chưa hiện hồ sơ quét – app không bấm lại; kiểm tay trên VBDLIS rồi tích «Đã xử lý»');
+            if (listHasAll()) { log.push(`Lưu kho đã có đủ ${names.length} giấy tờ – coi là đã lưu (lần bấm trước), không bấm lại`); return await done(true); }
+            throw new Error(`Sau captcha Lưu kho có ${lkRecs(m).length} hồ sơ quét nhưng không nhận ra đủ giấy tờ – app không bấm lại; kiểm tay trên VBDLIS rồi tích «Đã xử lý»`);
+          }
         }
         // cửa sổ Hồ sơ quét còn mở mà Lưu kho đã có hồ sơ quét (HT_lkOpen chỉ bấm «+» khi Lưu kho chưa có) → lần gọi trước
         // đã «Cập nhật» xong mà trang chưa đóng cửa sổ → không bấm lại
@@ -6188,8 +6260,9 @@ JS = r'''/*
         const lim = Math.min(240000, Math.max(150000, 12000 * names.length));
         const notices = [];
         const seen = new Set(toastEls());
-        click(cap);
-        clicked = true;
+        window.__vbdBlLkPre = new Set(seen);     // thông báo nổi đã có TRƯỚC khi bấm: CAP_after không tính là «đã lưu»
+        window.__vbdBlLkSaveAt = Date.now();
+        click(cap); clicked = true;
         log.push(`Bấm «Cập nhật» – ${names.length} giấy tờ: ${names.join(', ')}`);
         const t0 = Date.now(); let okAt = 0, goneAt = 0;
         for (;;) {
@@ -6202,7 +6275,7 @@ JS = r'''/*
             if (CAP_TXT.test(f)) throw new Error(`CAPTCHA: sau khi bấm «Cập nhật» trang hỏi "${i.title} – ${i.text}" – bạn xác nhận rồi bấm Tiếp tục (app sẽ kiểm / bấm lại)`);
             if (KY_SO.test(f)) throw new Error('Trang báo tập tin chưa được ký số khi Cập nhật hồ sơ quét – xem trên VBDLIS (app không bấm lại)');
             const one = jcSole(j);
-            if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); okAt = okAt || Date.now(); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
+            if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { okNote(i); click(one); okAt = okAt || Date.now(); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
             if (isErrorNotice(i) || ERR_W.test(f)) throw new Error(`Cập nhật hồ sơ quét: hệ thống báo "${i.title} – ${i.text}"${errHint(i)} – xem trên VBDLIS (app không bấm lại)`);
             throw new Error(`Cập nhật hồ sơ quét: trang hiện hộp lạ "${i.title} – ${i.text}" – app không bấm, xem trên VBDLIS`);
           }
@@ -6210,7 +6283,7 @@ JS = r'''/*
           for (const x of newToasts(seen)) {
             notices.push(x);
             if (toastBad(x)) throw new Error(`Cập nhật hồ sơ quét: trang báo "${x.text}" – xem trên VBDLIS (app không bấm lại)`);
-            if (toastOk(x) && /cap nhat thanh cong/.test(fold(x.text))) okAt = okAt || Date.now();
+            if (toastOk(x) && /cap nhat thanh cong/.test(fold(x.text))) { okNote(x); okAt = okAt || Date.now(); }
           }
           const open = !!lkHsqWin();
           if (!open && (okAt || lkRecs(m).length > recs0)) break;
@@ -6464,18 +6537,57 @@ JS = r'''/*
     },
 
     async notices() { return collectNotices(); },
+
+    // Sau khi người dùng giải captcha: chờ captcha tắt hẳn (tới a.capMs, mặc định 15 giây) → chờ trang yên
+    // (không bận, không hộp, 1,5 giây liền; tối đa a.maxMs, mặc định 20 giây). Hộp chỉ báo «… thành công» (vd. trang tự
+    // lưu / tải lên sau captcha) → bấm đóng, ghi lại; hộp khác (hỏi / báo lỗi) → để nguyên, KHÔNG bấm (bước sau tự báo).
+    // Không bấm nút nào khác. Trả về trang đang ở đâu để app ghi nhật ký rồi chạy tiếp đúng bước.
+    async CAP_after(a, log) {
+      const pending = () => capVis() || jcCap(openJc());
+      const closed = [];
+      const capMs = Math.max(0, Number(a.capMs) || 15000), maxMs = Math.max(2000, Number(a.maxMs) || 20000), quiet = 1500;
+      const t0 = Date.now();
+      while (pending() && Date.now() - t0 < capMs) await sleep(300);
+      if (pending()) return { captcha: true, closed, here: pageWhere() };
+      const seenT = new Set(); let dlg = null;
+      // thông báo nổi còn sót từ TRƯỚC lần bấm «Cập nhật» (vd. «Tải tập tin thành công» chưa tắt) → không ghi là «đã lưu»
+      const pre = window.__vbdBlLkPre instanceof Set ? window.__vbdBlLkPre : null;
+      const t1 = Date.now(); let calm = Date.now();
+      while (Date.now() - t1 < maxMs) {
+        if (pending()) return { captcha: true, closed, here: pageWhere() };
+        for (const t of toastEls()) {
+          if (seenT.has(t)) continue;
+          seenT.add(t);
+          const x = toastInfo(t);
+          if (toastOk(x) && /thanh cong/.test(fold(x.text)) && !(pre && pre.has(t))) { okNote(x); log.push('Trang báo: ' + x.text.slice(0, 120)); }
+        }
+        const j = openJc();
+        if (j) {
+          const c = await jcOkClose(j, log);
+          if (c) { closed.push(c); calm = Date.now(); continue; }
+          const i = jcInfo(j); dlg = { title: i.title, text: i.text.slice(0, 200) };
+          break;
+        }
+        if (busy(document)) calm = Date.now();
+        else if (Date.now() - calm >= quiet) break;
+        await sleep(250);
+      }
+      return { captcha: false, closed, dlg, here: pageWhere() };
+    },
   };
 
   window.__vbdBl = {
     version: VERSION,
     async run(step, args) {
       const log = [];
-      const NODUP = step === 'SCR_detect';     // đọc màn hình: tuyệt đối không bấm (kể cả hộp «đã được sử dụng»)
+      // đọc màn hình / sau captcha: tuyệt đối không bấm hộp «đã được sử dụng» (bước chạy lại sau đó tự bắt)
+      const NODUP = step === 'SCR_detect' || step === 'CAP_after';
+      // chỉ đọc, hoặc CAP_after (tự lo hộp / captcha): không chờ người dùng, không xét hộp / captcha mở sẵn
+      const READONLY = new Set(['ping', 'whoAmI', 'SCR_detect', 'HT_ticks', 'notices', 'LD_list', 'L_rows', 'B_treeState', 'B_checkChu', 'B_checkTree', 'A_checkThua', 'CAP_after']);
       if (args && args.__delay != null) DELAY = Number(args.__delay) || 0;
       takeAlert(); hookAlert(true);
       try {
         if (!STEPS[step]) throw new Error('Bước không tồn tại: ' + step);
-        const READONLY = new Set(['ping', 'whoAmI', 'SCR_detect', 'HT_ticks', 'notices', 'LD_list', 'L_rows', 'B_treeState', 'B_checkChu', 'B_checkTree', 'A_checkThua']);
         if (!NODUP) { const d = await dupSoBN(0); if (d) throw new Error(d); }
         if (!READONLY.has(step)) {
           // người dùng vừa bấm / gõ trên trang → chờ họ ngừng 3 giây (tối đa 2 phút) rồi mới làm
@@ -6827,6 +6939,9 @@ class DemoRunner:
     def show_for_captcha(self) -> None:
         pass
 
+    def after_captcha(self) -> dict | None:
+        return None
+
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
         time.sleep(random.uniform(0.15, 0.5) * self.s.demo_toc_do)
         f = self.fault
@@ -6898,6 +7013,15 @@ class RealRunner:
             return bool(fn())
         except Exception:
             return False
+
+    def after_captcha(self) -> dict | None:
+        """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
+        «… thành công» còn mở (vd. trang tự tải / lưu xong sau captcha) và cho biết trang đang ở đâu → engine ghi
+        nhật ký rồi làm tiếp đúng bước đang dở. Không bấm nút nào khác; hộp hỏi / báo lỗi để nguyên cho bước sau."""
+        sess = getattr(self, "sess", None)
+        if sess is None or getattr(sess, "driver", None) is None:
+            return None
+        return self._js("CAP_after", {}, timeout=90)
 
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
         """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
@@ -7534,9 +7658,12 @@ class RealRunner:
         # sau = 1 lần gọi HT_lkSave TRƯỚC đã bấm «Cập nhật» (báo «CAPTCHA: sau khi bấm …»). JS chỉ biết lần gọi của nó:
         # gọi lại mà gặp hộp hỏi / ô CAPTCHA / lỗi «CHUA_LUU:» thì với bước này vẫn là SAU khi bấm → dừng = khoá M-LUUKHO
         sau = False
+        # again = gọi lại sau khi chờ CAPTCHA: JS kiểm trang đã báo «… thành công» cho lần bấm «Cập nhật» trước chưa
+        # (window.__vbdBlOk) → đã lưu thì đóng cửa sổ Hồ sơ quét, chờ Lưu kho hiện hồ sơ quét, KHÔNG bấm lại
+        again = resume
         while True:
             try:
-                r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of}, timeout=t_save) or {}
+                r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of, "again": again}, timeout=t_save) or {}
             except StepError as e:
                 if e.code != "S-CAPTCHA":
                     if sau and e.safe:           # «CHUA_LUU:» đúng cho riêng lần gọi này – lần trước đã bấm «Cập nhật»
@@ -7547,6 +7674,7 @@ class RealRunner:
                 sau = sau or (not e.safe and "sau khi bấm" in str(e.detail or ""))
                 what = "sau khi bấm «Cập nhật»" if sau else "trước khi bấm «Cập nhật»"
                 if waiter is not None and waiter(f"Lưu kho: CAPTCHA {what}"):
+                    again = True
                     continue                     # gọi lại: JS nhận ra đã lưu → late; chưa lưu → kiểm rồi bấm
                 if sau:                          # đã bấm «Cập nhật» mà dừng / không chờ được → engine khoá M-LUUKHO
                     raise StepError(e.code, e.detail) from e
@@ -7555,6 +7683,7 @@ class RealRunner:
                 self._lk_resume = h.tb
                 if waiter is not None and waiter("Lưu kho: CAPTCHA " + ("sau khi bấm «Cập nhật»" if sau
                                                                        else "trước khi Cập nhật")):
+                    again = True
                     continue
                 if sau:
                     raise StepError("S-CAPTCHA", "Lưu kho: CAPTCHA – lần gọi trước đã bấm «Cập nhật», dừng khi chờ")
@@ -7798,7 +7927,41 @@ class Engine:
             return False
         self._log("✓", f"L{n} TB {h.tb}: Đã qua CAPTCHA – tiếp tục {ctx}".strip())
         self._w(n, "chạy", f"TB {h.tb}", h.tb)
+        self._after_captcha(n, runner, h, ctx)
         return True
+
+    def _after_captcha(self, n: int, runner, h: HoSo, ctx: str = "") -> dict | None:
+        """Sau khi qua CAPTCHA: hỏi trang đang ở bước nào (runner.after_captcha → JS CAP_after), đóng hộp chỉ báo
+        «… thành công» còn mở, ghi nhật ký. Bước đang dở được chạy tiếp / gọi lại bởi nơi gọi (bước nào cũng tự kiểm
+        trang trước khi làm, Lưu kho kiểm «đã lưu chưa» → không bấm «Cập nhật» lần hai). Lỗi ở đây không chặn luồng."""
+        fn = getattr(runner, "after_captcha", None)
+        if not callable(fn):
+            return None
+        who = f"L{n} TB {h.tb}"
+        self._set(h, step="Kiểm trang sau CAPTCHA")
+        try:
+            r = fn()
+        except Exception as e:
+            why = e.detail if isinstance(e, StepError) else type(e).__name__
+            self._log("⚠", f"{who}: không kiểm được trang sau CAPTCHA ({why}) – vẫn làm tiếp {ctx}".rstrip())
+            r = None
+        if not isinstance(r, dict):
+            self._set(h, step=f"Làm tiếp sau CAPTCHA{(' – ' + ctx) if ctx else ''}")
+            return None
+        for c in r.get("closed") or []:
+            t = " – ".join(x for x in (str(c.get("title") or "").strip(), str(c.get("text") or "").strip()) if x)
+            self._log("ℹ", f"{who}: sau CAPTCHA đóng hộp «{t[:160]}»")
+        here = str((r.get("here") or {}).get("text") or "").strip()
+        if here:
+            self._log("ℹ", f"{who}: sau CAPTCHA trang đang ở: {here[:300]}")
+        if r.get("captcha"):
+            self._log("⚠", f"{who}: CAPTCHA vẫn còn hiện sau khi chờ – làm tiếp, bước sau gặp lại sẽ chờ bạn giải")
+        dlg = r.get("dlg") or {}
+        if dlg:
+            t = " – ".join(x for x in (str(dlg.get("title") or "").strip(), str(dlg.get("text") or "").strip()) if x)
+            self._log("⚠", f"{who}: trang đang hiện hộp «{t[:160]}» – app không bấm, bước tiếp theo sẽ xét")
+        self._set(h, step=f"Làm tiếp sau CAPTCHA{(' – ' + ctx) if ctx else ''}")
+        return r
 
     # ---- bên trong luồng
     def _emit_tb(self, h: HoSo) -> None:

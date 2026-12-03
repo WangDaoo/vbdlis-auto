@@ -25,9 +25,9 @@ def _body(js, name):
 class TestNpLibLuuKho(unittest.TestCase):
     js = np_lib.JS
 
-    def test_version_44(self):
-        self.assertEqual(np_lib.VERSION, 44)
-        self.assertIn("const VERSION = 44;", self.js)
+    def test_version_46(self):
+        self.assertEqual(np_lib.VERSION, 46)
+        self.assertIn("const VERSION = 46;", self.js)
         self.assertEqual(self.js.count("const VERSION = "), 1)
 
     def test_ba_buoc_moi_co_va_buoc_cu_giu_lai(self):
@@ -90,6 +90,66 @@ class TestNpLibLuuKho(unittest.TestCase):
     def test_run_hop_mo_san(self):
         self.assertIn("throw lkPreDlg(step, i, new Error(", self.js)
         self.assertEqual(self.js.count("if (!NODUP) { const d = await dupSoBN("), 2)
+
+    # ---- v45: sau khi giải captcha tự kiểm trang đang ở đâu rồi làm tiếp
+    def test_cap_after_chi_dong_hop_thanh_cong(self):
+        b = _body(self.js, "CAP_after")
+        self.assertIn("await jcOkClose(j, log)", b)
+        self.assertIn("here: pageWhere()", b)
+        self.assertNotIn("click(", b)                                         # không tự bấm gì ngoài jcOkClose
+        i = self.js.index("async function jcOkClose(")
+        f = self.js[i:i + 700]
+        self.assertIn("i.cap", f)                                              # không bao giờ đóng hộp captcha
+        self.assertIn("/thanh cong/.test(f)", f)
+        self.assertIn("ERR_W.test(f)", f)
+        self.assertIn("okNote(i)", f)
+
+    def test_lk_save_goi_lai_khong_bam_lan_hai(self):
+        b = _body(self.js, "HT_lkSave")
+        k = b.index("click(cap);")
+        self.assertIn("window.__vbdBlLkSaveAt = Date.now();", b[k - 80:k])
+        self.assertIn("if (a.again && m && vis(m)) {", b[:k])
+        self.assertIn("okAfterSave()", b[:k])
+        self.assertIn("xac thuc|captcha", b[:k])                                # «Xác thực thành công» không tính
+        self.assertIn("window.__vbdBlLkSaveAt = 0;", _body(self.js, "HT_lkOpen"))
+
+    def test_thong_bao_truoc_khi_bam_khong_tinh_la_da_luu(self):
+        # thông báo nổi còn sót từ trước lần bấm «Cập nhật» (vd. «Tải tập tin thành công») không phải bằng chứng đã lưu
+        b = _body(self.js, "HT_lkSave")
+        k = b.index("click(cap);")
+        self.assertIn("window.__vbdBlLkPre = new Set(seen);", b[k - 300:k])
+        self.assertIn("window.__vbdBlLkPre = null;", _body(self.js, "HT_lkOpen"))
+        self.assertIn("!(pre && pre.has(t))", _body(self.js, "CAP_after"))
+
+    @unittest.skipUnless(shutil.which("node"), "máy không có node")
+    def test_ok_after_save_chi_tinh_bao_cap_nhat_sau_khi_bam(self):
+        # chạy đúng dòng okAfterSave của HT_lkSave trên node, window giả
+        fns = {n: re.search(rf"^  const {n} = .*;$", self.js, re.M).group(0).strip() for n in ("norm", "fold")}
+        ok = re.search(r"const okAfterSave = .*;", _body(self.js, "HT_lkSave")).group(0)
+        prog = "\n".join([
+            "const window = {};", fns["norm"], fns["fold"], ok, "const out = [];",
+            "window.__vbdBlLkSaveAt = 1000;",
+            "window.__vbdBlOk = [{t: 1500, title: 'Thông báo', text: 'Tải tập tin thành công'},"
+            " {t: 1600, title: 'Xác thực', text: 'Xác thực thành công'},"
+            " {t: 900, title: '', text: 'Cập nhật thành công'}];",
+            "out.push(okAfterSave());",                       # tải tập tin / captcha / trước khi bấm → chưa lưu
+            "window.__vbdBlOk.push({t: 1700, title: 'Thông báo', text: 'Cập nhật thành công'});",
+            "out.push(okAfterSave());",                       # «Cập nhật thành công» sau khi bấm → đã lưu
+            "window.__vbdBlLkSaveAt = 0;",
+            "out.push(okAfterSave());",                       # cửa sổ mới, chưa bấm lần nào
+            "console.log(JSON.stringify(out));",
+        ])
+        d = tempfile.mkdtemp(prefix="vbdlis_np_ok_")
+        p = os.path.join(d, "ok.js")
+        try:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(prog)
+            r = subprocess.run([shutil.which("node"), p], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "[false,true,false]")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     @unittest.skipUnless(shutil.which("node"), "máy không có node")
     def test_node_check(self):

@@ -315,6 +315,9 @@ class DemoRunner:
     def show_for_captcha(self) -> None:
         pass
 
+    def after_captcha(self) -> dict | None:
+        return None
+
     def do(self, h: HoSo, stage: str, step: str, attempt: int) -> dict | None:
         time.sleep(random.uniform(0.15, 0.5) * self.s.demo_toc_do)
         f = self.fault
@@ -386,6 +389,15 @@ class RealRunner:
             return bool(fn())
         except Exception:
             return False
+
+    def after_captcha(self) -> dict | None:
+        """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
+        «… thành công» còn mở (vd. trang tự tải / lưu xong sau captcha) và cho biết trang đang ở đâu → engine ghi
+        nhật ký rồi làm tiếp đúng bước đang dở. Không bấm nút nào khác; hộp hỏi / báo lỗi để nguyên cho bước sau."""
+        sess = getattr(self, "sess", None)
+        if sess is None or getattr(sess, "driver", None) is None:
+            return None
+        return self._js("CAP_after", {}, timeout=90)
 
     def upload_scan_files(self, h: HoSo, upload_fn, wait_captcha=None) -> list[str]:
         """Đẩy lần lượt từng file theo ordered_scan_files (Đơn đăng ký, Giấy tờ, Thông báo từng thửa, TBXN).
@@ -1022,9 +1034,12 @@ class RealRunner:
         # sau = 1 lần gọi HT_lkSave TRƯỚC đã bấm «Cập nhật» (báo «CAPTCHA: sau khi bấm …»). JS chỉ biết lần gọi của nó:
         # gọi lại mà gặp hộp hỏi / ô CAPTCHA / lỗi «CHUA_LUU:» thì với bước này vẫn là SAU khi bấm → dừng = khoá M-LUUKHO
         sau = False
+        # again = gọi lại sau khi chờ CAPTCHA: JS kiểm trang đã báo «… thành công» cho lần bấm «Cập nhật» trước chưa
+        # (window.__vbdBlOk) → đã lưu thì đóng cửa sổ Hồ sơ quét, chờ Lưu kho hiện hồ sơ quét, KHÔNG bấm lại
+        again = resume
         while True:
             try:
-                r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of}, timeout=t_save) or {}
+                r = self._js("HT_lkSave", {"names": names, "loaiOf": loai_of, "again": again}, timeout=t_save) or {}
             except StepError as e:
                 if e.code != "S-CAPTCHA":
                     if sau and e.safe:           # «CHUA_LUU:» đúng cho riêng lần gọi này – lần trước đã bấm «Cập nhật»
@@ -1035,6 +1050,7 @@ class RealRunner:
                 sau = sau or (not e.safe and "sau khi bấm" in str(e.detail or ""))
                 what = "sau khi bấm «Cập nhật»" if sau else "trước khi bấm «Cập nhật»"
                 if waiter is not None and waiter(f"Lưu kho: CAPTCHA {what}"):
+                    again = True
                     continue                     # gọi lại: JS nhận ra đã lưu → late; chưa lưu → kiểm rồi bấm
                 if sau:                          # đã bấm «Cập nhật» mà dừng / không chờ được → engine khoá M-LUUKHO
                     raise StepError(e.code, e.detail) from e
@@ -1043,6 +1059,7 @@ class RealRunner:
                 self._lk_resume = h.tb
                 if waiter is not None and waiter("Lưu kho: CAPTCHA " + ("sau khi bấm «Cập nhật»" if sau
                                                                        else "trước khi Cập nhật")):
+                    again = True
                     continue
                 if sau:
                     raise StepError("S-CAPTCHA", "Lưu kho: CAPTCHA – lần gọi trước đã bấm «Cập nhật», dừng khi chờ")
@@ -1286,7 +1303,41 @@ class Engine:
             return False
         self._log("✓", f"L{n} TB {h.tb}: Đã qua CAPTCHA – tiếp tục {ctx}".strip())
         self._w(n, "chạy", f"TB {h.tb}", h.tb)
+        self._after_captcha(n, runner, h, ctx)
         return True
+
+    def _after_captcha(self, n: int, runner, h: HoSo, ctx: str = "") -> dict | None:
+        """Sau khi qua CAPTCHA: hỏi trang đang ở bước nào (runner.after_captcha → JS CAP_after), đóng hộp chỉ báo
+        «… thành công» còn mở, ghi nhật ký. Bước đang dở được chạy tiếp / gọi lại bởi nơi gọi (bước nào cũng tự kiểm
+        trang trước khi làm, Lưu kho kiểm «đã lưu chưa» → không bấm «Cập nhật» lần hai). Lỗi ở đây không chặn luồng."""
+        fn = getattr(runner, "after_captcha", None)
+        if not callable(fn):
+            return None
+        who = f"L{n} TB {h.tb}"
+        self._set(h, step="Kiểm trang sau CAPTCHA")
+        try:
+            r = fn()
+        except Exception as e:
+            why = e.detail if isinstance(e, StepError) else type(e).__name__
+            self._log("⚠", f"{who}: không kiểm được trang sau CAPTCHA ({why}) – vẫn làm tiếp {ctx}".rstrip())
+            r = None
+        if not isinstance(r, dict):
+            self._set(h, step=f"Làm tiếp sau CAPTCHA{(' – ' + ctx) if ctx else ''}")
+            return None
+        for c in r.get("closed") or []:
+            t = " – ".join(x for x in (str(c.get("title") or "").strip(), str(c.get("text") or "").strip()) if x)
+            self._log("ℹ", f"{who}: sau CAPTCHA đóng hộp «{t[:160]}»")
+        here = str((r.get("here") or {}).get("text") or "").strip()
+        if here:
+            self._log("ℹ", f"{who}: sau CAPTCHA trang đang ở: {here[:300]}")
+        if r.get("captcha"):
+            self._log("⚠", f"{who}: CAPTCHA vẫn còn hiện sau khi chờ – làm tiếp, bước sau gặp lại sẽ chờ bạn giải")
+        dlg = r.get("dlg") or {}
+        if dlg:
+            t = " – ".join(x for x in (str(dlg.get("title") or "").strip(), str(dlg.get("text") or "").strip()) if x)
+            self._log("⚠", f"{who}: trang đang hiện hộp «{t[:160]}» – app không bấm, bước tiếp theo sẽ xét")
+        self._set(h, step=f"Làm tiếp sau CAPTCHA{(' – ' + ctx) if ctx else ''}")
+        return r
 
     # ---- bên trong luồng
     def _emit_tb(self, h: HoSo) -> None:

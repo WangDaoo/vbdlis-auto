@@ -504,7 +504,8 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual(d.args("HT_lkOpen"), [{"soBN": SBN, "names": names, "wasTicked": None}])
         self.assertEqual(d.args("HT_lkSave"), [{"names": names, "loaiOf": {"Đơn đăng ký": s.loai_hsq_don,
                                                                             "TBT 18_35": s.loai_hsq_thong_bao,
-                                                                            "TBT 18_82": s.loai_hsq_thong_bao}}])
+                                                                            "TBT 18_82": s.loai_hsq_thong_bao},
+                                               "again": False}])
         self.assertEqual([a["fileName"] for a in d.args("HT_lkFile")],
                          ["DDK_signed.pdf", "TBT 18_35_signed.pdf", "TBT 18_82_signed.pdf"])
         self.assertEqual([a["moTa"] for a in d.args("HT_lkFile")], names)
@@ -588,6 +589,8 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual(r.sess.driver.steps().count("HT_lkSave"), 2)
         self.assertEqual(waits, ["Lưu kho: CAPTCHA trước khi Cập nhật"])
         self.assertEqual(out["note"], "Lưu kho: Đơn đăng ký + 2 Thông báo")
+        # gọi lại sau captcha: again=True → JS kiểm trang đã báo «… thành công» chưa trước khi bấm
+        self.assertEqual([a["again"] for a in r.sess.driver.args("HT_lkSave")], [False, True])
 
     def test_captcha_truoc_khi_cap_nhat_khong_cho(self):
         r = self.runner(HT_lkSave={"captcha": True})
@@ -604,6 +607,7 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual(waits, ["Lưu kho: CAPTCHA sau khi bấm «Cập nhật»"])
         self.assertTrue(out["note"].endswith("(đã lưu trong lúc chờ CAPTCHA)"), out)
         self.assertIsNone(r._lk_resume)
+        self.assertEqual([a["again"] for a in r.sess.driver.args("HT_lkSave")], [False, True])
 
     def test_captcha_sau_khi_bam_khong_cho_la_chua_an_toan(self):
         r = self.runner(HT_lkSave=CAP_SAU)
@@ -653,6 +657,7 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual(r.sess.driver.steps(),
                          ["SCR_detect", "HT_lkOpen", "HT_lkFile", "HT_lkFile", "HT_lkFile", "HT_lkSave"])
         self.assertIsNone(r._lk_resume)
+        self.assertIs(r.sess.driver.args("HT_lkSave")[0]["again"], True)
         r = self.runner(SCR_detect={"win": ""})            # cửa sổ đã đóng → mở lại tác vụ
         r._lk_resume = h.tb
         r.do(h, "C", LK, 0)
@@ -679,6 +684,20 @@ class LuuKhoEngineTest(_Base):
         self.assertEqual(_Real.INST[-1].sess.ai, 1)
         self.assertEqual(self.drv().steps().count("HT_lkFile"), 4)
         self.assertTrue(any("AI giải CAPTCHA xong" in x for x in logs), logs)
+
+    def test_captcha_sau_khi_bam_phap_ly_thi_khoa_khong_bam_lai(self):
+        # CAPTCHA hiện SAU khi đã bấm một nút ⚠ khác Lưu kho (JS không biết trang đã làm chưa → «CAPTCHA:» không có
+        # CHUA_LUU): khoá M, KHÔNG chờ captcha rồi bấm lại (bấm lại nút ⚠ có thể làm 2 lần – vd. Lấy Số thứ tự cấp số mới)
+        _Real.SCRIPT = {**C_SCRIPT, "HT_phapLy": lambda a, d: (setattr(d.sess, "cap", True),
+                                                               "CAPTCHA: Hết thời gian chờ: HT_phapLy")[1]}
+        _Real.AI_OK = True
+        h = _ho_so()
+        eng, _ = self.chay([h], _s("C"))
+        self.assertEqual(h.status, ST_KIEMTAY)
+        self.assertTrue(h.errors[-1].startswith("M-PHAPLY"), h.errors)
+        self.assertEqual(self.drv().steps().count("HT_phapLy"), 1)
+        self.assertEqual(self.store.pending_marks("9101"), ["⚠ Cập nhật dữ liệu pháp lý"])
+        self.assertEqual(eng.counts["lock"], 1)
 
     def test_dung_khi_cho_captcha_truoc_khi_cap_nhat(self):
         _Real.SCRIPT = {**C_SCRIPT, "HT_lkSave": lambda a, d: (setattr(d.sess, "cap", True), {"captcha": True})[1]}

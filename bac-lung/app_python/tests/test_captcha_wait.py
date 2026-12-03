@@ -203,6 +203,105 @@ class TestCaptchaWait(unittest.TestCase):
         self.assertEqual(state["uploaded"], ["DDK", "TBXN"])
         self.assertEqual(ds.hoso[0].status, ST_XONG)
 
+    def test_after_human_solve_checks_page_then_continues(self):
+        # Người dùng giải xong → app hỏi trang đang ở đâu (after_captcha) TRƯỚC khi đẩy file tiếp theo
+        ds = _make_dataset()
+        store = StateStore(os.path.join(self.tmp, "f4.xlsx"))
+        store.update("9101", status=ST_CHUYENLD, done=ST_CHUYENLD)
+        state = {"captcha": False, "uploaded": [], "after": []}
+        ddk_done = threading.Event()
+
+        class AfterRunner(RealRunner):
+            def __init__(self, n, settings, run_seed=0):
+                self.n, self.s = n, settings
+
+            def open(self):
+                return "bgi.test"
+
+            def begin_tb(self, h):
+                pass
+
+            def precheck(self, h, stage, step):
+                return False
+
+            def has_captcha(self):
+                return state["captcha"]
+
+            def show_for_captcha(self):
+                pass
+
+            def after_captcha(self):
+                state["after"].append(list(state["uploaded"]))
+                return {"captcha": False, "closed": [{"title": "", "text": "Tải tập tin thành công"}],
+                        "here": {"text": "Lưu kho hồ sơ quét › Hồ sơ quét"}}
+
+            def do(self, h, stage, step, attempt):
+                if step == "⚠ Lưu kho hồ sơ quét":
+                    def push(f):
+                        state["uploaded"].append(f["kind"])
+                        if f["kind"] == "DDK":
+                            state["captcha"] = True
+                            ddk_done.set()
+
+                    self.upload_scan_files(h, push)
+
+            def screenshot(self, path):
+                return ""
+
+            def close(self):
+                pass
+
+        ev = queue.Queue()
+        eng = Engine(ds, _stage_c_settings(), ev, store, runner_cls=AfterRunner)
+        eng.captcha_poll = 0.02
+        eng.start()
+        self.assertTrue(ddk_done.wait(timeout=3))
+        t0 = time.time()
+        while 1 not in eng.waiting_captcha() and time.time() - t0 < 3:
+            time.sleep(0.01)
+        self.assertEqual(state["after"], [])
+        state["captcha"] = False
+
+        events = []
+        t0 = time.time()
+        while time.time() - t0 < 3:
+            try:
+                item = ev.get(timeout=0.05)
+                events.append(item)
+                if item[0] == "done":
+                    break
+            except queue.Empty:
+                pass
+        self.assertEqual(state["after"], [["DDK"]])             # kiểm trang 1 lần, trước khi đẩy TBXN
+        self.assertEqual(state["uploaded"], ["DDK", "TBXN"])
+        self.assertEqual(ds.hoso[0].status, ST_XONG)
+        logs = [d for k, _, d in events if k == "log"]
+        self.assertTrue(any("sau CAPTCHA đóng hộp «Tải tập tin thành công»" in x for x in logs), logs)
+        self.assertTrue(any("sau CAPTCHA trang đang ở: Lưu kho hồ sơ quét › Hồ sơ quét" in x for x in logs), logs)
+
+    def test_after_captcha_without_chrome_is_noop(self):
+        class NoSess(RealRunner):
+            def __init__(self, n, settings, run_seed=0):
+                self.n, self.s = n, settings
+
+        self.assertIsNone(NoSess(1, config.Settings()).after_captcha())
+        self.assertIsNone(engine.DemoRunner(1, config.Settings()).after_captcha())
+
+    def test_after_captcha_no_result_still_resets_step(self):
+        ds = _make_dataset()
+        eng = Engine(ds, _stage_c_settings(), queue.Queue(), StateStore(os.path.join(self.tmp, "f6.xlsx")))
+        h = ds.hoso[0]
+        self.assertIsNone(eng._after_captcha(1, engine.DemoRunner(1, config.Settings()), h, "Lưu kho"))
+        self.assertEqual(h.step, "Làm tiếp sau CAPTCHA – Lưu kho")
+
+        class Boom:
+            def after_captcha(self):
+                raise StepError("S-JS", "Hết thời gian chờ")
+
+        h.step = ""
+        self.assertIsNone(eng._after_captcha(1, Boom(), h))
+        self.assertEqual(h.step, "Làm tiếp sau CAPTCHA")
+
     def test_stop_unblocks_captcha_wait(self):
         ds = _make_dataset()
         store = StateStore(os.path.join(self.tmp, "f3.xlsx"))

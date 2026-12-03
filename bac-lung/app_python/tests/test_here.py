@@ -244,7 +244,7 @@ class ReviewFixTest(unittest.TestCase):
 
     def test_doc_man_hinh_khong_bam_hop_trung(self):
         from vbdlis_auto import np_lib
-        self.assertIn("const NODUP = step === 'SCR_detect';", np_lib.JS)
+        self.assertIn("const NODUP = step === 'SCR_detect' || step === 'CAP_after';", np_lib.JS)   # v45: + sau captcha
         self.assertEqual(np_lib.JS.count("if (!NODUP) { const d = await dupSoBN("), 2)
         self.assertIn("if (!NODUP && !/^TRÙNG:/", np_lib.JS)
         self.assertIn("if (t2 && JSON.stringify(t1) === JSON.stringify(t2))", np_lib.JS)

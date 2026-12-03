@@ -190,8 +190,8 @@ class JsC(unittest.TestCase):
 
     def test_soat_doi_khang(self):
         js = np_lib.JS
-        self.assertEqual(np_lib.VERSION, 44)
-        self.assertIn('const VERSION = 44;', js)
+        self.assertEqual(np_lib.VERSION, 46)
+        self.assertIn('const VERSION = 46;', js)
         # chuyển bước: ô bước nhận phải là «(Tiếp theo)», không phải trả về / bước trước (như panel.js)
         i = js.index("const act = q('#cbbActivity', um);")
         self.assertIn(r"/\(tiep theo\)/.test(st) || /tra ve|\(truoc\)/.test(st)", js[i:i + 900])
