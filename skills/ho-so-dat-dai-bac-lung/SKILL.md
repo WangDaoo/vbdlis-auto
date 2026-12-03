@@ -221,26 +221,28 @@ Chỉ làm khi đã có đủ Excel đối chiếu, mẫu TB 1 thửa, cách đ�
 
 ---
 
-## 8. Ảnh hưởng tới app VBDLIS Auto (chưa sửa)
+## 8. Ảnh hưởng tới app VBDLIS Auto (đã sửa ở np_lib v44, trừ tài khoản theo vai)
 
 **Cập nhật 01/12/2026:** app đã chạy thật A+B cho Bắc Lũng (2 hồ sơ, 13 thửa, thư mục `TB <số>/DDK.pdf + TBT <tờ>_<thửa>.pdf`, tài khoản `<tk-chuyen-vien>`, tới ◐ Đã chuyển LĐ). Vậy các dòng `config.py` (Phường/Xã, lãnh đạo), `scan_dir.py`, `validator.py` ở bảng dưới đã sửa ít nhất cho giai đoạn A+B. Giai đoạn C (1 + n mục Lưu kho, Bình gửi Thảo) **chưa chạy thật**. Cách lập dữ liệu và chạy app: skill `lap-excel-vbdlis-bac-lung` mục 8.
+
+**Cập nhật 03/12/2026 (np_lib v44):** app Bắc Lũng tách riêng ở `bac-lung/app_python/` trong repo này (bản Việt Yên giữ nguyên ở `viet-yen/app_python/`). Người dùng chốt: nghiệp vụ **giống Việt Yên**, chỉ khác bước tải file – Lưu kho đẩy Đơn đăng ký + **từng Thông báo thửa**. Giai đoạn C mới thử trên trang giả lập, **chưa chạy thật**. Cột «v44» ở bảng dưới ghi tình trạng từng chỗ.
 
 Bắc Lũng chạy riêng bằng **app VBDLIS Auto** (`D:\Phường Việt Yên\10_VBDLIS_WINFORM_SELENIUM`). Tiện ích Chrome "VBDLIS Điền Nhanh" (`08_VBDLIS_DIEN_NHANH`) **chỉ để tham khảo, gợi ý nghiệp vụ**. Không dùng tiện ích để chạy hồ sơ Bắc Lũng và không sửa tiện ích cho Bắc Lũng (người dùng chốt 01/12/2026).
 
 App không có bước Lãnh đạo. Lãnh đạo tự ký trên VBDLIS và tự chuyển bước 4 cho Bình. Trong lúc đó app chỉ chờ: hồ sơ hiện "Đang chờ Lãnh đạo (◐)", mã W-CHOHOSO-LD.
 
-App hiện chỉ chạy đúng cho Việt Yên. Muốn chạy cho Bắc Lũng phải sửa:
+Các chỗ phải sửa để chạy Bắc Lũng (lập 01/12/2026, khi app còn chạy theo Việt Yên) và tình trạng ở v44:
 
-| Chỗ | Hiện tại (Việt Yên) | Cần cho Bắc Lũng |
-|---|---|---|
-| `config.py` | `phuong_xa`, `quy_trinh = "XA_KH2959"` cố định; `tai_khoan` chỉ 1 chuyên viên | Bộ thông số theo xã; tài khoản theo vai: Thảo (giai đoạn B và bước cuối), Bình (giai đoạn C); giai đoạn A (tiếp nhận) ⟨CẦN XÁC NHẬN: ai tiếp nhận⟩. Tài khoản lãnh đạo chỉ để chọn ở cửa sổ Chọn người cuối giai đoạn B |
-| `parsing.py`, `validator.py` | `PREFIX_SBN = "KH 2959.07777."`, `SBN_RE`, mã lỗi T04 | Mẫu số biên nhận lấy theo xã |
-| `scan_dir.py` | Chỉ nhận thư mục `TB <số>`; tên file phải có chữ `DDK` hoặc `TBXN`. File `TBT 72_163.pdf` **bị bỏ qua** (lỗi P06) | Nhận `TBT <tờ>_<thửa>.pdf`, nhiều TB trong một hồ sơ; nhận tên thư mục theo quy ước Bắc Lũng |
-| `validator.py`, hàm `_check_files` | Một hồ sơ có hơn 1 file cùng loại thì báo P07 ("app lấy file đầu") | Cho phép n file TB (n = số thửa) mà không báo P07; thay bằng kiểm số file TB bằng số thửa, không trùng tờ_thửa (mục 4.4) |
-| Giai đoạn C (Lưu kho hồ sơ quét) | 2 mục, Mô tả và Tên giấy tờ là tên loại | 1 + n mục, Mô tả và Tên giấy tờ theo tờ_thửa (mục 5) |
-| Chuyển bước sau Kết ISO | Cùng tài khoản chuyển "5. Trả kết quả" rồi Trả hồ sơ | Bình chuyển cho Thảo; Thảo làm bước cuối. Tách giai đoạn C thành C1 (Bình) và C2 (Thảo) |
+| Chỗ | Hiện tại (Việt Yên) | Cần cho Bắc Lũng | v44 (03/12/2026) |
+|---|---|---|---|
+| `config.py` | `phuong_xa`, `quy_trinh = "XA_KH2959"` cố định; `tai_khoan` chỉ 1 chuyên viên | Bộ thông số theo xã; tài khoản theo vai: Thảo (giai đoạn B và bước cuối), Bình (giai đoạn C); giai đoạn A (tiếp nhận) ⟨CẦN XÁC NHẬN: ai tiếp nhận⟩. Tài khoản lãnh đạo chỉ để chọn ở cửa sổ Chọn người cuối giai đoạn B | **Một phần.** Xã đã đúng: Phường/Xã `7498`, quy trình `BNI_XA_KH2959_DK_KCG`. Tài khoản **chưa** tách theo vai, vẫn như Việt Yên: `tai_khoan` (người đăng nhập), `tk_chuyen_vien` (nhận ở «2. Chuyên viên» và «5. Trả kết quả»), `tk_lanh_dao` (nhận ở «3. Lãnh đạo UBND xã») |
+| `parsing.py`, `validator.py` | `PREFIX_SBN = "KH 2959.07777."`, `SBN_RE`, mã lỗi T04 | Mẫu số biên nhận lấy theo xã | **Xong.** Số biên nhận 15 chữ số (`SBN_SO_RE`) do VBDLIS cấp lúc Lưu ở Tiếp nhận, nên Excel để trống được; sai định dạng → T04. Dạng `KH 2959.07777.…` vẫn nhận |
+| `scan_dir.py` | Chỉ nhận thư mục `TB <số>`; tên file phải có chữ `DDK` hoặc `TBXN`. File `TBT 72_163.pdf` **bị bỏ qua** (lỗi P06) | Nhận `TBT <tờ>_<thửa>.pdf`, nhiều TB trong một hồ sơ; nhận tên thư mục theo quy ước Bắc Lũng | **Xong.** Nhận `TBT <tờ>_<thửa>.pdf` và `CHUACOGIAY_…_<tờ>_<thửa>-TB[_signed].pdf`, tìm theo tờ/thửa khắp thư mục gốc (sâu tối đa 3 tầng); 1 hồ sơ nhận n Thông báo. Đơn đăng ký vẫn phải nằm trong thư mục `TB <số>` |
+| `validator.py`, hàm `_check_files` | Một hồ sơ có hơn 1 file cùng loại thì báo P07 ("app lấy file đầu") | Cho phép n file TB (n = số thửa) mà không báo P07; thay bằng kiểm số file TB bằng số thửa, không trùng tờ_thửa (mục 4.4) | **Gần xong.** P07 chỉ còn cho Đơn đăng ký; thiếu Thông báo của thửa nào → P01 (chặn); Thông báo không thuộc thửa của TB → P04. **Chưa** báo khi 2 file trùng tờ_thửa: app lấy 1 file, ưu tiên bản ký số |
+| Giai đoạn C (Lưu kho hồ sơ quét) | 2 mục, Mô tả và Tên giấy tờ là tên loại | 1 + n mục, Mô tả và Tên giấy tờ theo tờ_thửa (mục 5) | **Xong, chưa chạy thật.** 1 + n dòng: Đơn đăng ký rồi `TBT <tờ>_<thửa>` theo thứ tự thửa; Tên giấy tờ = Mô tả; cột Loại lấy từ 2 ô ở tab Cài đặt |
+| Chuyển bước sau Kết ISO | Cùng tài khoản chuyển "5. Trả kết quả" rồi Trả hồ sơ | Bình chuyển cho Thảo; Thảo làm bước cuối. Tách giai đoạn C thành C1 (Bình) và C2 (Thảo) | **Không làm** (giữ như Việt Yên theo người dùng chốt): tài khoản đang đăng nhập chuyển «5. Trả kết quả» cho `tk_chuyen_vien`, rồi mở lại hồ sơ và Trả hồ sơ. Không tách C1/C2 |
 
-Sửa app là việc riêng, làm trong repo `10_VBDLIS_WINFORM_SELENIUM`, sau khi người dùng trả lời các mục ⟨CẦN XÁC NHẬN⟩.
+Mã app Bắc Lũng: `bac-lung/app_python/` trong repo này (hướng dẫn ở `README.md`, mô tả chức năng ở `CHUC_NANG.md` cùng thư mục). Muốn tách tài khoản theo vai (Thảo / Bình, C1 / C2) thì làm sau khi người dùng trả lời các mục ⟨CẦN XÁC NHẬN⟩ ở mục 9.
 
 ---
 

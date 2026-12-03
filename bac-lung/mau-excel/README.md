@@ -14,7 +14,7 @@ Mẫu của bản Việt Yên (dạng 1 dòng / TB) ở [../../viet-yen/mau-exce
 
 1. Chạy app (`python -m vbdlis_auto` trong `bac-lung/app_python/`).
 2. Nạp `bac-lung_du-lieu-MAU.xlsx`, chọn thư mục `bac-lung_thu-muc-scan-MAU`, bấm **Kiểm tra**.
-   Kết quả đúng: 3 TB, không lỗi ⛔; chỉ có ⚠ P09/P10 (PDF chưa ký số, không có file Giấy tờ) và 🔧 D02 (diện tích `120,5` → `120.5`).
+   Kết quả đúng: 3 TB, không lỗi ⛔; chỉ có ⚠ P09 (file `DDK` chưa ký số, mỗi TB 1 lần) và 🔧 D02 (diện tích `120,5` → `120.5`).
 3. **Không bấm Chạy chế độ Thật với file mẫu** – đây là dữ liệu giả.
 
 ## Thêm trường hợp mới

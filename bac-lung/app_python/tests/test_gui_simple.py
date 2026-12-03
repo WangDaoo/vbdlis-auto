@@ -445,6 +445,12 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
         app._clear_tb_filter()
         self.assertFalse(app.b_tbchip.place_info())
 
+    def test_nhan_thu_muc_chi_cho_giai_doan_3(self):
+        """v44: Tiếp nhận không đính kèm file (P11 tắt) → nhãn thư mục Thông báo chỉ nói giai đoạn 3."""
+        text = str(self.app.l_dir_title.cget("text"))
+        self.assertNotIn("Tiếp nhận", text)
+        self.assertIn("giai đoạn 3", text)
+
     def test_dong_tiep_theo_dan_toi_dung_cho(self):
         """Khung bên phải thấp (cửa sổ nhỏ) → chọn file Excel xong, khung tự cuộn tới hộp của bước tiếp theo; bấm
         dòng «Tiếp theo: …» đầu cửa sổ cũng tới đó. Chọn file xong KHÔNG tự đổi tab."""

@@ -277,6 +277,9 @@ class StatusUi(unittest.TestCase):
         with mock.patch.object(ui.messagebox, "askyesno", return_value=True) as ask:
             app._mark_checked(h, new, pend)
             self.assertIn("tích tay", ask.call_args[0][1])
+            # v44 không mở «Giấy tờ đính kèm» nữa → thông báo không được hứa mở tác vụ đó
+            self.assertNotIn("Giấy tờ đính kèm", ask.call_args[0][1])
+            self.assertIn("Lưu kho hồ sơ quét", ask.call_args[0][1])
         self.assertEqual(app.store.get(h.tb).get("done"), ST_CHUYENLD)
         self.assertEqual(h.status, ST_CHUYENLD)
         self.assertFalse(app.store.pending_marks(h.tb))

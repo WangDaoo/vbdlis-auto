@@ -1,175 +1,335 @@
-# VBDLIS Auto — bản thử Python + tkinter
+# VBDLIS Tự Động – Bắc Lũng
 
-Ứng dụng Windows mở bên ngoài trình duyệt. Việc của nó:
-1. Nạp file Excel hồ sơ (mỗi TB một dòng) và kiểm tra dữ liệu.
-2. Lưu phiên đăng nhập VBDLIS cho từng luồng. Đăng nhập chỉ làm một lần, có mã Google Authenticator.
-3. Chạy nhiều hồ sơ cùng lúc. Mỗi luồng là một Chrome riêng, trạng thái cập nhật realtime trên cửa sổ.
+Ứng dụng Windows tự động nhập liệu hồ sơ đăng ký đất đai lên hệ thống VBDLIS cho xã Bắc Lũng.
+Nghiệp vụ giống bản Việt Yên — điểm khác duy nhất là ở bước **Lưu kho hồ sơ quét (giai đoạn 3)**:
+mỗi hồ sơ cần 1 file Đơn đăng ký và **1 Thông báo riêng cho mỗi thửa** (thay vì 1 Thông báo chung cho cả hồ sơ như Việt Yên).
 
-> **Tình trạng:** các bước nhập liệu trên trang VBDLIS **chưa được port** sang Python.
-> - Chế độ **Mô phỏng** chạy đủ cả luồng: hàng đợi, nhiều luồng, lỗi giả, thử lại, khóa ⚠, tiến độ và xuất file.
-> - Chế độ **Thật** hiện mới làm được **Đăng nhập / Kiểm tra phiên**, nên nút Chạy bị khóa.
-> - Muốn nhập thật thì tạm thời vẫn dùng tiện ích Chrome `08_VBDLIS_DIEN_NHANH`.
+**Tình trạng v44:**
 
-Bản thiết kế đầy đủ (viết cho Việt Yên, phần chung vẫn đúng) nằm ở [../../viet-yen/README.md](../../viet-yen/README.md): §2 (tab/hồ sơ), §5 (mã kiểm tra), §7 (nhiều luồng), §8 (chính sách lỗi) và §10 (đăng nhập).
+- Chế độ **Thật** chạy được cả 3 giai đoạn A / B / C.
+- Chế độ **Mô phỏng** dùng để tập: không mở VBDLIS, tung lỗi giả, bật/tắt được mọi tính năng.
+- **Chạy thử** mặc định bật — app dừng ngay trước nút không hoàn tác đầu tiên; nên kiểm tra kỹ trước khi tắt.
 
-## Chạy file .exe (không cần cài Python)
+---
 
-Bấm đúp vào `dist\VbdlisAuto-BacLung.exe`. Có thể kéo thả một file `.xlsx` lên exe để nạp sẵn file đó.
+## Quy trình chuẩn 1 lượt
 
-- Lần đầu mở mất vài giây, vì exe một-file phải tự giải nén trước khi chạy.
-- Windows SmartScreen có thể cảnh báo, vì exe chưa được ký số. Bấm **More info → Run anyway**.
-- Dữ liệu (profiles, logs, state, settings) vẫn nằm ở `%LOCALAPPDATA%\VbdlisAuto\`, giống khi chạy bằng Python.
-- Máy vẫn cần cài sẵn Google Chrome.
+Thanh 4 bước ở đầu cửa sổ dẫn từng thao tác:
+**1. Cài đặt → 2. Dữ liệu → 3. Chạy → 4. Kết quả**
 
-Muốn build lại sau khi sửa mã, chạy lệnh sau (cần `pip install pyinstaller openpyxl selenium`):
+### Bước 1 — Cài đặt
 
-```powershell
-cd "D:\Phường Việt Yên\10_VBDLIS_WINFORM_SELENIUM\app_python"; .\build_exe.ps1
-```
+Chỉ làm một lần đầu (hoặc khi đổi tài khoản / quy trình).
 
-## Cài và chạy bằng Python
+1. Mở tab **Cài đặt** (bấm «1. Cài đặt» hoặc bấm vào dòng chữ xanh «Tài khoản, quy trình, Tự Kết ISO… → tab «Cài đặt»» trong hộp bên phải).
+2. Chọn **Chế độ chạy: Thật (VBDLIS)** khi chạy thật; để **Mô phỏng** khi tập.
+3. Điền «Tài khoản đang dùng», «Chuyên viên nhận», «Lãnh đạo nhận» theo đúng tên hiện ở đầu trang VBDLIS.
+4. Kiểm tra «Phường/Xã» (`7498`) và «Quy trình» (`BNI_XA_KH2959_DK_KCG`) đã đúng.
+5. Bấm **«Lưu cài đặt»**.
+6. Chuyển sang tab **Luồng & đăng nhập**, chọn số luồng (thường 1–3), chọn kiểu đăng nhập.
+7. Bấm **«Đăng nhập…»** (hoặc nút «Mở Chrome đăng nhập» / «Tự động đăng nhập…» trên tab), hoàn tất đăng nhập, bấm **«Kiểm tra»** cho từng luồng. Chấm tròn ● xanh lá = sẵn sàng.
 
-Cần Python 3.11 trở lên (có sẵn tkinter) và Google Chrome.
+> Phiên đăng nhập giữ trong hồ sơ Chrome (`%LOCALAPPDATA%\VbdlisAuto\profiles\wN`). Lần sau mở app không cần đăng nhập lại cho tới khi VBDLIS tự hết hạn phiên.
 
-```powershell
-pip install openpyxl selenium
-```
+### Bước 2 — Dữ liệu
 
-```powershell
-cd "D:\Phường Việt Yên\10_VBDLIS_WINFORM_SELENIUM\app_python"; python -m vbdlis_auto
-```
+1. Bấm **«Chọn file…»** trong hộp «2. Dữ liệu» — chọn file Excel (`.xlsx`) hoặc CSV UTF-8. Chưa có file thì bấm **«Tạo file mẫu…»** (cùng hộp): app tạo `mau_dung.xlsx` (dữ liệu giả, đủ cột) và `mau_co_loi.xlsx` (cố ý có lỗi để xem phần kiểm tra) rồi hỏi nạp luôn `mau_dung.xlsx`.
+2. App kiểm tra ngay. Nhãn màu cho biết số lỗi chặn (đỏ), tự chuẩn hóa (xanh dương), cảnh báo (cam).
+3. Sửa lỗi nếu cần: bấm **«✎ Sửa dữ liệu»** (Ctrl+E) hoặc sửa trực tiếp trong Excel rồi bấm **«Kiểm tra»**. Cần gửi danh sách lỗi cho người lập Excel thì bấm **«Xuất TB lỗi…»**: app ghi file `<tên file>_loi_<ngày giờ>.xlsx` cạnh file nguồn.
+4. Dán đường dẫn thư mục Thông báo vào ô «Thư mục Thông báo» (hoặc bấm **«Chọn…»**). Chỉ giai đoạn 3 cần thư mục này (Tiếp nhận và Nhập đơn không dùng file).
+5. Thêm / đổi file trong thư mục thì bấm **«Tự lọc»**: app quét lại và ghép file Đơn đăng ký + Thông báo thửa vào từng TB.
 
-Có thể nạp sẵn một file ngay khi mở: `python -m vbdlis_auto "D:\đường\dẫn\file.xlsx"`.
+### Bước 3 — Chạy
 
-Kiểm thử lõi (không cần Chrome, không vào trang thật):
+1. Trong hộp «3. Chạy», tích các giai đoạn cần làm:
+   - **1. Tiếp nhận** – tạo hồ sơ mới, cấp Số biên nhận.
+   - **2. Nhập đơn** – nhập đơn đăng ký, chuyển Lãnh đạo.
+   - **3. Hoàn tất & trả hồ sơ** – 3 tác vụ ⚠ (Cập nhật dữ liệu pháp lý, Lưu kho hồ sơ quét, Kết ISO) → Thực thi → Trả kết quả → Trả hồ sơ. Ô hiện mờ khi chưa gán thư mục Thông báo: bấm vào ô để chọn thư mục; bỏ tích = bỏ gán thư mục.
+2. Giữ **«Chạy thử»** bật (mặc định). Lượt đầu chạy thử sẽ dừng ngay trước nút không hoàn tác đầu tiên (trạng thái `◇`). Ô **«Chỉ chạy luồng»** (cùng hộp) để trống = mọi luồng; gõ `2` (chỉ L2), `2,3` hoặc `2-4` để giới hạn.
+3. Bấm **«▶ Chạy»** (hoặc F5).
+4. Theo dõi tiến độ ở hộp «Điều khiển» (đáy khung bên phải) và bảng dữ liệu giữa cửa sổ.
+5. Xem lại kết quả (bước 4) và tab «Tổng quan»; nếu ổn thì **bỏ tích «Chạy thử»** rồi bấm **«▶ Chạy»** lại để thực hiện thật.
 
-```powershell
-cd "D:\Phường Việt Yên\10_VBDLIS_WINFORM_SELENIUM\app_python"; python -m unittest -v
-```
+> Khuyên: luôn chạy thử ít nhất một lượt, kiểm tra tab «Giấy tờ» và «Tổng quan», rồi mới tắt Chạy thử.
+
+### Bước 4 — Kết quả
+
+1. Bấm **«Xuất …\_ketqua»** để lưu file Excel kết quả (thêm 7 cột Trạng thái, Bước, Lỗi, Cảnh báo, Thời điểm, Luồng, Ảnh lỗi và sheet Tổng hợp).
+2. Nếu có ảnh chụp lỗi, bấm **«Ảnh lỗi»** để xem.
+
+---
 
 ## Bố cục cửa sổ
 
-Một màn hình, đọc từ trên xuống: **chọn file → gán thư mục → bấm CHẠY HẾT → xem tiến độ → xem dữ liệu**.
-
 ```
-┌ VBDLIS Auto ─────────────────────────── [MÔ PHỎNG] Đăng nhập: ● L1 ● L2   [Cài đặt] ≡ ┐
-│ 1 File Excel    [ …\mau.xlsx          ] [Chọn…] [Nạp lại]  ▲ 4 TB đọc được …  ┌──────────┐│
-│ 2 Thư mục quét  [ …\18 TH             ] [Chọn…] [Bỏ]       3/4 TB đủ file    │► CHẠY HẾT││
-│                                                                             └──────────┘│
-├─ TIẾN ĐỘ ───────────────────────────────────────────────────────────────────────────────┤
-│ 2 / 4 TB  đã xử lý lượt này                                  50% · còn khoảng 1 phút   │
-│ [████████████░░░░░░░░░░░]                                                               │
-│ [√ Xong] [● Dở dang] [► Đang chạy] [○ Chưa chạy] [× Lỗi] [▲ Kiểm tay]  ← bấm để lọc bảng │
-│ L1  TB 9101  √Tiếp nhận √Chuyển CV √Nhập đơn √Chuyển LĐ √Hồ sơ quét ►Trả hồ sơ          │
-│ L2  TB 9102  …                                                                          │
-├─ CHỜ BẠN (chỉ hiện khi cần) ─ vd «1 TB sai/thiếu dữ liệu sẽ bị bỏ qua…»        [Xem TB lỗi] ┤
-├─ DỮ LIỆU EXCEL ─ [Tất cả] [Cần xem] [tìm…]                    [Chi tiết TB] [↓ Xuất kết quả] ┤
-│ TB │ Tiến độ │ Trạng thái │ Số biên nhận │ Chủ sử dụng │ Thửa │ Địa chỉ │ Vấn đề         │
-│ (tô màu theo trạng thái; bấm đúp / Enter để mở chi tiết TB)                             │
-└─ thanh dưới: dòng nhật ký mới nhất ────────────────────────────────────── [Nhật ký] ────┘
+┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────────────┐
+│ 1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả        Tiếp theo: …                               │
+├──────────────────────────────────────────────────────────────────┬───────────────────────────────┤
+│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                 │ 1. Cài đặt · Phiên đăng nhập  │
+│  ô đếm · bảng luồng · bảng lỗi kiểm tra dữ liệu                  │    trạng thái + «Đăng nhập…»  │
+├ Bảng dữ liệu Excel ──────────────────────────────────────────────┤ 2. Dữ liệu: file Excel,       │
+│ [Tìm…]       ✎ Sửa dữ liệu  » Chạy lại lỗi KT (khi có)  x/y dòng │    thư mục Thông báo          │
+│ [Tất cả][Chưa chạy][Dở dang][✓ Xong][⏸ Hoãn]…  (hàng riêng)      │ 3. Chạy: giai đoạn 1/2/3,     │
+│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Vấn đề / Lỗi │ …  │    Chạy thử, Ẩn Chrome        │
+├ Thông báo lỗi ───────────────┬ Nhật ký hoạt động ────────────────┤ 4. Kết quả: Xuất, Ảnh lỗi     │
+│ mã lỗi · TB · cách xử lý     │ giờ · luồng · việc đang làm       │ Hồ sơ đang chọn  ‹ TB ›       │
+│                              │                                   │ Điều khiển: ▶ Chạy ‖ ■ (đáy)  │
+├──────────────────────────────┴───────────────────────────────────┴───────────────────────────────┤
+│ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                              Chế độ: Mô phỏng · Chạy thử         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Bước 1 – File Excel:** nạp xong là kiểm tra ngay. Dòng chữ bên cạnh tóm tắt số TB đọc được, số TB lỗi dữ liệu sẽ bỏ qua.
-- **Bước 2 – Thư mục quét** (không bắt buộc): thư mục chứa các thư mục con `TB <số>` (tìm sâu tối đa 3 tầng). Mỗi thư mục có PDF tên `…DDK.pdf` và `…TBXN.pdf`. Có gán thư mục thì chạy tới **Trả hồ sơ**; không gán thì dừng ở **Chuyển LĐ**.
-- **► CHẠY HẾT:** chạy các bước còn thiếu của mọi TB; khi đang chạy, nút đổi thành **■ DỪNG** và có link **Tạm dừng** bên dưới. Nút xám kèm lý do khi chưa chạy được (chưa có file, lỗi cấp file, mọi TB đều lỗi, chưa đăng nhập…).
-- **Ô vuông theo trạng thái:** bấm một ô để lọc bảng dưới; bấm lại để bỏ lọc.
-- **Mỗi luồng một dòng:** TB đang làm và 6 bước (xanh lá = xong, xanh dương = đang làm, đỏ = lỗi).
-- **Dải «Chờ bạn»:** chỉ hiện khi có việc cho bạn (luồng lỗi phiên, TB cần kiểm tra tay, đang tạm dừng) hoặc để báo số TB lỗi dữ liệu sẽ bị bỏ qua.
-- **Chi tiết TB** (bấm đúp một dòng): cửa sổ riêng với các tab *Tổng quát · Chủ sử dụng · Thửa đất · Giấy tờ quét · Nhật ký TB*, nút **◄ TB trước / TB sau ►**, và nút mở thư mục TB.
-- **Cài đặt:** số luồng, chế độ Mô phỏng/Thật, chạy thử… (khóa lúc đang chạy). Không còn ô chọn giai đoạn: công đoạn tự xác định theo trạng thái từng TB.
-- **Menu ≡:** tạo file Excel mẫu, mở nhật ký, mở thư mục dữ liệu, quên tiến độ của file.
+**Thanh 4 bước** (đầu cửa sổ): bấm vào tên bước → app cuộn / chuyển tới đúng chỗ cần làm. Màu: xanh lá = xong, cam = cần xem, đỏ = đang chặn, xanh dương = việc tiếp theo, xám = chưa tới.
 
-Các mức thông báo (cột «Vấn đề» và chi tiết TB):
-- × **Lỗi cứng** (⛔ trong file kết quả): TB bị bỏ qua, không nhập.
-- ≈ **Tự sửa** (🔧): app tự chuẩn hóa.
-- ▲ **Cảnh báo** (⚠).
+**Các tab phía trên:**
 
-> Tk trên Windows vẽ hỏng phần lớn emoji/ký hiệu, nên giao diện thay bằng ký hiệu an toàn (√ × ▲ ● ○ ► ≈). File kết quả và nhật ký vẫn giữ ký hiệu gốc.
+- **Tổng quan**: đếm TB theo trạng thái, bảng luồng (bấm đúp ẩn/hiện Chrome), bảng lỗi kiểm tra dữ liệu.
+- **Luồng & đăng nhập**: đây là nơi DUY NHẤT để đổi số luồng, kiểu đăng nhập (Thủ công / Tự động), thư mục phiên Chrome.
+- **Giấy tờ**: kiểm tra file PDF đã gán cho từng TB; bấm đúp để mở file.
+- **Cài đặt**: tài khoản, quy trình, Kết ISO, thửa đất, chế độ nhẹ… (cuộn được).
 
-**Dữ liệu lỗi thì bỏ luôn:** mọi cột Excel được kiểm tra khi nạp file (số TB, số biên nhận, địa chỉ, chủ sử dụng, người nộp, thửa, MĐSD, thời hạn, nguồn gốc, dòng nối tiếp ghi khác dòng đầu…). TB có lỗi cứng hiện «✗ Bỏ qua (lỗi Excel)», không được mở trên VBDLIS; app chỉ nhập các TB đủ dữ liệu. Muốn nhập cả TB đó thì sửa Excel rồi bấm **Nạp lại**. Danh sách mã kiểm tra: [../../viet-yen/README.md §5](../../viet-yen/README.md).
+**Khung bên phải** (suốt chiều cao): các hộp 1–4 và Hồ sơ đang chọn ở trên; hộp «Điều khiển» luôn ghim ở đáy.
 
-Sơ đồ mọi trường hợp thiếu / sai dữ liệu: [../SO_DO_TRUONG_HOP.md](../SO_DO_TRUONG_HOP.md).
+**Bảng dữ liệu** (giữa): bấm ô □ cột đầu để tick TB; tick rồi bấm **«▶ Chạy»** = chạy riêng các TB đã tick. Chuột phải dòng để sửa, xóa, đặt trạng thái, dò số biên nhận, chạy riêng TB đó. Bấm đúp → cửa sổ Chi tiết TB.
+
+**Thanh dưới**: hai ô log — «Thông báo lỗi» chỉ hiện ⛔ và ⚠; «Nhật ký hoạt động» hiện tất cả.
+
+**Thanh trạng thái đáy**: tóm tắt số TB theo trạng thái; nhãn phải hiện chế độ hiện tại (Mô phỏng / Thật, Chạy thử / THẬT) — đỏ khi chạy thật không chạy thử.
+
+---
+
+## Thư mục Thông báo (hồ sơ quét)
+
+### Cấu trúc
+
+```
+<thư mục gốc>/
+    TB 1/
+        DDK.pdf                  ← Đơn đăng ký (tên chứa "ddk" hoặc "don dang ky")
+        TBT 12_345.pdf           ← Thông báo thửa tờ 12, thửa 345
+        TBT 12_346.pdf           ← Thông báo thửa tờ 12, thửa 346
+    TB 2/
+        DDK.pdf
+        TBT 56_399.pdf
+    Nội đồng/                    ← thư mục phụ chứa TBT dùng chung
+        TBT 99_901.pdf
+        TBT 99_902.pdf
+```
+
+- Thư mục con `TB <số>` được tìm sâu tối đa 3 tầng.
+- Mỗi thư mục `TB <số>`: chỉ quét file trực tiếp bên trong (không đệ quy thêm).
+- TBT thiếu trong thư mục TB sẽ được tìm trong toàn bộ thư mục gốc (3 tầng).
+
+### Mẫu tên file nhận ra
+
+| Loại | Tên file mẫu | Ghi chú |
+|------|-------------|---------|
+| DDK | `DON DANG KY_07498_signed.pdf` | Chứa `ddk` hoặc `don dang ky` |
+| TBT | `TBT 12_345.pdf`, `CHUACOGIAY_07498_12_345-TB_signed.pdf` | Số tờ + số thửa + `tb` hoặc `tbt` |
+| TBXN | `TBXN_07498_signed.pdf` | Dùng khi không có TBT nào (1 TB chung) |
+| GT | `GIAY TO_07498_signed.pdf` | Không dùng ở Bắc Lũng v44 |
+
+Thứ tự đẩy lên khi Lưu kho: **DDK trước**, rồi lần lượt từng **TBT theo thứ tự thửa**. Nếu không có TBT nào khớp thì dùng TBXN (1 file, giống Việt Yên).
+
+App ưu tiên bản `_signed` khi có nhiều file cùng loại.
+
+> **Điểm cần xác nhận (xem mục «Điểm cần xác nhận trên trang thật»):** tên mục «Tên giấy tờ» cột trên trang Lưu kho VBDLIS cho dòng DDK và TBT.
+
+---
 
 ## Đăng nhập một lần cho mỗi luồng
 
-**Tự đăng nhập hàng loạt** (từ v0.2.0): bấm **Tự đăng nhập tất cả (mật khẩu + mã)…**, điền tài khoản / mật khẩu một lần cho mọi luồng, rồi gõ một mã Google Authenticator để gửi chung cho các luồng đang chờ mã; app tích «lưu 24h». Mật khẩu và mã chỉ nằm trong bộ nhớ. Gặp captcha thì luồng dừng và hiện cửa sổ để làm tay. Tóm tắt toàn bộ dự án: [../TOM_TAT_DU_AN.md](../TOM_TAT_DU_AN.md).
+### Thủ công
 
-Đăng nhập tay từng luồng:
+1. Tab **Luồng & đăng nhập** → bấm **«Mở Chrome đăng nhập»** (hoặc **«Đăng nhập…»** bên phải → nút «Mở Chrome» từng luồng).
+2. Trong cửa sổ Chrome vừa mở: gõ tài khoản, mật khẩu, mã **Google Authenticator** trực tiếp trên trang VBDLIS. App không lưu mật khẩu và không lưu mã OTP.
+3. Bấm **«Kiểm tra»** → chấm ● xanh lá = OK.
 
-1. Bấm **Đăng nhập / kiểm tra phiên…** rồi bấm **Mở Chrome** ở từng luồng.
-   - App mở Chrome *thường*, không có cờ tự động hóa.
-   - Mỗi luồng dùng một thư mục hồ sơ riêng `%LOCALAPPDATA%\VbdlisAuto\profiles\wN` và cổng DevTools `9221+N`.
-2. Trong cửa sổ Chrome đó, bạn tự gõ mật khẩu và mã **Google Authenticator**. App **không** lưu mật khẩu hay mã OTP.
-3. Bấm **Kiểm tra**.
-   - App gắn Selenium vào Chrome đang mở và đọc tên tài khoản ở đầu trang (vd `abcct123`, `bgi.xxx`).
-   - Nếu có ô *Tài khoản chuyên viên* ở tab Cài đặt, app so tên đọc được với ô đó.
-4. Phiên nằm trong hồ sơ Chrome của luồng đó. Lần sau mở app, phiên vẫn còn cho tới khi VBDLIS tự cho hết hạn.
+### Tự đăng nhập hàng loạt
+
+1. Tab **Luồng & đăng nhập** → chọn radio **«Tự động»**.
+2. Bấm **«Tự động đăng nhập…»** trên tab (hoặc **«Đăng nhập…»** ở hộp bên phải) → cửa sổ LoginDialog → điền tài khoản, mật khẩu (giữ trong bộ nhớ, không ghi file), bật ô «Tích «lưu 24h»» nếu muốn, bấm **«① Điền mật khẩu – mọi luồng»** (đang chọn sẵn vài luồng trên tab thì nút ghi «① Điền mật khẩu (n luồng đã chọn)»).
+3. Gõ mã Google Authenticator (dùng chung 1 mã TOTP cho các luồng đang chờ), bấm **«② Gửi mã cho các luồng đang chờ»**.
+4. Gặp CAPTCHA: app thử AI slider trước; nếu không được thì đưa cửa sổ Chrome lên để người dùng kéo tay.
 
 Quy tắc bắt buộc:
-- **Một luồng chỉ có đúng một tab VBDLIS.** Hai tab chung một hồ sơ sẽ bị văng (README §2). Ô trạng thái báo đỏ khi thấy từ 2 tab trở lên.
-- Không chép cookie giữa các luồng. Luồng nào cũng phải tự đăng nhập.
-- Lần đầu bấm **Kiểm tra**, app hỏi trước khi để Selenium tự tải chromedriver chính thức (khoảng 10 MB). Nếu muốn tự tải, chỉ đường dẫn chromedriver ở tab Cài đặt.
-- **Ẩn** chỉ đưa cửa sổ Chrome ra ngoài màn hình, không tắt Chrome, nên phiên vẫn giữ.
+- **1 luồng = 1 tab VBDLIS**. Từ 2 tab trở lên trên cùng luồng → lỗi phiên.
+- Không chép cookie giữa các luồng; mỗi luồng tự đăng nhập.
+- **Ẩn Chrome** chỉ đưa cửa sổ ra ngoài màn hình, phiên vẫn còn.
 
-## Chế độ nhẹ (tăng tốc trang VBDLIS)
-
-Bật ở **Cài đặt → Tăng tốc trang VBDLIS**. Có hiệu lực từ lần mở Chrome / chạy tiếp theo.
-
-- **Không tải ảnh**: Chrome luồng mở với cờ `--blink-settings=imagesEnabled=false`.
-- **Không tải theo mẫu địa chỉ** (ô *Không tải*): mặc định là ảnh, font, Google Analytics. App gửi lệnh
-  `Network.setBlockedURLs` qua DevTools khi gắn Selenium.
-  - App **tự bỏ** mẫu nguy hiểm: `*`, `*.js`, `*.css`, `*.json`, `*.aspx`, mẫu có `/api`. Chặn những thứ đó sẽ làm hỏng form VBDLIS.
-- **Ẩn khối** (ô *Ẩn khối*, bộ chọn CSS cách nhau bởi dấu phẩy, ví dụ `#map, .footer`):
-  - App chèn `display:none !important`, nên khối chỉ bị **ẩn**, không bị xóa. Nút và ô nhập liệu vẫn nguyên.
-  - Không nhận `body`, `html`, `form`, `*`.
-- **Không chờ trang tải hết**: Selenium dùng `page_load_strategy = eager`.
-- Bật lỗi thì app ghi vào nhật ký và chạy bình thường. Giao diện trang lạ thì tắt ô này.
-- Cách tìm khối nặng: trên Chrome của luồng, bấm F12 → Network, tải lại trang, sắp theo *Size* / *Time*.
-  Chỉ điền mẫu cho ảnh, bản đồ, font. Không điền file `.js` / `.css` / API.
+---
 
 ## Chạy nhiều luồng
 
-- Chọn số luồng từ 1 đến 32. Các luồng lấy TB từ một hàng đợi chung, mỗi luồng làm một TB tại một thời điểm.
-- **Công đoạn tự xác định** (không còn ô chọn giai đoạn): mỗi TB làm tiếp đúng phần còn lại theo trạng thái:
-  - ○ Chưa làm → A: Tiếp nhận → ○ → B: Nhập đơn → chuyển Lãnh đạo → ◐, rồi **dừng chờ Lãnh đạo ký** (cùng lượt không làm 5 tác vụ).
-  - ◐ → C: 5 tác vụ → Kết ISO → Trả hồ sơ → ✓ (cần gán thư mục TB). Chưa thấy hồ sơ ở «Xử lý công việc» → `W-CHOHOSO-LD`, giữ ◐, lượt sau thử lại.
-  - ⏸ Tạm hoãn / ✓ Xong → không chạy.
-- **Ô «Hồ sơ đang chọn»** (thanh bên phải, như ô Trạng thái của tiện ích): xem và sửa trạng thái TB đang chọn
-  (○ Chưa làm · ○ Đã tiếp nhận · ◐ Đã chuyển LĐ · ✓ Xong · ⏸ Tạm hoãn · ↺ Làm lại từ Tiếp nhận). Chỉ đổi tiến độ app ghi,
-  không bấm gì trên VBDLIS. Nhiều TB: tick rồi chuột phải ▸ Đặt trạng thái (hoặc menu Chạy).
-  **TB đã làm tay trên VBDLIS phải đặt ○/◐ trước khi chạy**, nếu không app Tiếp nhận MỚI → hồ sơ TRÙNG.
-- **Chạy thử** (mặc định bật): dừng ngay trước nút ⚠ không hoàn tác được đầu tiên → ◇.
-- **Nút ⚠** (Lưu, Thực thi, Kết ISO, Trả hồ sơ):
-  - Trước khi bấm, app ghi mốc `bam`; khi thấy trang xác nhận thì ghi `xacnhan`.
-  - Nếu có lỗi sau khi đã bấm, TB chuyển sang **⚠ Cần kiểm tra tay** và các lượt sau không tự chạy lại TB đó.
-- **Khi gặp lỗi:**
-  - Cảnh báo: ghi lại rồi chạy tiếp.
-  - Hết thời gian chờ: thử lại tối đa 2 lần.
-  - Lỗi khác: bỏ TB đó, chuyển sang TB khác.
-  - Mất phiên đăng nhập hoặc Chrome sập: dừng luồng đó và trả TB về hàng đợi cho luồng khác.
-  - 5 TB lỗi liên tiếp: dừng luồng (circuit breaker).
-- **Tiến độ** lưu theo từng file Excel ở `%LOCALAPPDATA%\VbdlisAuto\state\`. Chỉ lưu số TB, trạng thái, bước và mã lỗi, không lưu tên hay số giấy tờ. Lần chạy sau bỏ qua TB đã xong.
-- **Xuất file kết quả**: tạo bản sao file gốc, thêm 7 cột Trạng thái | Bước | Lỗi | Cảnh báo | Thời điểm | Luồng | Ảnh lỗi và sheet *Tổng hợp*.
+### Công đoạn tự xác định
+
+App tự quyết định mỗi TB cần làm phần nào dựa trên trạng thái hiện tại — không cần chọn tay từng TB:
+
+| Trạng thái TB | Lượt chạy sẽ làm |
+|---|---|
+| Chưa chạy | A: Tiếp nhận → cấp SBN → Chuyển CV → B: Nhập đơn → Chuyển LĐ → dừng chờ |
+| ◐ Đã chuyển LĐ | C: Pháp lý → Lưu kho → Kết ISO → Thực thi → Trả hồ sơ → ✓ Xong |
+| ○ Đã tiếp nhận | B: Nhập đơn (theo Số biên nhận đã có) → Chuyển LĐ → dừng chờ |
+| ✓ Xong / ⏸ Tạm hoãn | Bỏ qua |
+
+**Dừng chờ Lãnh đạo ký** là bình thường: sau khi B xong, app không làm C ngay trong cùng lượt. Lượt chạy sau tự làm tiếp C khi thấy hồ sơ ở «Xử lý công việc».
+
+**Chạy lẻ ở màn hình đang mở** (menu **«Chạy → Chạy ở màn hình đang mở trên Chrome (chạy lẻ 1 bước)…»**, chỉ dùng ở chế độ Thật): bạn tự mở hồ sơ trên Chrome của 1 luồng; app đọc màn hình (chỉ đọc), nhận TB, hỏi lại rồi mới làm. Đang mở 1 cửa sổ tác vụ (vd. Nhập đơn đăng ký, Lưu kho hồ sơ quét) → app chỉ làm tác vụ đó; chỉ mở «Quy trình xử lý» → app làm hết giai đoạn đó, bỏ bước tìm hồ sơ. Màn hình app không làm được thì app báo lý do và không bấm gì.
+
+### Nút ⚠ — các bước không hoàn tác
+
+Các bước ⚠ (theo `engine.plan_steps`):
+- **1. Tiếp nhận:** `⚠ Lưu hồ sơ`, `⚠ Thực thi → Chuyên viên`.
+- **2. Nhập đơn:** `⚠ Lấy Số thứ tự hồ sơ`, `⚠ Lưu đơn – Hoàn tất`, `⚠ Thực thi → Lãnh đạo`.
+- **3. Hoàn tất:** `⚠ Cập nhật dữ liệu pháp lý`, `⚠ Lưu kho hồ sơ quét`, `⚠ Kết ISO`, `⚠ Thực thi → Trả kết quả`, `⚠ Trả hồ sơ`.
+
+Cách app giữ an toàn:
+- **Chạy thử** (mặc định bật): app làm các bước thường, tới bước ⚠ đầu tiên của TB thì dừng **trước** khi bấm; TB thành `◇ Chạy thử xong`, cột Bước ghi «Dừng trước «…»».
+- App ghi mốc `bam` ngay trước khi bấm, `xacnhan` khi trang xác nhận thành công.
+- Nếu lỗi sau khi đã bấm → TB chuyển sang **⚠ Cần kiểm tra tay**. Lượt sau không tự chạy lại. Ngoại lệ: lỗi mà app biết chắc trang chưa lưu gì (cửa sổ đã đóng) thì không khoá — lượt sau làm lại bước đó.
+- Giải quyết: kiểm tra VBDLIS, xác nhận xong bước đó, rồi bấm **«Đã kiểm»** (chuột phải dòng TB → «Đã kiểm — đánh dấu xong bước này»).
+
+### Kết ISO
+
+- Mặc định **«Tự Kết ISO»** bật (tab Cài đặt) → app tự bấm Kết ISO.
+- Nếu bỏ tích «Tự Kết ISO»: app dừng TB ngay trước nút Kết ISO, TB giữ nguyên `◐ Đã chuyển LĐ` (không khoá, không tính lỗi) và ghi cảnh báo `W-KETISO-TAY`. Bạn Kết ISO tay trên VBDLIS rồi bấm **«▶ Chạy»** lại: app thấy ô «Đã xử lý» của Kết ISO đã tích nên bỏ qua, làm tiếp Chuyển tiếp → Trả kết quả → Trả hồ sơ. Không cần «Đã kiểm».
+
+### Khi «⚠ Thực thi → Trả kết quả» bị khoá
+
+App tự bấm bước này (không có hộp hỏi riêng). Nếu lỗi sau khi đã bấm, TB vào `⚠ Cần kiểm tra tay`. Mở VBDLIS kiểm: nếu hồ sơ đã sang «Trả kết quả» thì bấm «Đã kiểm» → TB về `◐ Đã chuyển LĐ`, app ghi mốc xác nhận và lượt sau **chỉ mở lại hồ sơ rồi `⚠ Trả hồ sơ`** (không làm lại các tác vụ hay Thực thi).
+
+### Chạy lại lỗi kỹ thuật
+
+Nút **«» Chạy lại lỗi kỹ thuật (n)»** hiện trên bảng khi có TB lỗi mã K- (timeout, không tìm thấy nút, trang tải lại…). Bấm để chạy lại riêng các TB đó (như tick các TB đó rồi bấm «▶ Chạy»). Trong lúc chạy, lỗi K-TIMEOUT, K-KHONGTHAY, K-TRANG-LAI, K-CUASO-SAI đã được app tự thử lại tối đa 2 lần trước khi báo lỗi.
+
+### Xử lý lỗi
+
+| Loại lỗi | Hành động |
+|---|---|
+| Cảnh báo W- | Ghi lại, chạy tiếp |
+| Lỗi kỹ thuật K- (timeout…) | Thử lại tối đa 2 lần; nếu vẫn lỗi → TB `✗ Lỗi`, sang TB khác |
+| Mất phiên S-DANGXUAT, Chrome sập K-CRASH | Dừng luồng; TB chưa có mốc → trả lại hàng đợi. TB đã có mốc `bam` chưa xác nhận → `✗ Lỗi`: kiểm VBDLIS trước khi chạy lại |
+| 5 TB lỗi liên tiếp W-5TB-LIEN | Dừng luồng (cầu dao); xem chi tiết ở menu «Nâng cao → Cầu dao lỗi liên tiếp (W-5TB-LIEN)…» |
+| ⚠ Cần kiểm tra tay | Người dùng kiểm, bấm «Đã kiểm» |
+
+---
+
+## Chế độ nhẹ
+
+Bật ở **tab Cài đặt → «► Nâng cao» → ô tick «Chế độ nhẹ»**.
+Có hiệu lực từ lần mở Chrome tiếp theo.
+
+- Chrome mở với cờ `--blink-settings=imagesEnabled=false` (tắt ảnh).
+- Mặc định chặn thêm: `*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.woff *.woff2 *.ttf *.otf *.eot *google-analytics.com* *googletagmanager.com*`.
+- App tự bỏ mẫu nguy hiểm (`.js`, `.css`, `.json`, `.aspx`, `/api`...) — không làm hỏng form VBDLIS.
+- Ô «Ẩn khối» (bộ chọn CSS): app chèn `display:none`, không xóa phần tử. Không nhận `body`, `html`, `*`.
+
+---
+
+## Chạy app
+
+### Chạy file .exe
+
+```powershell
+dist\VbdlisAuto-BacLung.exe
+```
+
+Có thể kéo thả file `.xlsx` lên exe để nạp sẵn. Lần đầu mở mất vài giây (exe tự giải nén).
+Windows SmartScreen có thể cảnh báo — bấm **More info → Run anyway**.
+
+### Cài và chạy bằng Python
+
+Python 3.11+, Google Chrome đã cài sẵn.
+
+```powershell
+pip install openpyxl selenium websocket-client sider-captcha-solver
+```
+
+```powershell
+cd bac-lung\app_python
+python -X utf8 -m vbdlis_auto
+```
+
+Nạp sẵn file khi mở:
+
+```powershell
+python -X utf8 -m vbdlis_auto "D:\duong\dan\file.xlsx"
+```
+
+### Bản all-in-one (1 file duy nhất)
+
+```powershell
+cd bac-lung\app_python
+python -X utf8 vbdlis_auto_all_in_one.py
+```
+
+Không cần cài gói `vbdlis_auto`; toàn bộ mã nguồn các module nhúng sẵn trong file.
+
+### Build lại file .exe
+
+```powershell
+cd bac-lung\app_python
+.\build_exe.ps1
+```
+
+Cần `pip install pyinstaller openpyxl selenium`. File ra: `dist\VbdlisAuto-BacLung.exe`.
+
+### Chạy kiểm thử
+
+```powershell
+cd bac-lung\app_python
+python -X utf8 -m unittest -q
+```
+
+Hầu hết test không cần Chrome, không vào trang thật.
+
+---
 
 ## Cấu trúc mã
 
+Gói: `bac-lung/app_python/vbdlis_auto/`
+
 | File | Vai trò |
 |---|---|
-| `vbdlis_auto/ui.py` | Giao diện tkinter. Chỉ luồng chính đụng widget; sự kiện từ luồng chạy đọc qua `after(150)` |
-| `vbdlis_auto/engine.py` | Hàng đợi, các luồng, thử lại, khóa ⚠, tạm dừng/dừng. Có `DemoRunner` (mô phỏng) và `RealRunner` (gắn Chrome; bước nhập chưa port) |
-| `vbdlis_auto/chrome.py` | Mở Chrome theo luồng, đọc trạng thái qua DevTools, gắn Selenium, kiểm tra đăng nhập, ẩn/hiện |
-| `vbdlis_auto/excel_io.py` | Đọc `.xlsx` / `.csv`, xuất file kết quả |
-| `vbdlis_auto/parsing.py`, `validator.py` | Tách ô chủ/thửa/file; chạy các mã kiểm tra F/T/C/D/P |
-| `vbdlis_auto/catalog.py` | Bảng mã lỗi lúc chạy, lấy từ danh sách lỗi của tiện ích Chrome |
-| `vbdlis_auto/state.py`, `config.py` | Tiến độ bền vững; cài đặt `settings.json` |
-| `vbdlis_auto/tao_file_mau.py` | Tạo `mau_dung.xlsx` / `mau_co_loi.xlsx` (dữ liệu giả, TB 9101–9104) |
+| `ui.py` | Giao diện tkinter 4 bước; nguyên tắc «một việc – một chỗ» |
+| `engine.py` | Bộ chạy nhiều luồng; hàng đợi TB dùng chung; DemoRunner và RealRunner |
+| `np_lib.py` | Thư viện JS nghiệp vụ Bắc Lũng (Lưu kho nhiều Thông báo per thửa) |
+| `chrome.py` | Mở Chrome, kiểm phiên, giải CAPTCHA slider (dùng `sider-captcha-solver` do người dùng viết), ẩn/hiện |
+| `cdp.py` | Giao tiếp Chrome qua CDP (không chromedriver): đăng nhập tự động, HUD |
+| `config.py` | Thư mục dữ liệu, Settings dataclass, hằng số nghiệp vụ Bắc Lũng |
+| `excel_io.py` | Đọc .xlsx/.csv (ngang và dọc), xuất file kết quả |
+| `parsing.py` | Tách và chuẩn hóa dữ liệu ô Excel |
+| `validator.py` | Kiểm tra dữ liệu: ⛔ khóa Chạy, 🔧 tự chuẩn hóa, ⚠ cảnh báo |
+| `scan_dir.py` | Gán thư mục PDF hồ sơ quét (`TB <số>`) cho từng TB |
+| `sbn_match.py` | Dò Số biên nhận cho TB không có SBN (hồ sơ nhập từ máy khác) |
+| `catalog.py` | Danh mục mã lỗi lúc chạy (K-, W-, S-, M-) |
+| `state.py` | Tiến độ bền vững theo file Excel; mốc bam/xacnhan nút ⚠ |
+| `models.py` | Kiểu dữ liệu dùng chung (trạng thái TB, hằng mức lỗi) |
+| `tao_file_mau.py` | Tạo 2 file mẫu dữ liệu giả (`mau_dung.xlsx`, `mau_co_loi.xlsx`) |
+| `__main__.py` | Điểm vào: gọi `ui.main()` |
 
-Dữ liệu của app nằm ở `%LOCALAPPDATA%\VbdlisAuto\`: profiles, logs, anh-loi, state và settings.json. Có thể đổi chỗ bằng biến môi trường `VBDLIS_AUTO_HOME`.
+File mẫu Excel và thư mục scan mẫu: `bac-lung/mau-excel/`.
 
-## Việc tiếp theo
+### Dữ liệu trên máy
 
-1. Port các bước giai đoạn A sang `RealRunner.do`, lấy từ `page-setter.js` và `08_VBDLIS_DIEN_NHANH`.
-   - Thử trên một hồ sơ, bật Chạy thử.
-   - Sau đó mới mở khóa chế độ Thật.
-2. Port giai đoạn B, rồi C.
-3. Đã có `.exe` (PyInstaller). Nếu cần, chuyển sang WinForms theo README §11–12.
+Thư mục gốc: `%LOCALAPPDATA%\VbdlisAuto\` (đổi bằng biến môi trường `VBDLIS_AUTO_HOME`).
+
+| Thư mục con | Nội dung |
+|---|---|
+| `profiles\w1`, `w2`, … | Hồ sơ Chrome từng luồng (phiên đăng nhập) |
+| `logs\` | File nhật ký |
+| `anh-loi\` | Ảnh chụp màn hình khi lỗi |
+| `state\` | Tiến độ từng file Excel (hash đường dẫn) |
+| `settings.json` | Cài đặt app (không lưu mật khẩu, không lưu mã OTP) |
+| `sao-luu\` | Bản sao lưu file Excel trước khi sửa (giữ 30 bản gần nhất cho mỗi file) |
+
+---
+
+## Điểm cần xác nhận trên trang thật
+
+Các điểm sau chưa được kiểm chứng hoàn toàn trên trang VBDLIS thật — cần người dùng xác nhận khi chạy lần đầu:
+
+1. **Cột «Tên giấy tờ» / «Mô tả» trên trang Lưu kho**: app điền giống nhau cho 2 cột — `"Đơn đăng ký"` cho dòng DDK, `"TBT <tờ>_<thửa>"` cho dòng Thông báo thửa (TBXN dự phòng: `"Thông báo xác nhận kết quả đăng ký"`). Hai chữ này cố định trong code (`engine.scan_docs`, hằng `TEN_DON` / `TEN_TBXN`). Cột **«Loại»** thì lấy từ 2 ô tab Cài đặt «Loại của dòng ĐƠN ĐĂNG KÝ» / «Loại của dòng THÔNG BÁO THỬA …» (`loai_hsq_don` / `loai_hsq_thong_bao`).
+2. **Tên mục hồ sơ quét**: app chọn mục «Thông báo xác nhận kết quả đăng ký» cho dòng TBXN (fallback). Cần xác nhận tên mục này còn đúng với quy trình Bắc Lũng v44.
+3. **Cách đặt tên file TBT**: app bỏ dấu, đổi mọi ký tự không phải chữ / số thành khoảng trắng, rồi nhận dạng `… <tờ> <thửa> TB …` (vd. `CHUACOGIAY_07498_12_345-TB_signed.pdf`) hoặc `TBT <tờ> <thửa> …` (vd. `TBT 12_345.pdf`) — `parsing._TBT_RE` / `_TBT2_RE`. Nếu máy quét đặt tên theo mẫu khác thì cần thêm mẫu vào `parsing.py`.
+4. **Cột «Tên giấy tờ» phân biệt dòng cùng loại**: JS `HT_lkFile` dùng trường «Mô tả» bằng với «Tên giấy tờ» để phân biệt các dòng Thông báo cùng loại trên trang. Cần kiểm tra VBDLIS có cho phép hai dòng cùng Tên giấy tờ hay không.

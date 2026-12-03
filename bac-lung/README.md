@@ -22,4 +22,4 @@ Việt Yên đẩy Đơn đăng ký + 1 Thông báo, Bắc Lũng đẩy Đơn đ
 - Tên ngắn cũng nhận: `DDK.pdf`, `TBT <tờ>_<thửa>.pdf` (như thư mục mẫu), `TBXN….pdf` (1 Thông báo chung).
 - File không nhận ra loại thì bỏ qua, không đoán.
 
-Chọn thư mục này ở hộp **Dữ liệu**; app tự bật giai đoạn 3 (Hoàn tất & trả hồ sơ) và báo TB nào thiếu file.
+Chọn thư mục này ở hộp **2. Dữ liệu**; app tự bật giai đoạn 3 (Hoàn tất & trả hồ sơ) và báo TB nào thiếu file.

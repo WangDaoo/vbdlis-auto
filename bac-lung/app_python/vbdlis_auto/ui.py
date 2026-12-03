@@ -2,16 +2,17 @@
 
 ┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────────────┐
 │ 1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả        Tiếp theo: …                               │
-├────────────────────────────────────────────────────────────────────┬─────────────────────────────┤
-│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                   │ 1. Đăng nhập: trạng thái    │
-│  ô đếm · bảng luồng · bảng lỗi kiểm tra dữ liệu                    │    + nút «Đăng nhập…»       │
-├ Bảng dữ liệu Excel ────────────────────────────────────────────────┤ 2. Dữ liệu: file Excel,     │
-│ [Tìm…]         ✎ Sửa dữ liệu  » Chạy lại lỗi KT (khi có)  x/y dòng │    thư mục Thông báo        │
-│ [Tất cả][Chưa chạy][Dở dang][✓ Xong]…  (hàng riêng, tự xuống dòng) │ 3. Chạy: giai đoạn 1/2/3,   │
-│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Vấn đề / Lỗi │ …    │    Chạy thử, Ẩn Chrome      │
-├ Thông báo lỗi ───────────────┬ Nhật ký hoạt động ──────────────────┤                             │
-│ mã lỗi · TB · cách xử lý     │ giờ · luồng · việc đang làm         │ Điều khiển  ▶  ‖  ■         │
-├──────────────────────────────┴─────────────────────────────────────┴─────────────────────────────┤
+├──────────────────────────────────────────────────────────────────┬───────────────────────────────┤
+│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                 │ 1. Cài đặt · Phiên đăng nhập  │
+│  ô đếm · bảng luồng · bảng lỗi kiểm tra dữ liệu                  │    trạng thái + «Đăng nhập…»  │
+├ Bảng dữ liệu Excel ──────────────────────────────────────────────┤ 2. Dữ liệu: file Excel,       │
+│ [Tìm…]       ✎ Sửa dữ liệu  » Chạy lại lỗi KT (khi có)  x/y dòng │    thư mục Thông báo          │
+│ [Tất cả][Chưa chạy][Dở dang][✓ Xong][⏸ Hoãn]…  (hàng riêng)      │ 3. Chạy: giai đoạn 1/2/3,     │
+│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Vấn đề / Lỗi │ …  │    Chạy thử, Ẩn Chrome        │
+├ Thông báo lỗi ───────────────┬ Nhật ký hoạt động ────────────────┤ 4. Kết quả: Xuất, Ảnh lỗi     │
+│ mã lỗi · TB · cách xử lý     │ giờ · luồng · việc đang làm       │ Hồ sơ đang chọn  ‹ TB ›       │
+│                              │                                   │ Điều khiển: ▶ Chạy ‖ ■ (đáy)  │
+├──────────────────────────────┴───────────────────────────────────┴───────────────────────────────┤
 │ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                              Chế độ: Mô phỏng · Chạy thử         │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 Khung bên phải chạy suốt chiều cao cửa sổ (cạnh cả 3 tầng), «Điều khiển» luôn ở đáy khung – không bị cắt.
@@ -2378,8 +2379,9 @@ class App(tk.Tk):
         self.l_excel_hint = ttk.Label(box, textvariable=self.v_excel_hint, wraplength=px(262), justify="left")
         self.l_excel_hint.pack(fill="x", pady=(2, 0))
         ttk.Separator(box).pack(fill="x", pady=(6, 4))
-        self.l_dir_title = ttk.Label(box, text="Thư mục Thông báo (file PDF / ký số từng TB) – cần cho Tiếp nhận TB "
-                                               "mới và giai đoạn 3:", wraplength=px(262), justify="left")
+        # v44: Tiếp nhận không đính kèm file (P11 tắt) → thư mục chỉ cần cho giai đoạn 3
+        self.l_dir_title = ttk.Label(box, text="Thư mục Thông báo (file PDF ký số từng TB) – chỉ cần cho giai đoạn 3 "
+                                               "«Hoàn tất & trả hồ sơ»:", wraplength=px(262), justify="left")
         self.l_dir_title.pack(anchor="w")
         e_dir = ttk.Entry(box, textvariable=self.v_dir)
         e_dir.pack(fill="x", pady=(2, 0))
@@ -3096,9 +3098,11 @@ class App(tk.Tk):
         if new == ST_CHUYENLD and "→ Trả kết quả" in pend:
             extra = "\n\nLượt sau app chỉ còn mở lại hồ sơ và bấm «Trả hồ sơ» (không làm lại 5 tác vụ)."
         elif new == ST_CHUYENLD and (any(k in pend for k in QT_CODE_C) or "Kết ISO" in pend):
-            extra = ("\n\nLượt sau app làm tiếp 5 tác vụ: Cập nhật dữ liệu pháp lý / Kết ISO đã tích «Đã xử lý» thì bỏ qua; "
-                     "Giấy tờ đính kèm và Lưu kho hồ sơ quét thì app mở ra xem nội dung (đủ dòng + tập tin / đã có hồ sơ quét "
-                     "và ô đã tích thì chỉ Đóng). Tác vụ đã xong mà chưa tích «Đã xử lý» trên VBDLIS thì bạn tích tay trước.")
+            # v44: plan C không còn mở «Giấy tờ đính kèm» (Chuyển tiếp tích bù ô đó); tác vụ đã tích thì precheck bỏ qua
+            extra = ("\n\nLượt sau app làm tiếp 5 tác vụ: tác vụ đã tích «Đã xử lý» (Cập nhật dữ liệu pháp lý / "
+                     "Lưu kho hồ sơ quét / Kết ISO) thì bỏ qua; Lưu kho đã có đủ hồ sơ quét thì app chỉ tích «Đã xử lý», "
+                     "không đẩy lại file (thiếu giấy tờ thì app dừng, không thêm hồ sơ quét thứ hai). "
+                     "Tác vụ đã xong mà chưa tích «Đã xử lý» trên VBDLIS thì bạn tích tay trước.")
         if not messagebox.askyesno("Đã kiểm tay", (
                 f"TB {h.tb}: bạn đã mở VBDLIS và thấy bước «{pend}» ĐÃ thực hiện xong?\n\n"
                 f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.{extra}")):
