@@ -10,6 +10,7 @@ import queue
 import shutil
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -261,7 +262,8 @@ class StatusUi(unittest.TestCase):
             self.assertEqual(app.store.get(tb).get("done"), ST_TIEPNHAN)
 
     def test_da_kiem_5_tac_vu_van_la_cho_ld(self):
-        """Kiểm tay ở 5 tác vụ: chưa Chuyển tiếp → Trả kết quả nên chỉ về ◐, không ghi ✓ Xong."""
+        """Kiểm tay ở 5 tác vụ: chưa Chuyển tiếp → Trả kết quả nên chỉ về ◐, không ghi ✓ Xong. Đã Thực thi → Trả kết
+        quả mà chưa «Trả hồ sơ» cũng chỉ ◐ – lượt sau chỉ mở lại hồ sơ + Trả hồ sơ. Đã «Trả hồ sơ» mới ✓ Xong."""
         from vbdlis_auto import ui
         app = self.app
         app.load_file(self.excel)
@@ -285,12 +287,27 @@ class StatusUi(unittest.TestCase):
         new, pend = app._resolve_target(h)
         self.assertEqual(new, ST_CHUYENLD)
         self.assertIn("Kết ISO", pend)
-        # (3) đã bấm Thực thi → Trả kết quả thì mới là ✓ Xong
+        # (3) đã bấm Thực thi → Trả kết quả nhưng CHƯA «Trả hồ sơ» → vẫn ◐; ghi mốc xác nhận để lượt sau chỉ mở lại
+        #     hồ sơ + Trả hồ sơ (Engine._sau_thuc_thi), không làm lại 5 tác vụ
         h.errors = []
         app.store.mark(h.tb, "bam", "⚠ Thực thi → Trả kết quả")
+        new, pend = app._resolve_target(h)
+        self.assertEqual(new, ST_CHUYENLD)
+        with mock.patch.object(ui.messagebox, "askyesno", return_value=True) as ask:
+            app._mark_checked(h, new, pend)
+            self.assertIn("Trả hồ sơ", ask.call_args[0][1])
+        self.assertEqual(h.status, ST_CHUYENLD)
+        self.assertEqual(app.store.get(h.tb).get("done"), ST_CHUYENLD)
+        self.assertFalse(app.store.pending_marks(h.tb))
+        self.assertIn("⚠ Thực thi → Trả kết quả", app.store.mark_names(h.tb, "xacnhan"))
+        self.assertTrue(Engine._sau_thuc_thi(types.SimpleNamespace(store=app.store), h))
+        # (4) đã bấm «Trả hồ sơ» thì mới là ✓ Xong
+        h.status = ST_KIEMTAY
+        app.store.mark(h.tb, "bam", "⚠ Trả hồ sơ")
         self.assertEqual(app._resolve_target(h)[0], ST_XONG)
         # lỗi khác ở Chuyển tiếp → không tự đoán
         app.store.resolve_marks(h.tb, "thử")
+        h.step = "Chuyển tiếp → Trả kết quả"
         h.errors = ["K-CHUAPORT – x"]
         self.assertEqual(app._resolve_target(h)[0], "")
 

@@ -6,6 +6,7 @@ import queue
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import openpyxl
 
@@ -148,11 +149,15 @@ class WriteSbnTest(unittest.TestCase):
         self.assertEqual(got, {"9901": "749812026000001", "9902": "749812026000099"})
 
     def test_p11_bo_qua_tb_da_tiep_nhan(self):
-        """Bật Tiếp nhận, chưa gán thư mục, TB chưa có số: chặn P11 – trừ TB app ghi là đã qua Tiếp nhận."""
+        """v44: Tiếp nhận không đính kèm file → bật Tiếp nhận, chưa gán thư mục, TB chưa có số vẫn không bị chặn.
+        Luật P11 cũ (cờ validator.KIEM_FILE_TIEP_NHAN): chặn P11 – trừ TB app ghi là đã qua Tiếp nhận."""
         ds = validator.validate(excel_io.load(self.xlsx), stage_a=True)
-        self.assertEqual({h.tb: h.blocked for h in ds.hoso}, {"9901": True, "9902": False})
-        ds = validator.validate(excel_io.load(self.xlsx), stage_a=True, da_tiep_nhan={"9901"})
         self.assertFalse([h.tb for h in ds.hoso if h.blocked])
+        with mock.patch.object(validator, "KIEM_FILE_TIEP_NHAN", True):
+            ds = validator.validate(excel_io.load(self.xlsx), stage_a=True)
+            self.assertEqual({h.tb: h.blocked for h in ds.hoso}, {"9901": True, "9902": False})
+            ds = validator.validate(excel_io.load(self.xlsx), stage_a=True, da_tiep_nhan={"9901"})
+            self.assertFalse([h.tb for h in ds.hoso if h.blocked])
 
     def test_chi_con_buoc_5(self):
         """TB đánh dấu đã xong 2 bước + chỉ bật giai đoạn C → engine chỉ chạy Hoàn tất, không Tiếp nhận/Nhập đơn."""

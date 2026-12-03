@@ -50,7 +50,7 @@ RUNTIME = {
     'W-5TB-LIEN': ('any', 'stop_worker', '5 TB liên tiếp tạm hoãn không làm được bước nào – có thể trang đổi giao diện hoặc mạng lỗi'),
     'W-TRUNG-THUA-ALL': ('A', 'skip_tb', 'Mọi thửa của TB <x> đều bị bỏ qua – không còn thửa nào để tiếp nhận'),
     'W-NHIEU-TB-MADON': ('B', 'skip_tb', 'Mã đơn <x> khớp cả TB <a>, <b>, … (dữ liệu trùng số biên nhận) – chọn đúng TB rồi bấm Chạy cả TB'),
-    'W-TAIKHOAN': ('B', 'skip_tb', 'Tài khoản đang đăng nhập là "<me>", khác tài khoản chuyên viên trong cài đặt ("<acc>") – sửa ở tab Biên nhận'),
+    'W-TAIKHOAN': ('B', 'skip_tb', 'Tài khoản đang đăng nhập là "<me>", khác ô «Tài khoản đang dùng» trong cài đặt ("<acc>") – sửa ở tab Cài đặt, mục «Tài khoản chuyển tiếp»'),
 }
 
 ACTION_VI = {

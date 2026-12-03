@@ -25,6 +25,11 @@ MDSD_BIET = {
 }
 MDSD_RE = re.compile(r"^[A-Z]{2,4}(\+[A-Z]{2,4})*$")
 THOI_HAN_RE = re.compile(r"^(lau dai|(\d{1,3}) nam|(?:den (?:ngay )?)?(\d{1,2})/(\d{1,2})/(\d{4}))$")
+# v44 – nghiệp vụ như Việt Yên: Tiếp nhận KHÔNG đính kèm file (bỏ luật P11 «thiếu file gắn ở Tiếp nhận»);
+# Lưu kho chỉ đẩy Đơn đăng ký + Thông báo thửa, KHÔNG đẩy Giấy tờ (bỏ nhắc P10 và P07/P09/P02/P03 cho file Giấy tờ).
+# Giữ nguyên code các luật cũ – đặt True để bật lại.
+KIEM_FILE_TIEP_NHAN = False
+KIEM_FILE_GIAY_TO = False
 
 
 def _quote(v) -> str:
@@ -234,18 +239,19 @@ def _check_tb(h: HoSo) -> None:
 
 def _check_files(h: HoSo) -> None:
     # Lưu kho (từ v44): Đơn đăng ký + Thông báo từng thửa (không có TBT thì TBXN), bản ký số; Giấy tờ không đẩy
-    # (P10 chỉ còn là nhắc nhở – giữ lại)
+    # → mặc định không kiểm file Giấy tờ (KIEM_FILE_GIAY_TO – giữ code P10 và phần Giấy tờ của P07/P09/P02/P03)
     chon = P.chon_file(h.files, h.thua)
     for label in chon["thieu"]:
         _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
-    if not chon["gt"]:
+    if KIEM_FILE_GIAY_TO and not chon["gt"]:
         _add(h, "P10", WARN, f"TB {h.tb}: không có file Giấy tờ (GIAY TO…pdf) – Hoàn tất chỉ tải Đơn đăng ký "
                              "và Thông báo thửa", "File hồ sơ")
-    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+    kinds = (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")) if KIEM_FILE_GIAY_TO else (("DDK", "Đơn đăng ký"),)
+    for kind, label in kinds:
         n = sum(1 for f in h.files if f["kind"] == kind and f.get("signed"))
         if n > 1:
             _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} đã ký – app lấy file đầu, kiểm lại", "File hồ sơ")
-    for kind, label in (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")):
+    for kind, label in kinds:
         if any(f["kind"] == kind for f in h.files) and not any(f["kind"] == kind and f.get("signed") for f in h.files):
             _add(h, "P09", WARN, f"TB {h.tb}: file {label} chưa phải bản ký số (_signed) – kiểm lại", "File hồ sơ")
     pairs = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
@@ -256,6 +262,8 @@ def _check_files(h: HoSo) -> None:
                 _add(h, "P04", WARN, f"TB {h.tb}: file {os.path.basename(f['path'])} là thông báo thửa "
                                      f"{f.get('to')}_{f.get('thua')} – không thuộc TB này, sẽ bỏ qua", "File hồ sơ")
         if f.get("kind") in ("DDK", "GT", "TBT"):
+            if f["kind"] == "GT" and not KIEM_FILE_GIAY_TO:
+                continue                                    # Giấy tờ không đẩy lên Lưu kho → không chặn vì file này
             if len(f["path"]) >= 260:
                 _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
             elif not os.path.isfile(f["path"]) or not f["path"].lower().endswith(".pdf"):
@@ -286,7 +294,8 @@ def _check_files(h: HoSo) -> None:
 def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_nhan=()) -> Dataset:
     """Chạy toàn bộ kiểm tra lên Dataset (giữ nguyên issue T01/T02 đã có lúc đọc).
 
-    stage_a: có chạy Tiếp nhận → TB chưa có Số biên nhận phải có file gắn ở Tiếp nhận (TB thửa đầu hoặc Đơn).
+    stage_a: có chạy Tiếp nhận → TB chưa có Số biên nhận phải có file gắn ở Tiếp nhận (TB thửa đầu hoặc Đơn)
+             – luật P11 cũ, chỉ khi KIEM_FILE_TIEP_NHAN (v44: Tiếp nhận không đính kèm file, như Việt Yên).
     da_tiep_nhan: TB đã xong Tiếp nhận theo tiến độ app (kể cả đánh dấu tay) – lượt này không Tiếp nhận lại.
     """
     da_tiep_nhan = set(da_tiep_nhan or ())
@@ -297,7 +306,7 @@ def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_
         _check_tb(h)
         if stage_c:
             _check_files(h)
-        if (stage_a and h.tb not in da_tiep_nhan and not h.so_bien_nhan
+        if (KIEM_FILE_TIEP_NHAN and stage_a and h.tb not in da_tiep_nhan and not h.so_bien_nhan
                 and not P.chon_file(h.files, h.thua)["tiep_nhan"]):
             _add(h, "P11", BLOCK, f"TB {h.tb}: thiếu file gắn ở Tiếp nhận (TBT <tờ>_<thửa>.pdf hoặc DDK.pdf) – "
                                   "gán thư mục TB trước khi chạy Tiếp nhận. Nếu TB ĐÃ tiếp nhận trên VBDLIS: "

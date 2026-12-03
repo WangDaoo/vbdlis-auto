@@ -90,7 +90,7 @@ def judge_login(names, tai_khoan: str) -> tuple[bool, str]:
         if acc:
             return False, f"W-TAIKHOAN – không thấy {acc} ở đầu trang (thấy: {', '.join(ns[:5])})"
         return False, (f"S-DANGXUAT – thấy nhiều chữ giống tên tài khoản ({', '.join(ns[:5])}) – "
-                       "điền ô Tài khoản chuyên viên ở Cài đặt")
+                       "điền ô «Tài khoản đang dùng» ở tab Cài đặt")
     me = ns[0]
     if acc and me != acc:
         return False, f"W-TAIKHOAN – đang đăng nhập {me}, khác tài khoản cài đặt {acc}"

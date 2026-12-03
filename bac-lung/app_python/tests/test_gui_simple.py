@@ -235,37 +235,48 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
         self.assertTrue(app.b_run.instate(["!disabled"]))
 
     def test_chua_gan_thu_muc_moi_cho_cung_bao_chon_thu_muc(self):
-        """TB chưa có số biên nhận → Tiếp nhận cần file trong thư mục Thông báo (P11). Chưa gán thư mục: thanh bước,
-        dải «Chờ bạn», lý do khoá nút Chạy và dòng kế hoạch hộp 3 cùng bảo «chọn thư mục ở hộp 2» – không bảo «sửa
-        Excel» (Excel không sai)."""
+        """v44: Tiếp nhận không đính kèm file (như Việt Yên) → TB chưa có số biên nhận KHÔNG cần thư mục Thông báo:
+        chưa gán thư mục vẫn chạy được, gợi ý chỉ nói thư mục «chỉ cần cho giai đoạn 3».
+        Luật P11 cũ (cờ validator.KIEM_FILE_TIEP_NHAN): thanh bước, dải «Chờ bạn», lý do khoá nút Chạy và dòng kế
+        hoạch hộp 3 cùng bảo «chọn thư mục ở hộp 2» – không bảo «sửa Excel» (Excel không sai)."""
         app = self.app
-        # file mẫu: 3/4 TB chưa có số biên nhận → vẫn chạy được TB còn lại, nhưng việc nên làm tiếp là gán thư mục
-        app.load_file(GOOD)
-        app.update_idletasks()
-        n11 = app._n_can_thu_muc()
-        self.assertTrue(0 < n11 < len(app.ds.hoso), n11)
-        self.assertTrue(app._can_run()[0])
-        self.assertEqual(app.steps_lbl["du"].cget("fg"), ui.AMBER)
-        self.assertEqual(app._stepper_cur, "du")
-        self.assertIn("thư mục Thông báo", str(app.l_step_next.cget("text")))
-        self.assertEqual(app._banner_key, "skip")
-        self.assertIn("thư mục Thông báo", str(app.l_banner.cget("text")))
-        self.assertNotIn("sửa Excel", str(app.l_banner.cget("text")))
-        # mọi TB chưa có số biên nhận (dữ liệu giả) → khoá nút Chạy; lý do nói chọn thư mục
         p = os.path.join(SAMPLES, "mau_chua_so_bien_nhan.xlsx")
         tao_file_mau._write(p, [[r[0], ""] + r[2:] for r in tao_file_mau.GOOD])
+        # mặc định: mọi TB chưa có số biên nhận (dữ liệu giả) vẫn chạy được, không đòi thư mục
         app.load_file(p)
         app.update_idletasks()
-        self.assertEqual(app._n_can_thu_muc(), len(app.ds.hoso))
-        ok, why = app._can_run()
-        self.assertFalse(ok)
-        self.assertIn("thư mục Thông báo", why)
-        self.assertNotIn("sửa file Excel", why)
-        self.assertEqual(app._banner_key, "why")
-        self.assertIn("thư mục Thông báo", str(app.l_banner.cget("text")))
-        self.assertIn("thư mục Thông báo", str(app.l_auto.cget("text")))
-        self.assertEqual(app.steps_lbl["du"].cget("fg"), ui.RED)
-        self.assertEqual(app._stepper_cur, "du")
+        self.assertEqual(app._n_can_thu_muc(), 0)
+        self.assertFalse([h.tb for h in app.ds.hoso if h.blocked])
+        self.assertTrue(app._can_run()[0])
+        self.assertTrue(app.b_run.instate(["!disabled"]))
+        self.assertNotIn(app._banner_key, ("skip", "why"))
+        self.assertIn("chỉ cần cho giai đoạn 3", app.v_dir_hint.get())
+        with mock.patch.object(ui.validator, "KIEM_FILE_TIEP_NHAN", True):
+            # file mẫu: 3/4 TB chưa có số biên nhận → vẫn chạy được TB còn lại, nhưng việc nên làm tiếp là gán thư mục
+            app.load_file(GOOD)
+            app.update_idletasks()
+            n11 = app._n_can_thu_muc()
+            self.assertTrue(0 < n11 < len(app.ds.hoso), n11)
+            self.assertTrue(app._can_run()[0])
+            self.assertEqual(app.steps_lbl["du"].cget("fg"), ui.AMBER)
+            self.assertEqual(app._stepper_cur, "du")
+            self.assertIn("thư mục Thông báo", str(app.l_step_next.cget("text")))
+            self.assertEqual(app._banner_key, "skip")
+            self.assertIn("thư mục Thông báo", str(app.l_banner.cget("text")))
+            self.assertNotIn("sửa Excel", str(app.l_banner.cget("text")))
+            # mọi TB chưa có số biên nhận (dữ liệu giả) → khoá nút Chạy; lý do nói chọn thư mục
+            app.load_file(p)
+            app.update_idletasks()
+            self.assertEqual(app._n_can_thu_muc(), len(app.ds.hoso))
+            ok, why = app._can_run()
+            self.assertFalse(ok)
+            self.assertIn("thư mục Thông báo", why)
+            self.assertNotIn("sửa file Excel", why)
+            self.assertEqual(app._banner_key, "why")
+            self.assertIn("thư mục Thông báo", str(app.l_banner.cget("text")))
+            self.assertIn("thư mục Thông báo", str(app.l_auto.cget("text")))
+            self.assertEqual(app.steps_lbl["du"].cget("fg"), ui.RED)
+            self.assertEqual(app._stepper_cur, "du")
 
     # ---------------------------------------------------------------- tab, tiêu đề, hộp đăng nhập
     def test_tab_va_tieu_de(self):
@@ -369,6 +380,56 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
             except tk.TclError:
                 return ""
         self.assertGreater([title(w) for w in order].index("Hồ sơ đang chọn"), idx[3])
+
+    def test_khung_phai_suot_chieu_cao_va_hang_loc_du_nut(self):
+        """v44: khung bên phải (hộp 1–4 + «Điều khiển») chạy suốt chiều cao cửa sổ, cạnh cả 3 tầng – không nằm trong
+        tầng trên hay các ô kéo giãn nên không bị cắt. Hàng lọc: «✎ Sửa dữ liệu» / «Chạy lại lỗi kỹ thuật» gói bên
+        phải TRƯỚC ô tìm + chip (luôn còn chỗ). Nhãn nút nói bằng lời, không còn «§»."""
+        app = self.app
+        app.update_idletasks()
+        for w in (app.side, app.side_fixed):
+            self.assertTrue(_inside(w, app._side_wrap), str(w))
+            self.assertFalse(_inside(w, app.pw), str(w))
+            self.assertFalse(_inside(w, app.top), str(w))
+        self.assertFalse(_inside(app._side_wrap, app.pw))
+        bar = app.b_edit.master
+        self.assertIs(app._chip_flow.master, bar)
+        order = bar.pack_slaves()
+        for w in (app.b_edit, app.b_retry):
+            self.assertLess(order.index(w), order.index(app._chip_flow), str(w))
+        self.assertIn("Sửa dữ liệu", str(app.b_edit.cget("text")))
+        self.assertEqual(str(app.b_retry.cget("text")), "Chạy lại lỗi kỹ thuật (0)")
+        btns = _texts(app, BUTTON_CLASSES)
+        for t in ("Tạo file mẫu…", "Xuất TB lỗi…"):
+            self.assertIn(t, btns)
+        self.assertFalse([t for t in btns if "§" in t], btns)
+
+    def test_chip_loc_tu_xuong_dong(self):
+        """Thiếu chỗ thì chip lọc xuống dòng (không chip nào bị cắt / che nút), đủ chỗ thì 1 hàng; chip «Đang lọc TB …»
+        chỉ hiện khi đang lọc theo 1 TB."""
+        app = self.app
+        flow = app._chip_flow
+        app.update_idletasks()
+        shown = [w for w in flow._items if flow._on.get(str(w))]
+        self.assertGreaterEqual(len(shown), 2)
+        with mock.patch.object(flow, "winfo_width", return_value=160):
+            flow.relayout()
+            self.assertGreater(flow.rows(), 1)
+            for w in flow._items:
+                self.assertEqual(bool(w.place_info()), bool(flow._on.get(str(w))), str(w))
+        with mock.patch.object(flow, "winfo_width", return_value=100000):
+            flow.relayout()
+            self.assertEqual(flow.rows(), 1)
+        self.assertFalse(app.b_tbchip.place_info())
+        app.load_file(GOOD)
+        app.update_idletasks()
+        tb = app.ds.hoso[0].tb
+        app.selected_tb = tb
+        app._paint_tbchip()
+        self.assertTrue(app.b_tbchip.place_info())
+        self.assertIn(str(tb), str(app.b_tbchip.cget("text")))
+        app._clear_tb_filter()
+        self.assertFalse(app.b_tbchip.place_info())
 
     def test_dong_tiep_theo_dan_toi_dung_cho(self):
         """Khung bên phải thấp (cửa sổ nhỏ) → chọn file Excel xong, khung tự cuộn tới hộp của bước tiếp theo; bấm

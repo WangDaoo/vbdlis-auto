@@ -1,18 +1,20 @@
 """Giao diện tkinter – một cửa sổ, đi theo 4 bước cố định: 1 Cài đặt → 2 Dữ liệu → 3 Chạy → 4 Kết quả.
 
-┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────┐
-│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                 │ [1 Cài đặt][2 Dữ liệu]… │
-│  ô đếm · bảng luồng · bảng lỗi kiểm tra §5                        │ Bước tiếp: …            │
-│                                                                   │ 1. Đăng nhập (trạng thái)│
-│                                                                   │ 2. Dữ liệu (file, thư mục│
-│                                                                   │    Thông báo)           │
-│                                                                   │ 3. Chạy (giai đoạn 1/2/3,│
-│                                                                   │    Chạy thử, Ẩn Chrome) │
-│                                                                   │ Điều khiển  ▶ ‖ ■       │
-├ Bảng dữ liệu Excel  Tìm [   ] [Tất cả][Chưa chạy][Dở dang][Kiểm tay][Lỗi Excel][Lỗi chạy] ┤
-│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Luồng │ Vấn đề / Lỗi │ Cảnh báo │ Thời điểm │
-├ Thông báo lỗi ───────────────────────────┬ Nhật ký hoạt động ─────────────────────────────┤
-└ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                          Chế độ: Mô phỏng · Chạy thử ─────┘
+┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────────────┐
+│ 1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả        Tiếp theo: …                               │
+├────────────────────────────────────────────────────────────────────┬─────────────────────────────┤
+│ [Tổng quan][Luồng & đăng nhập][Giấy tờ][Cài đặt]                   │ 1. Đăng nhập: trạng thái    │
+│  ô đếm · bảng luồng · bảng lỗi kiểm tra dữ liệu                    │    + nút «Đăng nhập…»       │
+├ Bảng dữ liệu Excel ────────────────────────────────────────────────┤ 2. Dữ liệu: file Excel,     │
+│ [Tìm…] [Tất cả][Chưa chạy][Dở dang][Kiểm tay]…  ✎ Sửa dữ liệu      │    thư mục Thông báo        │
+│        (nút lọc thiếu chỗ thì tự xuống dòng, không bị cắt)         │ 3. Chạy: giai đoạn 1/2/3,   │
+│ □ │ Số TB │ Số biên nhận │ Trạng thái │ Bước │ Vấn đề / Lỗi │ …    │    Chạy thử, Ẩn Chrome      │
+├ Thông báo lỗi ───────────────┬ Nhật ký hoạt động ──────────────────┤                             │
+│ mã lỗi · TB · cách xử lý     │ giờ · luồng · việc đang làm         │ Điều khiển  ▶  ‖  ■         │
+├──────────────────────────────┴─────────────────────────────────────┴─────────────────────────────┤
+│ Tổng N TB · ✓ · ◐ · ⚠ · ✗ · Chờ                              Chế độ: Mô phỏng · Chạy thử         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+Khung bên phải chạy suốt chiều cao cửa sổ (cạnh cả 3 tầng), «Điều khiển» luôn ở đáy khung – không bị cắt.
 Một việc – một chỗ: Số luồng / Đăng nhập / Thư mục phiên Chrome chỉ ở tab «Luồng & đăng nhập»; Chạy thử / Ẩn Chrome
 và 3 ô giai đoạn chỉ ở hộp «3. Chạy»; thư mục Thông báo chỉ ở hộp «2. Dữ liệu»; còn lại ở tab «Cài đặt».
 Chọn một dòng → các tab phía trên chỉ hiện TB đó. Cột □ chọn dòng để «Chạy (n dòng đã chọn)».
@@ -35,7 +37,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import catalog, cdp, chrome, config, excel_io, sbn_match, scan_dir, validator
 from . import parsing as P
-from .engine import DONE_LEVEL, QT_CODE_C, STAGE_LEVEL, VARIANT_NAME, WIN_NAME, Engine, here_plan, read_screen
+from .engine import (DONE_LEVEL, QT_CODE_C, STAGE_LEVEL, STEP_THUCTHI_KQ, VARIANT_NAME, WIN_NAME, Engine, here_plan,
+                     read_screen)
 from .models import (BLOCK, FIX, ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY,
                      ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo)
 from .state import StateStore
@@ -551,6 +554,80 @@ class ScrollFrame(ttk.Frame):
                 self.sb.pack_forget()
         elif not self.sb.winfo_ismapped():
             self.sb.pack(side="right", fill="y", before=self.canvas)
+
+
+class _Flow(ttk.Frame):
+    """Hàng nút tự xuống dòng khi thiếu chỗ (như hàng nhãn lọc của Gmail / Outlook) – không nút nào bị cắt mất.
+    Nút con tạo với master=self rồi add(w); show(w, on) ẩn / hiện mà vẫn giữ thứ tự."""
+
+    def __init__(self, master, padx: int = 4, pady: int = 2):
+        super().__init__(master)
+        self._items: list = []
+        self._on: dict = {}
+        self._gap = (padx, pady)
+        self._job = None
+        self._h = 0
+        self.bind("<Configure>", lambda e: self._later())
+
+    def add(self, w, on: bool = True):
+        self._items.append(w)
+        self._on[str(w)] = bool(on)
+        w.bind("<Configure>", lambda e: self._later(), add="+")   # đổi chữ → đổi rộng → xếp lại
+        self.relayout()
+        return w
+
+    def show(self, w, on: bool) -> None:
+        if self._on.get(str(w)) != bool(on):
+            self._on[str(w)] = bool(on)
+            self.relayout()
+
+    def _later(self) -> None:
+        if self._job is None:
+            try:
+                self._job = self.after_idle(self.relayout)
+            except tk.TclError:
+                pass
+
+    def relayout(self) -> None:
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+        try:
+            width = self.winfo_width()
+            if width <= 1:
+                width = 1 << 20          # chưa vẽ: xếp 1 hàng; <Configure> sẽ xếp lại theo bề rộng thật
+            gx, gy = self._gap
+            x = y = row_h = 0
+            for w in self._items:
+                if not self._on.get(str(w)):
+                    w.place_forget()
+                    continue
+                ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+                if x and x + ww > width:
+                    x, y, row_h = 0, y + row_h + gy, 0
+                w.place(x=x, y=y)
+                x += ww + gx
+                row_h = max(row_h, wh)
+            h = max(1, y + row_h)
+            if h != self._h:
+                self._h = h
+                self.configure(height=h)
+        except tk.TclError:
+            pass
+
+    def rows(self) -> int:
+        """Số hàng đang xếp (để kiểm thử)."""
+        ys = set()
+        for w in self._items:
+            if self._on.get(str(w)):
+                try:
+                    ys.add(int(w.place_info().get("y", 0)))
+                except (tk.TclError, ValueError):
+                    pass
+        return len(ys)
 
 
 # ====================================================================== cài đặt
@@ -1726,8 +1803,14 @@ class App(tk.Tk):
         head = ttk.Frame(self)
         head.pack(fill="x", padx=6, pady=(6, 0))
         self._build_stepper(head)
-        self.pw = ttk.PanedWindow(self, orient="vertical")
-        self.pw.pack(fill="both", expand=True, padx=6, pady=(4, 0))
+        # v44: khung bên phải (1. Đăng nhập · 2. Dữ liệu · 3. Chạy · Điều khiển) chạy SUỐT chiều cao, cạnh cả 3 tầng
+        # (tab · bảng dữ liệu · thông báo / nhật ký). Trước đây nó nằm trong tầng trên nên hộp «3. Chạy» bị cắt.
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=6, pady=(4, 0))
+        self._side_wrap = ttk.Frame(body)
+        self._side_wrap.pack(side="right", fill="y", padx=(6, 0))
+        self.pw = ttk.PanedWindow(body, orient="vertical")
+        self.pw.pack(side="left", fill="both", expand=True)
         self.top, self.mid, self.bot = ttk.Frame(self.pw), ttk.Frame(self.pw), ttk.Frame(self.pw)
         self.pw.add(self.top, weight=5)
         self.pw.add(self.mid, weight=3)
@@ -1742,8 +1825,8 @@ class App(tk.Tk):
         if h < 200:
             self.after(100, self._init_sashes)
             return
-        self.pw.sashpos(0, int(h * 0.52))
-        self.pw.sashpos(1, int(h * 0.79))
+        self.pw.sashpos(0, int(h * 0.40))   # v44: tầng trên chỉ còn các tab – nhường chỗ cho bảng dữ liệu
+        self.pw.sashpos(1, int(h * 0.78))
 
     def _toggle_top(self):
         """Không dùng từ v44 (nút «▲ Thu gọn trên» đã ẩn khỏi giao diện) – giữ lại."""
@@ -1833,8 +1916,10 @@ class App(tk.Tk):
         self._dir_hint_labels: list[ttk.Label] = []
         self._dir_clear_btns: list[ttk.Button] = []
         self._dir_open_btns: list[ttk.Button] = []
-        wrap = ttk.Frame(p)
-        wrap.pack(side="right", fill="y", padx=(6, 0))
+        wrap = getattr(self, "_side_wrap", None)
+        if wrap is None:         # dựng tầng trên riêng (không qua _build): thanh bên nằm trong tầng trên như bản cũ
+            wrap = ttk.Frame(p)
+            wrap.pack(side="right", fill="y", padx=(6, 0))
         self.side_fixed = ttk.Frame(wrap)
         self.side_fixed.pack(side="bottom", fill="x")
         # thanh 4 bước (1. Cài đặt → 2. Dữ liệu → 3. Chạy → 4. Kết quả) dựng ở _build, ngang đầu cửa sổ
@@ -2076,7 +2161,7 @@ class App(tk.Tk):
         lf.grid_remove()
         lf.master.columnconfigure(3, weight=0, uniform="")
         self.tv_ov = self._table(t, [("Mã", 60), ("Mức", 110), ("Số TB", 70), ("Vị trí", 110),
-                                     ("Nội dung kiểm tra dữ liệu (§5)", 520)], ("Nội dung kiểm tra dữ liệu (§5)",),
+                                     ("Nội dung kiểm tra dữ liệu", 520)], ("Nội dung kiểm tra dữ liệu",),
                                  height=4)
         _Tip.set(tv, "Bấm đúp một luồng để ẩn/hiện cửa sổ Chrome · chuột phải: mở Chrome, kiểm phiên · "
                      "xem đủ mọi luồng ở tab «Luồng & đăng nhập»")
@@ -2314,8 +2399,8 @@ class App(tk.Tk):
         self.l_side_dir_hint = ttk.Label(box, textvariable=self.v_dir_hint, wraplength=px(262), justify="left")
         self.l_side_dir_hint.pack(fill="x", pady=(2, 0))
         self._dir_hint_labels.append(self.l_side_dir_hint)
-        b1, self.b_exp_iss = self._two_buttons(box, ("File mẫu §4", self._make_sample),
-                                               ("Xuất TB lỗi §5", self._export_issues))
+        b1, self.b_exp_iss = self._two_buttons(box, ("Tạo file mẫu…", self._make_sample),
+                                               ("Xuất TB lỗi…", self._export_issues))
         _Tip.set(b1, "Tạo file Excel mẫu (dữ liệu giả) đúng các cột app đọc")
         _Tip.set(self.b_exp_iss, "Xuất toàn bộ lỗi / cảnh báo kiểm tra dữ liệu ra file …_loi_<giờ>.xlsx để sửa Excel")
 
@@ -2482,9 +2567,22 @@ class App(tk.Tk):
         lf.pack(fill="both", expand=True)
         bar = ttk.Frame(lf)
         bar.pack(fill="x", pady=(0, 4))
+        # v44: nút bên phải xếp TRƯỚC nên luôn đủ chỗ (trước đây «✎ Sửa dữ liệu» bị đẩy mất khi cửa sổ hẹp);
+        # các nút lọc nằm trong _Flow – thiếu chỗ thì tự xuống dòng thay vì bị cắt
+        self.l_shown = ttk.Label(bar, text="", foreground=MUTED)
+        self.l_shown.pack(side="right", anchor="n", pady=(px(4), 0))
+        self.b_collapse = ttk.Button(bar, text="▲ Thu gọn trên", command=self._toggle_top)
+        self.b_collapse.pack(side="right", anchor="n", padx=(0, 8))
+        self.b_retry = ttk.Button(bar, text="Chạy lại lỗi kỹ thuật (0)", command=self._retry_k)
+        self.b_retry.pack(side="right", anchor="n", padx=(0, 8))
+        self.b_edit = b_edit = ttk.Button(bar, text="✎ Sửa dữ liệu", command=self.open_editor)
+        b_edit.pack(side="right", anchor="n", padx=(0, 4))
+        _Tip.set(b_edit, "Thêm / sửa / xoá dòng, thêm TB mới, nạp thêm từ CSV/Excel – lưu vào chính file đang nạp (Ctrl+E)")
+        _Tip.set(self.b_retry, "Chạy lại các TB lỗi kỹ thuật (mã K-: hết giờ chờ, mất kết nối…) – "
+                               "không đụng TB lỗi dữ liệu")
         self.v_search = tk.StringVar()
         e = ttk.Entry(bar, textvariable=self.v_search, width=26)
-        e.pack(side="left", padx=(0, 8))
+        e.pack(side="left", anchor="n", padx=(0, 8))
         e.bind("<Escape>", lambda ev: self.v_search.set(""))
         _Tip.set(e, "Tìm theo số TB, số biên nhận hoặc tên chủ (Esc để xóa)")
         ph = tk.Label(bar, text="Tìm Số TB / Số biên nhận…", bg=CARD, fg="#8a8a8a", font=(F, 9), cursor="xterm")
@@ -2503,25 +2601,19 @@ class App(tk.Tk):
         e.bind("<FocusOut>", _ph, add="+")
         self.after_idle(_ph)
         self.v_search.trace_add("write", lambda *a: (_ph(), self._fill_grid()))
+        self._chip_flow = _Flow(bar, padx=px(4), pady=px(3))
+        self._chip_flow.pack(side="left", fill="x", expand=True)
         self.chips = {}
         for key, label in CHIPS:
-            b = ttk.Button(bar, text=label, style="Chip.TButton", command=lambda k=key: self._set_filter(k))
-            b.pack(side="left", padx=(0, 4))
+            b = ttk.Button(self._chip_flow, text=label, style="Chip.TButton",
+                           command=lambda k=key: self._set_filter(k))
+            self._chip_flow.add(b)
             if key in CHIP_HINT:
                 _Tip.set(b, CHIP_HINT[key])
             self.chips[key] = (b, label)
-        self.b_tbchip = ttk.Button(bar, text="", style="ChipOn.TButton", command=self._clear_tb_filter)
+        self.b_tbchip = ttk.Button(self._chip_flow, text="", style="ChipOn.TButton", command=self._clear_tb_filter)
+        self._chip_flow.add(self.b_tbchip, on=False)
         _Tip.set(self.b_tbchip, "Các tab phía trên đang chỉ hiện TB này – bấm để bỏ lọc")
-        self.l_shown = ttk.Label(bar, text="", foreground=MUTED)
-        self.l_shown.pack(side="right")
-        self.b_collapse = ttk.Button(bar, text="▲ Thu gọn trên", command=self._toggle_top)
-        self.b_collapse.pack(side="right", padx=(0, 8))
-        self.b_retry = ttk.Button(bar, text="Lỗi K-* (0)", command=self._retry_k)
-        self.b_retry.pack(side="right", padx=(0, 4))
-        b_edit = ttk.Button(bar, text="✎ Sửa dữ liệu", command=self.open_editor)
-        b_edit.pack(side="right", padx=(0, 4))
-        _Tip.set(b_edit, "Thêm / sửa / xoá dòng, thêm TB mới, nạp thêm từ CSV/Excel – lưu vào chính file đang nạp (Ctrl+E)")
-        _Tip.set(self.b_retry, "Chạy lại các TB lỗi kỹ thuật (K-: hết giờ chờ, mất kết nối…) – không đụng TB lỗi dữ liệu")
 
         self.banner_anchor = ttk.Frame(lf, height=0)
         self.banner_anchor.pack(fill="x")
@@ -2560,7 +2652,7 @@ class App(tk.Tk):
         tv.bind("<Button-3>", self._tv_menu)
         self.tv = tv
         self.l_empty = ttk.Label(f, text="Chọn file Excel ở thanh bên (Dữ liệu → Chọn file…) – dữ liệu sẽ hiện ở đây.\n"
-                                         "Chưa có file? Bấm «File mẫu §4» để tạo file dữ liệu giả.",
+                                         "Chưa có file? Bấm «Tạo file mẫu…» (hộp «2. Dữ liệu») để tạo file dữ liệu giả.",
                                  background=CARD, foreground=MUTED, font=(F, 10), justify="center")
 
     # ---- tầng dưới: thông báo lỗi + nhật ký
@@ -2778,7 +2870,7 @@ class App(tk.Tk):
         if h.step:
             step = h.step
         elif h.blocked and not (h.status or "").startswith("✗") and b == "loi":
-            step = "Kiểm tra §5"
+            step = "Kiểm tra dữ liệu"
         else:
             step = "—"
         # v44: mã lỗi luôn kèm câu ngắn – lỗi chạy chỉ ghi mã (bản cũ lưu trong StateStore) → catalog.describe;
@@ -2858,10 +2950,7 @@ class App(tk.Tk):
     def _paint_tbchip(self):
         if self.selected_tb:
             self.b_tbchip.configure(text=f"Đang lọc TB {self.selected_tb}  ×")
-            if not self.b_tbchip.winfo_ismapped():
-                self.b_tbchip.pack(side="left", padx=(6, 4))
-        else:
-            self.b_tbchip.pack_forget()
+        self._chip_flow.show(self.b_tbchip, bool(self.selected_tb))
 
     def _clear_tb_filter(self):
         self.selected_tb = ""
@@ -2965,8 +3054,11 @@ class App(tk.Tk):
             return "", ""
         pend = self.store.pending_marks(h.tb)
         text = "; ".join(pend)
-        if "Trả hồ sơ" in text or "→ Trả kết quả" in text:
+        if "Trả hồ sơ" in text:
             return ST_XONG, text
+        if "→ Trả kết quả" in text:
+            # đã Thực thi → Trả kết quả nhưng CHƯA «Trả hồ sơ» → chưa ✓ Xong; lượt sau chỉ mở lại hồ sơ + Trả hồ sơ
+            return ST_CHUYENLD, text
         if "→ Lãnh đạo" in text:
             return ST_CHUYENLD, text
         if "→ Chuyên viên" in text or "→ Nhập đơn" in text:
@@ -2995,7 +3087,9 @@ class App(tk.Tk):
         if not new or self._running():
             return
         extra = ""
-        if new == ST_CHUYENLD and (any(k in pend for k in QT_CODE_C) or "Kết ISO" in pend):
+        if new == ST_CHUYENLD and "→ Trả kết quả" in pend:
+            extra = "\n\nLượt sau app chỉ còn mở lại hồ sơ và bấm «Trả hồ sơ» (không làm lại 5 tác vụ)."
+        elif new == ST_CHUYENLD and (any(k in pend for k in QT_CODE_C) or "Kết ISO" in pend):
             extra = ("\n\nLượt sau app làm tiếp 5 tác vụ: Cập nhật dữ liệu pháp lý / Kết ISO đã tích «Đã xử lý» thì bỏ qua; "
                      "Giấy tờ đính kèm và Lưu kho hồ sơ quét thì app mở ra xem nội dung (đủ dòng + tập tin / đã có hồ sơ quét "
                      "và ô đã tích thì chỉ Đóng). Tác vụ đã xong mà chưa tích «Đã xử lý» trên VBDLIS thì bạn tích tay trước.")
@@ -3003,6 +3097,9 @@ class App(tk.Tk):
                 f"TB {h.tb}: bạn đã mở VBDLIS và thấy bước «{pend}» ĐÃ thực hiện xong?\n\n"
                 f"App sẽ ghi TB này là «{new}» và lượt sau chạy tiếp giai đoạn kế tiếp.{extra}")):
             return
+        if new == ST_CHUYENLD and STEP_THUCTHI_KQ in self.store.pending_marks(h.tb):
+            # ghi mốc xác nhận để Engine._sau_thuc_thi biết: lượt sau chỉ mở lại hồ sơ + «Trả hồ sơ»
+            self.store.mark(h.tb, "xacnhan", STEP_THUCTHI_KQ)
         self.store.resolve_marks(h.tb, f"đã kiểm tay → {new}")
         old = self.done_status(h.tb)
         done = new if DONE_LEVEL.get(new, 0) >= DONE_LEVEL.get(old, 0) else old
@@ -3424,7 +3521,7 @@ class App(tk.Tk):
         # thư mục TB (file ký số)
         dir_tip = ((s.scan_dir + "\n\n" if s.scan_dir else "")
                    + "Thư mục chứa các thư mục con «TB <số>», mỗi thư mục có PDF Đơn đăng ký (…DDK / DON DANG KY…) và "
-                     "Thông báo từng thửa (…_<tờ>_<thửa>-TB_signed.pdf); Giấy tờ không bắt buộc")
+                     "Thông báo từng thửa (…_<tờ>_<thửa>-TB_signed.pdf); file Giấy tờ (nếu có) app không đẩy lên")
         if not s.scan_dir:
             # P11 (validator): TB chưa có số biên nhận cần file trong thư mục này để Tiếp nhận
             n11 = self._n_can_thu_muc()
@@ -3433,8 +3530,8 @@ class App(tk.Tk):
                                             "Tiếp nhận (P11); giai đoạn 3 cũng cần")
                 dir_fg = AMBER
             else:
-                self._hint(self.v_dir_hint, "Chưa gán thư mục Thông báo – cần cho giai đoạn 3 và khi Tiếp nhận TB "
-                                            "chưa có số biên nhận")
+                self._hint(self.v_dir_hint, "Chưa gán thư mục Thông báo – chỉ cần cho giai đoạn 3 "
+                                            "(Lưu kho hồ sơ quét)")
                 dir_fg = MUTED
         elif not os.path.isdir(s.scan_dir):
             self._hint(self.v_dir_hint, "⛔ Không thấy thư mục này nữa – chọn lại")
@@ -3488,7 +3585,7 @@ class App(tk.Tk):
         self.b_exp_iss.state(["!disabled"] if ds and ds.all_issues() else ["disabled"])
         self.settings_panel.set_running(running)
         nk = len(self._k_errors())
-        self.b_retry.configure(text=f"» Chạy lại lỗi K-* ({nk})" if nk else "Lỗi K-* (0)")
+        self.b_retry.configure(text=f"» Chạy lại lỗi kỹ thuật ({nk})" if nk else "Chạy lại lỗi kỹ thuật (0)")
         self.b_retry.state(["!disabled"] if nk and not running else ["disabled"])
         self._paint_progress()
         self._paint_filter()
@@ -3589,7 +3686,8 @@ class App(tk.Tk):
                      "Xem TB lỗi", lambda: self._set_filter("excel"))
             elif nb:   # TB lỗi dữ liệu luôn bị bỏ qua – app chỉ nhập TB đủ dữ liệu
                 b = ("skip", AMBER, f"⚠ {nb} TB sai/thiếu dữ liệu sẽ bị bỏ qua, chỉ nhập {len(ds.hoso) - nb} TB đủ dữ liệu. "
-                     "Lý do ở cột «Vấn đề / Lỗi» và «Xuất TB lỗi §5»; sửa Excel rồi «Kiểm tra» nếu muốn nhập cả các TB này.",
+                     "Lý do ở cột «Vấn đề / Lỗi» (bấm «Xuất TB lỗi…» để ra file Excel); sửa Excel rồi «Kiểm tra» nếu muốn "
+                     "nhập cả các TB này.",
                      "Xem TB lỗi", lambda: self._set_filter("excel"))
         if not b and ds and ds.file_issues and not running:
             i = ds.file_issues[0]
@@ -3651,7 +3749,8 @@ class App(tk.Tk):
         return ok, why
 
     def _n_can_thu_muc(self) -> int:
-        """Số TB đang bị chặn vì chưa gán thư mục Thông báo (P11: Tiếp nhận TB chưa có số biên nhận cần file)."""
+        """Số TB đang bị chặn vì chưa gán thư mục Thông báo (P11: Tiếp nhận TB chưa có số biên nhận cần file).
+        Từ v44 luôn 0 (Tiếp nhận không đính kèm file – validator.KIEM_FILE_TIEP_NHAN = False) – giữ lại."""
         if not self.ds or self.settings.scan_dir:
             return 0
         return sum(1 for h in self.ds.hoso if any(i.code == "P11" for i in h.issues))
@@ -4257,7 +4356,7 @@ class App(tk.Tk):
 
     def _stage_changed(self) -> None:
         """Tích / bỏ ô «1. Tiếp nhận» / «2. Nhập đơn»: lưu ngay vào cài đặt. Đổi ô 1 thì kiểm lại Excel
-        (luật P11 «thiếu file gắn ở Tiếp nhận» chỉ áp khi có chạy Tiếp nhận)."""
+        (luật P11 «thiếu file gắn ở Tiếp nhận» chỉ áp khi có chạy Tiếp nhận – tắt từ v44, khi đó chỉ vẽ lại)."""
         s = self.settings
         if self._running():
             self.v_stage_a.set(bool(s.stage_a))
@@ -4271,7 +4370,7 @@ class App(tk.Tk):
         except OSError:
             pass
         self.log_line("ℹ", "Giai đoạn sẽ chạy: " + (self._stage_names() or "(chưa chọn – nút Chạy bị khoá)"))
-        if a_changed and self.ds:
+        if a_changed and self.ds and validator.KIEM_FILE_TIEP_NHAN:
             self.load_file(self.ds.path)
         else:
             self._refresh()
@@ -4891,7 +4990,7 @@ class App(tk.Tk):
             or rs["sbn"]
         codes = [str(t.get("code") or "") for t in rs["tasks"] if t.get("checked")]
         try:
-            steps = here_plan(hh, stage, win, codes)
+            steps = here_plan(hh, stage, win, codes, variant=rs["variant"])
         except ValueError as e:
             messagebox.showwarning(T, str(e))
             return
