@@ -57,7 +57,8 @@ STEP_SO_THU_TU = "⚠ Lấy Số thứ tự hồ sơ"
 STEP_THUCTHI_KQ = "⚠ Thực thi → Trả kết quả"
 STEP_MO_LAI_TRA = "Mở lại hồ sơ – Trả hồ sơ"
 STEP_TRA = "⚠ Trả hồ sơ"
-# Lưu kho hồ sơ quét: «Tên giấy tờ» = «Mô tả» của từng dòng (Thông báo thửa: «TBT <tờ>_<thửa>», xem scan_docs)
+# Lưu kho hồ sơ quét: «Tên giấy tờ» = «Mô tả» của từng dòng (Thông báo thửa: «TBT <tờ>_<thửa>»; file tên
+# «KH 2959.07498.<tờ>.<thửa>….DDK/.TBXN.pdf»: tên file bỏ «.pdf» – xem scan_docs)
 TEN_DON = "Đơn đăng ký"
 TEN_TBXN = "Thông báo xác nhận kết quả đăng ký"    # TBXN dự phòng: 1 thông báo cho cả hồ sơ (như Việt Yên)
 
@@ -215,7 +216,8 @@ def plan_steps(h: HoSo, stage: str, sau_luu: bool = False,
 
 def ordered_scan_files(h: HoSo) -> list[dict]:
     """File của TB theo thứ tự đẩy lên Lưu kho hồ sơ quét (từ v44): Đơn đăng ký rồi Thông báo từng thửa (TBT, theo
-    thứ tự thửa); không có TBT nào khớp thửa mà có TBXN → TBXN (1 thông báo cả hồ sơ, như Việt Yên).
+    thứ tự thửa); có «KH ….TBXN.pdf» gộp mọi thửa (kiểu 03/12/2026) hoặc không có TBT nào khớp thửa mà có TBXN → TBXN
+    (1 thông báo cả hồ sơ, như Việt Yên; nhóm bản tách giống hệt nhau chỉ đẩy 1 bản).
     Mỗi chỗ lấy 1 file (ưu tiên bản ký số – theo parsing.chon_file). KHÔNG bao giờ đẩy Giấy tờ (GT) hay file khác."""
     from . import parsing as P
     pick = P.chon_file(h.files, h.thua)
@@ -241,13 +243,18 @@ def _so(x) -> str:
 def scan_docs(h: HoSo, s) -> list[dict]:
     """Các dòng Lưu kho hồ sơ quét theo đúng thứ tự ordered_scan_files: [{path, kind, ten, moTa, loai}].
     Đơn đăng ký → «Đơn đăng ký»; Thông báo thửa → «TBT <tờ>_<thửa>»; TBXN dự phòng → «Thông báo xác nhận kết quả
-    đăng ký». Tên giấy tờ = Mô tả (JS phân biệt các dòng Thông báo cùng loại bằng Tên giấy tờ)."""
+    đăng ký». File tên kiểu 03/12/2026 «KH 2959.07498.<tờ>.<thửa>[-…].DDK/.TBXN.pdf» → tên file bỏ «.pdf» (đặt theo
+    tờ/thửa; bản tách thì là tên của bản được đẩy). Tên giấy tờ = Mô tả (JS phân biệt các dòng bằng Tên giấy tờ)."""
+    from . import parsing as P
     loai_don = str(getattr(s, "loai_hsq_don", "") or TEN_DON)
     loai_tb = str(getattr(s, "loai_hsq_thong_bao", "") or TEN_TBXN)
     out = []
     for f in ordered_scan_files(h):
         kind = f.get("kind")
-        if kind == "DDK":
+        ki = P.kh_info(f.get("path", "")) if kind in ("DDK", "TBXN") else None
+        if ki and ki["kind"] == kind:
+            ten, loai = ki["stem"], (loai_don if kind == "DDK" else loai_tb)
+        elif kind == "DDK":
             ten, loai = TEN_DON, loai_don
         elif kind == "TBT":
             ten, loai = f"TBT {_so(f.get('to'))}_{_so(f.get('thua'))}", loai_tb

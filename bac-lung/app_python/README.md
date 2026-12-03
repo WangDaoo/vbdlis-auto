@@ -100,7 +100,28 @@ Chỉ làm một lần đầu (hoặc khi đổi tài khoản / quy trình).
 
 ## Thư mục Thông báo (hồ sơ quét)
 
-### Cấu trúc
+### Cấu trúc kiểu 03/12/2026 (mỗi hồ sơ một Thông báo gộp mọi thửa)
+
+```
+<thư mục đợt>/                                   ← chọn thư mục này
+    Thôn Mẫu 03.12/
+        TB 9201/                                 ← thư mục app dùng (đủ Đơn + Thông báo)
+            KH 2959.07498.57.40-57.41.DDK.pdf    ← nguyên đơn (kèm Giấy tờ)
+            KH 2959.07498.57.40-57.41.TBXN.pdf   ← Thông báo đã ký số, đóng dấu
+    TB WORD - CÓ CHỮ KÝ (TB 9201-9203)/TB 9201/…docx          ← bỏ qua (không phải PDF)
+    TB PDF - CÓ CHỮ KÝ VÀ DẤU (TB 9201-9203)/TB 9201/…TBXN.pdf ← chỉ có Thông báo → xếp sau thư mục thôn
+```
+
+- Một số TB có nhiều thư mục `TB <số>` → app dùng thư mục đủ Đơn + Thông báo nhất; 2 thư mục cùng mức → cảnh báo P14.
+- Tên `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK|TBXN.pdf` phải ghi đúng bộ thửa của hồ sơ (so bỏ số 0 đầu; thửa
+  ngoài hồ sơ → P05 chặn). Có bản `…_signed.pdf` thì lấy bản đó.
+- Tên quá 200 ký tự (tính cả `.pdf`, P12) thì chia thành k bản **giống hệt nhau** (chép nguyên byte), mỗi bản một đoạn
+  thửa liên tiếp, vd `KH 2959.07498.58.3.TBXN.pdf` + `KH 2959.07498.57.40-57.41.TBXN.pdf`. App nhận nhóm khi các bản
+  cùng dung lượng, thửa không trùng và gộp lại đủ bộ thửa; **chỉ đẩy 1 bản** (bản chứa thửa đầu). Khác dung lượng /
+  thiếu thửa → P01 chặn, không đẩy bừa.
+- Có Thông báo gộp thì file `TBT` cùng thư mục không dùng (P04). Số định danh khác `07498` → P13.
+
+### Cấu trúc kiểu các đợt trước (mỗi thửa một Thông báo)
 
 ```
 <thư mục gốc>/
@@ -124,12 +145,12 @@ Chỉ làm một lần đầu (hoặc khi đổi tài khoản / quy trình).
 
 | Loại | Tên file mẫu | Ghi chú |
 |------|-------------|---------|
-| DDK | `DON DANG KY_07498_signed.pdf` | Chứa `ddk` hoặc `don dang ky` |
+| DDK | `KH 2959.07498.57.40-57.41.DDK.pdf`, `DDK.pdf`, `DON DANG KY_07498_signed.pdf` | Tên `KH …` kiểu 03/12, hoặc chứa `ddk` / `don dang ky` |
+| TBXN | `KH 2959.07498.57.40-57.41.TBXN.pdf`, `TBXN_07498_signed.pdf` | Tên `KH …`: Thông báo gộp mọi thửa (kiểu 03/12); tên khác: dùng khi không có TBT nào (1 TB chung) |
 | TBT | `TBT 12_345.pdf`, `CHUACOGIAY_07498_12_345-TB_signed.pdf` | Số tờ + số thửa + `tb` hoặc `tbt` |
-| TBXN | `TBXN_07498_signed.pdf` | Dùng khi không có TBT nào (1 TB chung) |
 | GT | `GIAY TO_07498_signed.pdf` | Không dùng ở Bắc Lũng v44 |
 
-Thứ tự đẩy lên khi Lưu kho: **DDK trước**, rồi lần lượt từng **TBT theo thứ tự thửa**. Nếu không có TBT nào khớp thì dùng TBXN (1 file, giống Việt Yên).
+Thứ tự đẩy lên khi Lưu kho: **DDK trước**, rồi Thông báo: `KH ….TBXN.pdf` gộp mọi thửa (1 file) nếu có; không thì lần lượt từng **TBT theo thứ tự thửa**; không có TBT nào khớp thì dùng TBXN tên khác (1 file, giống Việt Yên).
 
 App ưu tiên bản `_signed` khi có nhiều file cùng loại.
 
@@ -329,7 +350,7 @@ Thư mục gốc: `%LOCALAPPDATA%\VbdlisAuto\` (đổi bằng biến môi trư�
 
 Các điểm sau chưa được kiểm chứng hoàn toàn trên trang VBDLIS thật — cần người dùng xác nhận khi chạy lần đầu:
 
-1. **Cột «Tên giấy tờ» / «Mô tả» trên trang Lưu kho**: app điền giống nhau cho 2 cột — `"Đơn đăng ký"` cho dòng DDK, `"TBT <tờ>_<thửa>"` cho dòng Thông báo thửa (TBXN dự phòng: `"Thông báo xác nhận kết quả đăng ký"`). Hai chữ này cố định trong code (`engine.scan_docs`, hằng `TEN_DON` / `TEN_TBXN`). Cột **«Loại»** thì lấy từ 2 ô tab Cài đặt «Loại của dòng ĐƠN ĐĂNG KÝ» / «Loại của dòng THÔNG BÁO THỬA …» (`loai_hsq_don` / `loai_hsq_thong_bao`).
+1. **Cột «Tên giấy tờ» / «Mô tả» trên trang Lưu kho**: app điền giống nhau cho 2 cột. File kiểu 03/12/2026 → tên file bỏ `.pdf` (và `_signed`), vd `"KH 2959.07498.57.40-57.41.DDK"` / `"….TBXN"` (bản tách: tên của bản được đẩy). Kiểu đợt trước → `"Đơn đăng ký"` cho dòng DDK, `"TBT <tờ>_<thửa>"` cho dòng Thông báo thửa (TBXN dự phòng: `"Thông báo xác nhận kết quả đăng ký"`, hằng `TEN_DON` / `TEN_TBXN` ở đầu `engine.py`, dùng trong `scan_docs`). Cột **«Loại»** thì lấy từ 2 ô tab Cài đặt «Loại của dòng ĐƠN ĐĂNG KÝ» / «Loại của dòng THÔNG BÁO THỬA …» (`loai_hsq_don` / `loai_hsq_thong_bao`). Tên kiểu 03/12 dài tới ~196 ký tự: chưa biết ô «Tên giấy tờ» trên trang có giới hạn độ dài không — nếu trang cắt bớt thì app dừng ngay ở dòng đó, trước khi bấm «Cập nhật» (ô Tên giấy tờ không giữ đủ tên, hoặc 20 giây sau «Lưu» chưa thấy dòng đúng tên trong Danh sách tập tin): app đóng cửa sổ con, chưa lưu gì, TB thành ✗ Lỗi (không khoá) – chạy lại vẫn gặp, cần sửa app. Hồ sơ đã Lưu kho bằng tên cũ trước khi đổi app thì tên trên trang khác tên app chờ: kiểm tay trước khi chạy lại giai đoạn 3.
 2. **Tên mục hồ sơ quét**: app chọn mục «Thông báo xác nhận kết quả đăng ký» cho dòng TBXN (fallback). Cần xác nhận tên mục này còn đúng với quy trình Bắc Lũng v44.
-3. **Cách đặt tên file TBT**: app bỏ dấu, đổi mọi ký tự không phải chữ / số thành khoảng trắng, rồi nhận dạng `… <tờ> <thửa> TB …` (vd. `CHUACOGIAY_07498_12_345-TB_signed.pdf`) hoặc `TBT <tờ> <thửa> …` (vd. `TBT 12_345.pdf`) — `parsing._TBT_RE` / `_TBT2_RE`. Nếu máy quét đặt tên theo mẫu khác thì cần thêm mẫu vào `parsing.py`.
+3. **Cách đặt tên file TBT**: app bỏ dấu, đổi mọi ký tự không phải chữ / số thành khoảng trắng, rồi nhận dạng `… <tờ> <thửa> TB …` (vd. `CHUACOGIAY_07498_12_345-TB_signed.pdf`) hoặc `TBT <tờ> <thửa> …` (vd. `TBT 12_345.pdf`) — `parsing._TBT_RE` / `_TBT2_RE`. Tên kiểu 03/12 nhận đúng mẫu `KH 2959.<5 số>.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK|TBXN[_signed].pdf` (`parsing._KH_RE`); tên thêm đuôi khác (vd `… (1).pdf`) thì không phải file `KH …`. Nếu máy quét đặt tên theo mẫu khác thì cần thêm mẫu vào `parsing.py`.
 4. **Cột «Tên giấy tờ» phân biệt dòng cùng loại**: JS `HT_lkFile` dùng trường «Mô tả» bằng với «Tên giấy tờ» để phân biệt các dòng Thông báo cùng loại trên trang. Cần kiểm tra VBDLIS có cho phép hai dòng cùng Tên giấy tờ hay không.

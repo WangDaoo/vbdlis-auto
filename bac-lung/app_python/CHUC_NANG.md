@@ -14,7 +14,7 @@ Tài liệu này liệt kê **mọi chức năng, vùng màn hình, nút, trạn
 | 4 | Đăng nhập VBDLIS cho mỗi luồng | Thủ công hoặc Tự động (hàng loạt bằng mật khẩu + mã Google Authenticator). App không lưu mật khẩu hay mã OTP |
 | 5 | Chạy nhiều hồ sơ cùng lúc, 1–32 luồng | Mỗi luồng = một Chrome riêng (hồ sơ riêng, cổng riêng) |
 | 6 | 3 giai đoạn A / B / C | A: Tiếp nhận (trạng thái ○); B: Nhập đơn (trạng thái ◐); C: Hoàn tất & trả hồ sơ (trạng thái ✓) |
-| 7 | Lưu kho hồ sơ quét – Bắc Lũng | Đẩy 1 Đơn đăng ký + N file Thông báo thửa (1 file TBT mỗi thửa) lên VBDLIS |
+| 7 | Lưu kho hồ sơ quét – Bắc Lũng | Đẩy Đơn đăng ký + Thông báo lên VBDLIS. Từ 03/12/2026: 1 Thông báo gộp mọi thửa (`KH 2959.07498.<tờ>.<thửa>….DDK.pdf` + `….TBXN.pdf`, Mô tả = tên file). Đợt trước: `DDK.pdf` + 1 file `TBT <tờ>_<thửa>.pdf` mỗi thửa |
 | 8 | Cập nhật trạng thái realtime | Bảng TB, bảng luồng, thanh tiến độ, nhật ký |
 | 9 | Tạm dừng, chạy tiếp, dừng an toàn | Dừng an toàn chờ bước hiện tại xong |
 | 10 | Nhớ tiến độ theo từng file Excel | Lần sau bỏ qua TB đã xong; TB cần kiểm tra tay không tự chạy lại |
@@ -176,6 +176,7 @@ Khung bên phải chạy suốt chiều cao cửa sổ. Các hộp theo thứ t�
 - Ô nhập đường dẫn thư mục Thông báo (placeholder `"Dán đường dẫn thư mục Thông báo…"`)
 - 3 nút hàng ngang: **«Chọn…»** / **«Tự lọc»** / **«Bỏ»**
 - Nhãn gợi ý thư mục (ui.py · `App._refresh`): **xám** = chưa gán (chỉ cần cho giai đoạn 3); **xanh lá** = mọi TB đủ file Đơn + Thông báo; **cam** = có TB thiếu / sai file (xem tab «Giấy tờ»); **đỏ** = không thấy thư mục nữa – chọn lại
+- Thư mục chọn là **thư mục đợt** (hoặc thư mục cha của các thư mục `TB <số>`); app tìm `TB <số>` sâu tối đa 3 tầng (scan_dir.py · `find_tb_dirs_all`). Kiểu 03/12/2026 một số TB có 3 thư mục: `TB WORD - …\TB <số>` (.docx), `TB PDF - …\TB <số>` (chỉ TBXN) và `<Thôn> <dd.mm>\TB <số>` (DDK + TBXN). App dùng thư mục đủ Đơn + Thông báo nhất; 2 thư mục cùng mức (vd 2 thôn cùng có `TB <số>`) → cảnh báo P14
 - Nút **«Tạo file mẫu…»** / **«Xuất TB lỗi…»**
 - Khi đang chạy: hầu hết ô/nút bị mờ
 
@@ -440,7 +441,12 @@ Sau bước 10: app dừng, chờ Lãnh đạo ký (không làm giai đoạn C l
 2. `⚠ Cập nhật dữ liệu pháp lý` – khoá M-PHAPLY
 3. `⚠ Lưu kho hồ sơ quét` – khoá M-LUUKHO
 
-   Bắc Lũng v44 đẩy: **1 file Đơn đăng ký (DDK) + N file Thông báo thửa (TBT, 1 file/thửa)**. Fallback: nếu không có TBT nào khớp thì dùng 1 file TBXN (giống Việt Yên). Thứ tự đẩy: DDK → TBT thửa 1 → TBT thửa 2 → … (không đẩy file Giấy tờ).
+   Bắc Lũng v44 đẩy Đơn đăng ký + Thông báo, không đẩy file Giấy tờ (parsing.py · `chon_file`, engine.py · `ordered_scan_files` / `scan_docs`):
+   - **Kiểu 03/12/2026 – 1 Thông báo gộp mọi thửa**: `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK.pdf` + `….TBXN.pdf`. Tên phải ghi đúng bộ thửa của hồ sơ (so tờ/thửa bỏ số 0 đầu); có bản `_signed` thì lấy bản đó. Thứ tự đẩy: DDK → TBXN. **Mô tả và Tên giấy tờ = tên file bỏ `.pdf`** (và `_signed`), vd `KH 2959.07498.57.40-57.41.TBXN`; loại hồ sơ quét theo 2 ô «Loại của dòng …» ở tab Cài đặt.
+   - **Tên quá 200 ký tự** (tính cả `.pdf`) thì người làm chia thành k bản giống hệt nhau (chép nguyên byte), mỗi bản một đoạn thửa liên tiếp. App nhận là một nhóm khi các bản cùng dung lượng, thửa không trùng nhau và gộp lại đủ bộ thửa (dò tối đa 12 file), rồi **chỉ đẩy 1 bản** – bản chứa thửa đầu của hồ sơ. Khác dung lượng / thiếu thửa → không đẩy bừa, báo P01.
+   - Có Thông báo gộp thì file `TBT` trong thư mục không dùng (P04).
+   - **Kiểu đợt trước**: `DDK.pdf` + N file `TBT <tờ>_<thửa>.pdf` (1 file/thửa); Mô tả «Đơn đăng ký» / `TBT <tờ>_<thửa>`. Thứ tự đẩy: DDK → TBT thửa 1 → TBT thửa 2 → …
+   - Không có TBT nào khớp mà có 1 file TBXN tên khác → DDK + TBXN (giống Việt Yên). Nhóm `KH ….TBXN` chưa dùng được mà có đủ TBT từng thửa → đẩy TBT, cảnh báo P07.
 
 4. `⚠ Kết ISO` – khoá M-KETISO; nếu cài đặt bỏ «Tự Kết ISO» → app dừng TB trước bước này, chờ người dùng Kết tay
 5. `Chuyển tiếp → Trả kết quả`
@@ -552,17 +558,20 @@ Bắc Lũng v44 không dùng hành động «bỏ thửa, chạy tiếp» (`skip
 
 | Mã | Mức | Nội dung |
 |---|---|---|
-| P01 | ⛔ | Thiếu file (DDK, hoặc Thông báo `TBT` của thửa N). Không có `TBT` nào khớp nhưng có Thông báo xác nhận `TBXN` thì không báo P01 theo thửa (DDK + TBXN là đủ) |
+| P01 | ⛔ | Thiếu file: Đơn đăng ký; Thông báo (`KH ….TBXN.pdf` gộp mọi thửa, hoặc `TBT` của thửa N). Không có `TBT` nào khớp nhưng có Thông báo xác nhận `TBXN` thì không báo P01 theo thửa (DDK + TBXN là đủ). File `KH …` chưa dùng được → nhãn nói rõ: chưa gồm thửa X, hoặc các bản cùng thửa khác nội dung |
 | P02 | ⛔ | Không thấy file PDF trên đĩa |
 | P03 | ⛔ | Đường dẫn ≥ 260 ký tự |
-| P04 | ⚠ | File TBT không thuộc bộ thửa của TB / tên file không giống |
-| P05 | ⛔ | Số biên nhận trong tên file khác Số biên nhận của TB |
+| P04 | ⚠ | File TBT không thuộc bộ thửa của TB / tên file không giống; file TBT không dùng vì đã có Thông báo gộp `KH ….TBXN.pdf` |
+| P05 | ⛔ | Số biên nhận trong tên file khác Số biên nhận của TB; tên `KH 2959.07498.…` ghi thửa không có trong hồ sơ (kẻo gắn nhầm hồ sơ) |
 | P06 | ⚠ | File trong thư mục TB không nhận ra loại (DDK/GT/TBT) |
-| P07 | ⚠ | Có nhiều file DDK đã ký – app lấy file đầu (v44 không kiểm file Giấy tờ) |
+| P07 | ⚠ | Có nhiều file DDK đã ký – app lấy file đầu (v44 không kiểm file Giấy tờ); ngoài file `KH …` đã chọn còn file cùng loại khác (vd `… (1).pdf`); nhóm `KH …` chưa dùng được, app dùng file khác thay thế |
 | P08 | ⚠ | Thư mục quét có TB không có trong Excel |
 | P09 | ⚠ | File DDK chưa phải bản _signed |
 | **P10** | **TẮT** | (⚠ Không có file Giấy tờ) – `KIEM_FILE_GIAY_TO = False` vì Bắc Lũng v44 không đẩy Giấy tờ lên Lưu kho |
 | **P11** | **TẮT** | (⛔ Thiếu file gắn ở Tiếp nhận) – `KIEM_FILE_TIEP_NHAN = False` vì Bắc Lũng v44 không đính kèm file ở Tiếp nhận |
+| P12 | ⚠ | Tên file `KH …` dài quá 200 ký tự (tính cả `.pdf`) – nên chia thành các bản tách giống hệt nhau |
+| P13 | ⚠ | File `KH 2959.<mã>…` có số định danh khác `KH 2959.07498` (vd `07777` của Việt Yên) – kiểm lại tên |
+| P14 | ⚠ | Có ≥ 2 thư mục `TB <số>` cùng mức đủ file cao nhất (cùng có Đơn + Thông báo, hoặc cùng thiếu; vd 2 thôn / 2 đợt) – app dùng thư mục nhận ra nhiều file hơn, ngang nữa thì thư mục gặp trước theo tên – kiểm lại |
 
 > **Lý do P10/P11 tắt** (`validator.py`, hằng `KIEM_FILE_TIEP_NHAN` / `KIEM_FILE_GIAY_TO`): nghiệp vụ Bắc Lũng = nghiệp vụ Việt Yên — Tiếp nhận KHÔNG đính kèm file; Lưu kho chỉ đẩy Đơn đăng ký + Thông báo thửa, không đẩy Giấy tờ.
 

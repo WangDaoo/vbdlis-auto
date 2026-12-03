@@ -436,9 +436,16 @@ class DetailWindow(tk.Toplevel):
         _fill(self.tv_thua_iss, *_issue_rows(thua_iss))
         chon = P.chon_file(h.files, h.thua)
         n_tb = len(chon["tb"])
-        self.l_files.configure(text=(("✓ Có" if chon["ddk"] else "✗ Thiếu") + " Đơn đăng ký    "
-                                     + ("✓ Có" if chon["gt"] else "✗ Thiếu") + " Giấy tờ    "
-                                     + ("✓" if n_tb == len(h.thua) else "✗") + f" Thông báo thửa {n_tb}/{len(h.thua)}")
+        if chon["kh"]["TBXN"]["chosen"]:              # kiểu 03/12/2026: 1 Thông báo gộp mọi thửa
+            tb_txt = f"✓ Có Thông báo gộp {len(h.thua)} thửa ({os.path.basename(chon['tbxn'])})"
+        elif not chon["tb"] and chon["tbxn"]:
+            tb_txt = "✓ Có Thông báo xác nhận (TBXN – 1 file cả hồ sơ)"
+        else:
+            tb_txt = ("✓" if n_tb == len(h.thua) else "✗") + f" Thông báo thửa {n_tb}/{len(h.thua)}"
+        # Giấy tờ không bắt buộc, không đẩy lên (validator.KIEM_FILE_GIAY_TO) → chỉ nêu khi có file / khi bật kiểm
+        gt_txt = ((("✓ Có" if chon["gt"] else "✗ Thiếu") + " Giấy tờ    ")
+                  if chon["gt"] or validator.KIEM_FILE_GIAY_TO else "")
+        self.l_files.configure(text=(("✓ Có" if chon["ddk"] else "✗ Thiếu") + " Đơn đăng ký    " + gt_txt + tb_txt)
                                if s.scan_dir or h.files else "Chưa gán thư mục file PDF – giai đoạn Hoàn tất (C) không chạy")
         _fill(self.tv_files, [(FILE_KIND_LABEL.get(f["kind"], "?")
                                + (f" {f.get('to')}_{f.get('thua')}" if f["kind"] == "TBT" else "")
@@ -3322,7 +3329,8 @@ class App(tk.Tk):
             return (FILE_KIND_LABEL.get(k, "File khác") + (f" {f.get('to')}_{f.get('thua')}" if k == "TBT" else "")
                     + (f" ({k})" if k else ""))
 
-        groups = ((("DDK",), "Đơn đăng ký (DDK)"), (("GT",), ""), (("TBT", "TBXN"), "Thông báo (TBT tờ_thửa / TBXN)"))
+        groups = ((("DDK",), "Đơn đăng ký (DDK)"), (("GT",), ""),
+                  (("TBT", "TBXN"), "Thông báo (KH ….TBXN gộp mọi thửa / TBT tờ_thửa)"))
         if not self.ds and s.scan_dir and os.path.isdir(s.scan_dir):
             prev = self._dir_preview(s.scan_dir)
             nfull = sum(1 for fs in prev.values() if _preview_full(fs))
@@ -3359,15 +3367,34 @@ class App(tk.Tk):
         if s.scan_dir or any(h.files for h in hs):
             order = {"DDK": 0, "GT": 1, "TBT": 2, "TBXN": 3}
             for h in shown:
-                pairs = {f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua}
+                pairs = {P.key_thua(t.get("so_to"), t.get("so_thua")) for t in h.thua}
+                kh = P.chon_file(h.files, h.thua)["kh"]   # file tên «KH 2959.07498.<tờ>.<thửa>….DDK/.TBXN.pdf»
                 for f in sorted(h.files, key=lambda f: order.get(f.get("kind"), 4)):
                     long_ = len(f["path"]) >= 260
                     ok = os.path.isfile(f["path"])
-                    other = f.get("kind") == "TBT" and f"{f.get('to')}.{f.get('thua')}" not in pairs
-                    chk = ("⚠ Đường dẫn dài " + str(len(f["path"])) + " ký tự") if long_ else \
-                        ("✗ Không thấy file" if not ok else "⚠ Thửa khác – bỏ qua (P04)" if other else "✓ Có")
+                    other = f.get("kind") == "TBT" and P.key_thua(f.get("to"), f.get("thua")) not in pairs
+                    r = kh.get(f.get("kind")) or {}
+                    dung = r.get("chosen") or ""              # file KH sẽ đẩy cho loại này (rỗng: đợt trước)
+                    if long_:
+                        chk, tag = "⚠ Đường dẫn dài " + str(len(f["path"])) + " ký tự", "warn"
+                    elif not ok:
+                        chk, tag = "✗ Không thấy file", "block"
+                    elif other:
+                        chk, tag = "⚠ Thửa khác – bỏ qua (P04)", "warn"
+                    elif f["path"] in r.get("invalid", ()):
+                        chk, tag = "✗ Tên ghi thửa ngoài hồ sơ (P05)", "block"
+                    elif dung and f["path"] != dung and f["path"] in r.get("group", ()):
+                        chk, tag = "✓ Bản tách / bản trùng – cùng nội dung, không đẩy lại", "muted"
+                    elif dung and f["path"] != dung:
+                        chk, tag = f"⚠ Không dùng – app đẩy {os.path.basename(dung)} (P07)", "warn"
+                    elif not dung and f["path"] in r.get("files", ()):
+                        chk, tag = "⚠ Chưa dùng được – xem cảnh báo", "warn"   # nhóm KH chưa đủ thửa / khác nội dung
+                    elif f.get("kind") == "TBT" and kh["TBXN"]["chosen"]:
+                        chk, tag = "⚠ Không dùng – đã có Thông báo gộp (P04)", "warn"
+                    else:
+                        chk, tag = "✓ Có", ""
                     rows.append((h.tb, label_of(f), f["path"], chk))
-                    tags.append("warn" if long_ or (ok and other) else ("" if ok else "block"))
+                    tags.append(tag)
                 for need in _files_missing(h):         # nhãn thiếu lấy đúng từ luật chọn file khi chạy
                     rows.append((h.tb, need, "(thiếu)", "✗ Thiếu file"))
                     tags.append("block")
@@ -3530,8 +3557,13 @@ class App(tk.Tk):
             self.l_excel_hint.pack_forget()
         # thư mục TB (file ký số)
         dir_tip = ((s.scan_dir + "\n\n" if s.scan_dir else "")
-                   + "Thư mục chứa các thư mục con «TB <số>», mỗi thư mục có PDF Đơn đăng ký (…DDK / DON DANG KY…) và "
-                     "Thông báo từng thửa (…_<tờ>_<thửa>-TB_signed.pdf); file Giấy tờ (nếu có) app không đẩy lên")
+                   + "Thư mục chứa các thư mục con «TB <số>» (chọn thư mục đợt hoặc thư mục thôn), mỗi thư mục có PDF "
+                     "Đơn đăng ký và Thông báo:\n"
+                     "• từ 03/12/2026: KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK.pdf + ….TBXN.pdf (Thông báo gộp "
+                     "mọi thửa; tên dài thì các bản tách giống hệt nhau – app đẩy 1 bản)\n"
+                     "• đợt trước: DDK.pdf + mỗi thửa một TBT <tờ>_<thửa>.pdf\n"
+                     "Cùng số TB có cả «TB WORD…», «TB PDF…» và thư mục thôn → app dùng thư mục đủ Đơn + Thông báo. "
+                     "File Giấy tờ (nếu có) app không đẩy lên")
         if not s.scan_dir:
             # P11 (validator): TB chưa có số biên nhận cần file trong thư mục này để Tiếp nhận
             n11 = self._n_can_thu_muc()

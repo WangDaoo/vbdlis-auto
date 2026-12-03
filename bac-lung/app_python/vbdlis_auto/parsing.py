@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from itertools import combinations
 
 PREFIX_SBN = "KH 2959.07777."
 
@@ -293,43 +294,170 @@ def parse_file_line(line: str) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- tên file kiểu mới (Bắc Lũng, từ 03/12/2026)
+# Mỗi hồ sơ một Thông báo gộp mọi thửa. Thư mục ký số «<thư mục đợt>\<Thôn> <dd.mm>\TB <số>\» có đúng 2 file:
+#   KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK.pdf    nguyên đơn (kèm Giấy tờ)
+#   KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].TBXN.pdf   Thông báo đã ký số, đóng dấu
+# Tên dài quá TEN_FILE_MAX ký tự (tính cả «.pdf») thì chia thành k bản GIỐNG HỆT NHAU (chép nguyên byte), mỗi bản mang
+# một đoạn liên tiếp của danh sách thửa. App coi cả nhóm là một file và chỉ đẩy 1 bản (như scanPick của tiện ích).
+MA_DINH_DANH = "KH 2959.07498"
+TEN_FILE_MAX = 200
+KH_MAU = MA_DINH_DANH + ".<tờ>.<thửa>…"
+_KH_RE = re.compile(r"^\s*kh\s*2959\.(\d{5})\.(\d+\.\d+(?:\s*-\s*\d+\.\d+)*)\.(ddk|tbxn)(?:[\s_.\-]*signed)?\s*$",
+                    re.I)
+_KH_NHOM_MAX = 12          # số file tối đa đem dò nhóm bản tách (như tiện ích)
+
+
+def _so0(x) -> str:
+    s = str(x if x is not None else "").strip()
+    return str(int(s)) if s.isascii() and s.isdigit() else s
+
+
+def key_thua(to, thua) -> str:
+    """Khoá so «tờ.thửa», bỏ số 0 đầu: ("018", "035") → "18.35"."""
+    return f"{_so0(to)}.{_so0(thua)}"
+
+
+def kh_info(name: str) -> dict | None:
+    """Tên kiểu «KH 2959.<mã>.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK|TBXN.pdf» → thông tin; tên khác → None.
+
+    → {"ma_xa": "07498", "pairs": ["tờ.thửa", …] (bỏ số 0 đầu, đúng thứ tự trong tên), "kind": "DDK"|"TBXN",
+       "stem": tên bỏ «.pdf» (và hậu tố «_signed») – Mô tả / Tên giấy tờ khi Lưu kho, "name": tên file}
+    """
+    base = re.split(r"[\\/]", str(name or ""))[-1].strip()
+    m = _KH_RE.match(re.sub(r"\.pdf$", "", base, flags=re.I))
+    if not m:
+        return None
+    segs = [re.sub(r"\s+", "", s) for s in m.group(2).split("-")]
+    kind = m.group(3).upper()
+    return {"ma_xa": m.group(1), "pairs": [key_thua(*s.split(".")) for s in segs], "kind": kind,
+            "stem": f"KH 2959.{m.group(1)}.{'-'.join(segs)}.{kind}", "name": base}
+
+
+def _size(path: str):
+    try:
+        return os.path.getsize(path)
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _ds_thua(keys: list[str], toi_da: int = 8) -> str:
+    out = ", ".join(k.replace(".", "_") for k in keys[:toi_da])
+    return out + (f" … (+{len(keys) - toi_da})" if len(keys) > toi_da else "")
+
+
+def _kh_chon(files: list[dict], kind: str, want: list[str]) -> dict:
+    """Chọn file tên kiểu KH cho một loại (DDK | TBXN) của hồ sơ có bộ thửa `want` (khoá key_thua, đúng thứ tự).
+
+    → {"chosen": path|"" (file sẽ đẩy), "group": [path…] (các bản giống hệt nhau đã nhận, gồm cả chosen),
+       "invalid": [path…] (tên có thửa ngoài hồ sơ), "files": [path…] (mọi file KH loại này), "label": nhãn thiếu|""}
+    Giống scanPick của tiện ích; xét bản ký số «_signed» trước rồi mới tới mọi bản:
+      1. File ghi đúng bộ thửa: 1 file, hoặc nhiều file cùng dung lượng (bản trùng) → đẩy file đầu theo đường dẫn;
+         khác dung lượng → không chọn bừa.
+      2. Nhóm bản tách: ≥ 2 file cùng dung lượng, thửa không trùng nhau, gộp lại đúng bộ thửa → đẩy bản chứa thửa đầu
+         của hồ sơ, các bản kia là bản sao.
+    """
+    mine = []
+    for f in files:
+        ki = kh_info(f.get("path", "")) if f.get("kind") == kind else None
+        if ki and ki["kind"] == kind:
+            mine.append((f, ki))
+    out = {"chosen": "", "group": [], "invalid": [], "files": [f.get("path", "") for f, _ in mine], "label": ""}
+    if not mine or not want:
+        return out
+    wset = set(want)
+    ok = [(f, ki) for f, ki in mine if set(ki["pairs"]) <= wset]
+    out["invalid"] = [f.get("path", "") for f, ki in mine if not set(ki["pairs"]) <= wset]
+    path = lambda fk: fk[0].get("path", "")
+    for pool in ([fk for fk in ok if fk[0].get("signed")], ok):
+        pool = sorted(pool, key=path)
+        exact = [fk for fk in pool if set(fk[1]["pairs"]) == wset]
+        if exact:
+            if len({_size(path(fk)) for fk in exact}) == 1:
+                out.update(chosen=path(exact[0]), group=[path(fk) for fk in exact])
+                return out
+            continue                       # cùng bộ thửa mà khác nội dung → không chọn bừa
+        parts = [fk for fk in pool if set(fk[1]["pairs"]) < wset][:_KH_NHOM_MAX]
+        for r in range(2, len(parts) + 1):
+            for combo in combinations(parts, r):
+                seen = [p for fk in combo for p in fk[1]["pairs"]]
+                if (len(seen) == len(set(seen)) and set(seen) == wset
+                        and len({_size(path(fk)) for fk in combo}) == 1):
+                    first = next(fk for fk in combo if want[0] in fk[1]["pairs"])
+                    out.update(chosen=path(first), group=[path(fk) for fk in combo])
+                    return out
+    if ok:
+        ten = "Đơn đăng ký" if kind == "DDK" else "Thông báo xác nhận"
+        co = {p for _, ki in ok for p in ki["pairs"]}
+        thieu = [p for p in want if p not in co]
+        if thieu:
+            out["label"] = f"{ten} cho thửa {_ds_thua(thieu)} (các file {KH_MAU}.{kind}.pdf hiện có chưa gồm thửa này)"
+        else:
+            out["label"] = (f"{ten} dùng được: các file {KH_MAU}.{kind}.pdf cùng thửa nhưng khác nội dung "
+                            "(khác dung lượng, hoặc bản tách trùng thửa) – bản tách phải chép nguyên byte từ một file")
+    return out
+
+
 def chon_file(files: list[dict], thua: list[dict]) -> dict:
     """Chọn file cho từng chỗ cần tải lên (ưu tiên bản ký số «_signed» cho Hoàn tất).
 
-    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tbxn": path|"", "tiep_nhan": path|"", "thieu": [nhãn…]}
-      Lưu kho hồ sơ quét (Hoàn tất) đẩy: Đơn đăng ký + Thông báo từng thửa (TBT); không có TBT nào khớp thửa mà có
-      TBXN (1 thông báo cho cả hồ sơ, kiểu Việt Yên) → Đơn đăng ký + TBXN. Giấy tờ (gt) KHÔNG bắt buộc, không đẩy.
-      thieu: thiếu Đơn đăng ký; thiếu TBT của thửa nào đó – trừ khi không có TBT nào khớp và có TBXN.
+    → {"ddk": path|"", "gt": path|"", "tb": {"tờ.thửa": path}, "tbxn": path|"", "tiep_nhan": path|"", "thieu": [nhãn…],
+       "kh": {"DDK": …, "TBXN": …} (kết quả _kh_chon – file tên kiểu «KH 2959.07498.<tờ>.<thửa>….DDK/.TBXN.pdf»)}
+      Lưu kho hồ sơ quét (Hoàn tất) đẩy Đơn đăng ký + Thông báo:
+      - kiểu 03/12/2026: «KH ….TBXN.pdf» ghi đủ thửa của hồ sơ (hoặc nhóm bản tách gộp lại đủ) → 1 Thông báo gộp mọi
+        thửa, không dùng TBT; Đơn đăng ký «KH ….DDK.pdf» chọn cùng cách;
+      - kiểu đợt trước: Thông báo từng thửa (TBT, khớp tờ/thửa bỏ số 0 đầu);
+      - không có TBT nào khớp thửa mà có TBXN tên khác (1 thông báo cho cả hồ sơ, kiểu Việt Yên) → Đơn đăng ký + TBXN.
+      Giấy tờ (gt) KHÔNG bắt buộc, không đẩy.
+      thieu: thiếu Đơn đăng ký; thiếu Thông báo (nhãn chung khi chưa có file Thông báo nào, nhãn của nhóm KH khi file
+      KH chưa đủ thửa / khác nội dung, còn lại theo từng thửa thiếu TBT – kèm nhãn nhóm KH nếu có file KH chưa dùng
+      được).
       tiep_nhan = file gắn ở Tiếp nhận theo luồng cũ («Đơn đăng ký+GT», không dùng từ v44 – giữ lại cho kiểm P11):
-      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký (ưu tiên bản ký số).
+      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký (kiểu 03/12 có «KH ….TBXN.pdf» gộp mọi thửa: Đơn đăng ký).
     """
     def best(cands: list[dict], signed: bool) -> str:
         cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
         return cands[0]["path"] if cands else ""
 
-    by = lambda k: [f for f in files if f.get("kind") == k]
-    out = {"ddk": best(by("DDK"), True), "gt": best(by("GT"), True), "tb": {}, "tbxn": best(by("TBXN"), True),
-           "tiep_nhan": "", "thieu": []}
-    tbt = by("TBT")
+    want = []
     for t in thua:
-        key = f"{t.get('so_to')}.{t.get('so_thua')}"
-        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == key]
-        if mine:
-            out["tb"][key] = best(mine, True)
+        k = key_thua(t.get("so_to"), t.get("so_thua"))
+        if k not in want:
+            want.append(k)
+    kh = {k: _kh_chon(files, k, want) for k in ("DDK", "TBXN")}
+    khf = {p for r in kh.values() for p in r["files"]}
+    by = lambda k: [f for f in files if f.get("kind") == k]
+    cu = lambda k: [f for f in by(k) if f.get("path", "") not in khf]      # tên kiểu cũ (không phải «KH …»)
+    out = {"ddk": kh["DDK"]["chosen"] or best(cu("DDK"), True), "gt": best(by("GT"), True), "tb": {},
+           "tbxn": kh["TBXN"]["chosen"] or best(cu("TBXN"), True), "tiep_nhan": "", "thieu": [], "kh": kh}
+    tbt = by("TBT")
+    if not kh["TBXN"]["chosen"]:                   # đã có Thông báo gộp mọi thửa (kiểu 03/12) thì không dùng TBT
+        for t in thua:
+            k = key_thua(t.get("so_to"), t.get("so_thua"))
+            mine = [f for f in tbt if key_thua(f.get("to"), f.get("thua")) == k]
+            if mine:
+                out["tb"][f"{t.get('so_to')}.{t.get('so_thua')}"] = best(mine, True)
     if not out["ddk"]:
-        out["thieu"].append("Đơn đăng ký (DON DANG KY…_signed.pdf)")
+        out["thieu"].append(kh["DDK"]["label"] or f"Đơn đăng ký ({KH_MAU}.DDK.pdf hoặc DDK.pdf)")
     # Giấy tờ không bắt buộc: dữ liệu đợt 2 chỉ có DDK.pdf + TBT tờ_thửa.pdf (validator cảnh báo P10)
     # Không có TBT nào khớp mà có TBXN → chỉ cần Đơn đăng ký + TBXN (một thông báo cho cả hồ sơ)
-    for t in ([] if not out["tb"] and out["tbxn"] else thua):
-        key = f"{t.get('so_to')}.{t.get('so_thua')}"
-        if key not in out["tb"]:
+    if not out["tb"] and out["tbxn"]:
+        pass
+    elif not out["tb"] and kh["TBXN"]["label"]:
+        out["thieu"].append(kh["TBXN"]["label"])
+    elif not out["tb"] and thua:                   # chưa có file Thông báo nào → một nhãn chung
+        out["thieu"].append(f"Thông báo ({KH_MAU}.TBXN.pdf gộp mọi thửa, hoặc mỗi thửa một file TBT <tờ>_<thửa>.pdf)")
+    else:
+        thieu_tb = [t for t in thua if f"{t.get('so_to')}.{t.get('so_thua')}" not in out["tb"]]
+        if thieu_tb and kh["TBXN"]["label"]:       # có «KH ….TBXN.pdf» chưa dùng được + TBT lẻ → nói cả lý do KH
+            out["thieu"].append(kh["TBXN"]["label"])
+        for t in thieu_tb:
             out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "
-                                f"(CHUACOGIAY_…_{t.get('so_to')}_{t.get('so_thua')}-TB_signed.pdf)")
-    if thua:
-        k0 = f"{thua[0].get('so_to')}.{thua[0].get('so_thua')}"
-        mine = [f for f in tbt if f"{f.get('to')}.{f.get('thua')}" == k0]
-        out["tiep_nhan"] = best(mine, True)
-    out["tiep_nhan"] = out["tiep_nhan"] or best(by("DDK"), True)
+                                f"(TBT {_so0(t.get('so_to'))}_{_so0(t.get('so_thua'))}.pdf)")
+    if thua and not kh["TBXN"]["chosen"]:          # Thông báo gộp mọi thửa (kiểu 03/12) → không lấy TBT, dùng Đơn
+        k0 = key_thua(thua[0].get("so_to"), thua[0].get("so_thua"))
+        out["tiep_nhan"] = best([f for f in tbt if key_thua(f.get("to"), f.get("thua")) == k0], True)
+    out["tiep_nhan"] = out["tiep_nhan"] or out["ddk"]
     return out
 
 

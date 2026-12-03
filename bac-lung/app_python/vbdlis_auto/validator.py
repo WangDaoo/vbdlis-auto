@@ -237,10 +237,18 @@ def _check_tb(h: HoSo) -> None:
             _add(h, "T09", BLOCK, f"TB {h.tb}: thiếu {label} người nộp")
 
 
+def _ds_ten(paths: list[str], toi_da: int = 3) -> str:
+    names = [os.path.basename(p) or p for p in paths]
+    return ", ".join(names[:toi_da]) + (" …" if len(names) > toi_da else "")
+
+
 def _check_files(h: HoSo) -> None:
-    # Lưu kho (từ v44): Đơn đăng ký + Thông báo từng thửa (không có TBT thì TBXN), bản ký số; Giấy tờ không đẩy
-    # → mặc định không kiểm file Giấy tờ (KIEM_FILE_GIAY_TO – giữ code P10 và phần Giấy tờ của P07/P09/P02/P03)
+    # Lưu kho (từ v44): Đơn đăng ký + Thông báo (gộp mọi thửa «KH ….TBXN.pdf» kiểu 03/12, hoặc từng thửa TBT, hoặc
+    # TBXN), bản ký số; Giấy tờ không đẩy → mặc định không kiểm file Giấy tờ (KIEM_FILE_GIAY_TO – giữ code P10 và
+    # phần Giấy tờ của P07/P09/P02/P03). File tên «KH …» kiểm theo bộ thửa ở _check_kh.
     chon = P.chon_file(h.files, h.thua)
+    kh = chon["kh"]
+    khf = {p for r in kh.values() for p in r["files"]}
     for label in chon["thieu"]:
         _add(h, "P01", BLOCK, f"TB {h.tb}: thiếu file {label}", "File hồ sơ")
     if KIEM_FILE_GIAY_TO and not chon["gt"]:
@@ -248,19 +256,27 @@ def _check_files(h: HoSo) -> None:
                              "và Thông báo thửa", "File hồ sơ")
     kinds = (("DDK", "Đơn đăng ký"), ("GT", "Giấy tờ")) if KIEM_FILE_GIAY_TO else (("DDK", "Đơn đăng ký"),)
     for kind, label in kinds:
-        n = sum(1 for f in h.files if f["kind"] == kind and f.get("signed"))
+        if kind == "DDK" and kh["DDK"]["chosen"]:
+            continue                                        # đã dùng «KH ….DDK.pdf» → file thừa báo ở _check_kh
+        n = sum(1 for f in h.files if f["kind"] == kind and f.get("signed") and f["path"] not in khf)
         if n > 1:
             _add(h, "P07", WARN, f"TB {h.tb}: có {n} file {label} đã ký – app lấy file đầu, kiểm lại", "File hồ sơ")
     for kind, label in kinds:
-        if any(f["kind"] == kind for f in h.files) and not any(f["kind"] == kind and f.get("signed") for f in h.files):
+        cu = [f for f in h.files if f["kind"] == kind and f["path"] not in khf]   # tên «KH …» không ghi «_signed»
+        if kind == "DDK" and kh["DDK"]["chosen"]:
+            cu = []
+        if cu and not any(f.get("signed") for f in cu):
             _add(h, "P09", WARN, f"TB {h.tb}: file {label} chưa phải bản ký số (_signed) – kiểm lại", "File hồ sơ")
-    pairs = [f"{t.get('so_to')}.{t.get('so_thua')}" for t in h.thua]
+    pairs = [P.key_thua(t.get("so_to"), t.get("so_thua")) for t in h.thua]
     want = P.pairs_of_sbn(h.so_bien_nhan)
+    tbt_bo = []                                             # TBT không dùng vì đã có Thông báo gộp mọi thửa
     for f in h.files:
         if f.get("kind") == "TBT":
-            if f"{f.get('to')}.{f.get('thua')}" not in pairs:
+            if P.key_thua(f.get("to"), f.get("thua")) not in pairs:
                 _add(h, "P04", WARN, f"TB {h.tb}: file {os.path.basename(f['path'])} là thông báo thửa "
                                      f"{f.get('to')}_{f.get('thua')} – không thuộc TB này, sẽ bỏ qua", "File hồ sơ")
+            elif kh["TBXN"]["chosen"]:
+                tbt_bo.append(f["path"])
         if f.get("kind") in ("DDK", "GT", "TBT"):
             if f["kind"] == "GT" and not KIEM_FILE_GIAY_TO:
                 continue                                    # Giấy tờ không đẩy lên Lưu kho → không chặn vì file này
@@ -269,26 +285,71 @@ def _check_files(h: HoSo) -> None:
             elif not os.path.isfile(f["path"]) or not f["path"].lower().endswith(".pdf"):
                 _add(h, "P02", BLOCK, f"TB {h.tb}: không thấy file PDF {os.path.basename(f['path']) or f['path']}",
                      "File hồ sơ")
-            elif f["kind"] != "TBT" and want:
+            elif f["kind"] != "TBT" and want and f["path"] not in khf:
                 name = os.path.basename(f["path"])          # tên dạng cũ «KH ….tờ.thửa.DDK.pdf»
                 got = P.pairs_of_sbn(name)
                 if got and got != want:
                     _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận "
                                           f"của TB ({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
+    if tbt_bo:
+        _add(h, "P04", WARN, f"TB {h.tb}: {len(tbt_bo)} file Thông báo thửa ({_ds_ten(tbt_bo)}) không dùng – hồ sơ "
+                             f"đã có Thông báo gộp mọi thửa {os.path.basename(kh['TBXN']['chosen'])}", "File hồ sơ")
+    kx = kh["TBXN"]["chosen"]                               # TBXN khác đã báo ở P07 (_check_kh) → không P04 trùng
+    ky = any(f.get("signed") for f in h.files if f.get("path") == kx)
+    p07 = {f["path"] for f in h.files if kx and f.get("kind") == "TBXN" and (f.get("signed") or not ky)}
     for f in [f for f in h.files if f.get("kind") not in ("DDK", "GT", "TBT")]:
         path = f["path"]
         if len(path) >= 260:
             _add(h, "P03", BLOCK, f"TB {h.tb}: đường dẫn quá dài – chuyển thư mục lên nông hơn", "File hồ sơ")
         elif not os.path.isfile(path) or not path.lower().endswith(".pdf"):
             _add(h, "P02", BLOCK, f"TB {h.tb}: không thấy file PDF {os.path.basename(path) or path}", "File hồ sơ")
-        else:
+        elif path not in khf:
             name = os.path.basename(path)
             got = P.pairs_of_sbn(name)
             if got and want and got != want:
                 _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận của TB "
                                       f"({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
-            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name:
+            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name and path not in p07:
                 _add(h, "P04", WARN, f"TB {h.tb}: tên file {name} không giống bộ thửa của TB, kiểm lại", "File hồ sơ")
+    _check_kh(h, chon)
+
+
+def _check_kh(h: HoSo, chon: dict) -> None:
+    """File tên kiểu 03/12/2026 «KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK/.TBXN.pdf» (parsing._kh_chon)."""
+    co = [P.key_thua(t.get("so_to"), t.get("so_thua")) for t in h.thua]
+    sai_ma = []
+    for kind, label in (("DDK", "Đơn đăng ký"), ("TBXN", "Thông báo xác nhận")):
+        r = chon["kh"][kind]
+        for p in r["invalid"]:
+            ngoai = [x for x in P.kh_info(p)["pairs"] if x not in co]
+            _add(h, "P05", BLOCK, f"TB {h.tb}: file {os.path.basename(p)} ghi thửa {P._ds_thua(ngoai)} – không có "
+                                  f"trong hồ sơ (hồ sơ có {P._ds_thua(co)}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
+        if r["chosen"]:
+            ky = any(f.get("signed") for f in h.files if f.get("path") == r["chosen"])
+            khac = [f["path"] for f in h.files if f.get("kind") == kind and f["path"] not in r["group"]
+                    and f["path"] not in r["invalid"] and (f.get("signed") or not ky)]
+            if khac:
+                _add(h, "P07", WARN, f"TB {h.tb}: ngoài {os.path.basename(r['chosen'])} còn {len(khac)} file {label} "
+                                     f"khác ({_ds_ten(khac)}) – app chỉ đẩy {os.path.basename(r['chosen'])}, kiểm lại",
+                     "File hồ sơ")
+        elif r["label"] and r["label"] not in chon["thieu"]:
+            if kind == "DDK":
+                thay = os.path.basename(chon["ddk"])
+            else:                               # có TBT khớp thửa thì đẩy TBT (engine.ordered_scan_files), không thì TBXN
+                thay = "Thông báo từng thửa (TBT)" if chon["tb"] else os.path.basename(chon["tbxn"])
+            _add(h, "P07", WARN, f"TB {h.tb}: thiếu file {r['label']} – app dùng {thay} thay thế, kiểm lại",
+                 "File hồ sơ")
+        for p in r["files"]:
+            ki = P.kh_info(p)
+            if len(ki["name"]) > P.TEN_FILE_MAX:
+                _add(h, "P12", WARN, f"TB {h.tb}: tên file {ki['name'][:40]}… dài {len(ki['name'])} ký tự "
+                                     f"(quá {P.TEN_FILE_MAX}, tính cả «.pdf») – chia thành các bản tách giống hệt "
+                                     "nhau, mỗi bản một đoạn thửa", "File hồ sơ")
+            if ki["ma_xa"] != P.MA_DINH_DANH.rsplit(".", 1)[-1] and p not in sai_ma:
+                sai_ma.append(p)
+    if sai_ma:
+        _add(h, "P13", WARN, f"TB {h.tb}: {len(sai_ma)} file có số định danh khác {P.MA_DINH_DANH} "
+                             f"({_ds_ten(sai_ma)}) – kiểm lại tên file", "File hồ sơ")
 
 
 def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_nhan=()) -> Dataset:
@@ -300,7 +361,7 @@ def validate(ds: Dataset, stage_c: bool = False, stage_a: bool = False, da_tiep_
     """
     da_tiep_nhan = set(da_tiep_nhan or ())
     for h in ds.hoso:
-        h.issues = [i for i in h.issues if i.code in ("T01", "T02", "P06")]  # P06: scan_dir.attach
+        h.issues = [i for i in h.issues if i.code in ("T01", "T02", "P06", "P14")]  # P06/P14: scan_dir.attach
         _check_chu(h)
         _check_thua(h)
         _check_tb(h)
