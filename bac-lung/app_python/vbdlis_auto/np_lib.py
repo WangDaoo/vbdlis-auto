@@ -919,8 +919,6 @@ JS = r'''/*
 
   // =====================================================================
   const STEPS = {
-    async ping() { return { url: location.href, jq: !!J(), title: document.title }; },
-
     // ---------- Giai đoạn A: Tiếp nhận ----------
     async A_fill(a, log) {
       await waitFor(() => q('select[name="xaId"]') && q('select[name="quytrinh"]') && q('#hoTenNguoiNopHoSo'), 25000, 200, 'form Tiếp nhận hồ sơ');

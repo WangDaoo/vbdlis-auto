@@ -550,6 +550,19 @@ class LuuKhoRunnerTest(_Base):
         self.assertEqual(out["note"], "Lưu kho: Đơn đăng ký + 2 Thông báo")
         self.assertIsNone(r._lk_resume)
 
+    def test_captcha_khi_day_thong_bao_giua_chung(self):
+        # CAPTCHA ở file thứ 2 (Thông báo thửa đầu): chờ xong thì đẩy LẠI đúng file đó rồi mới sang thửa sau
+        r = self.runner(HT_lkFile=[LK_SCRIPT["HT_lkFile"], CAP_FILE, LK_SCRIPT["HT_lkFile"]])
+        waits = _cho_tra(r)
+        out = r.do(_ho_so(), "C", LK, 0)
+        d = r.sess.driver
+        self.assertEqual([a["ten"] for a in d.args("HT_lkFile")],
+                         ["Đơn đăng ký", "TBT 18_35", "TBT 18_35", "TBT 18_82"])
+        self.assertEqual(waits, ["khi đẩy TBT"])
+        self.assertEqual(d.steps()[-1], "HT_lkSave")
+        self.assertEqual(out["note"], "Lưu kho: Đơn đăng ký + 2 Thông báo")
+        self.assertIsNone(r._lk_resume)
+
     def test_captcha_khi_day_file_dung(self):
         r = self.runner(HT_lkFile=[CAP_FILE, LK_SCRIPT["HT_lkFile"]])
         r._wait_captcha = lambda detail="": False           # người dùng bấm Dừng khi đang chờ

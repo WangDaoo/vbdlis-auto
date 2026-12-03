@@ -4368,8 +4368,6 @@ JS = r'''/*
 
   // =====================================================================
   const STEPS = {
-    async ping() { return { url: location.href, jq: !!J(), title: document.title }; },
-
     // ---------- Giai đoạn A: Tiếp nhận ----------
     async A_fill(a, log) {
       await waitFor(() => q('select[name="xaId"]') && q('select[name="quytrinh"]') && q('#hoTenNguoiNopHoSo'), 25000, 200, 'form Tiếp nhận hồ sơ');
@@ -10980,7 +10978,8 @@ class App(tk.Tk):
         self.store.update(h.tb, status=status, done=done, errors=[], step="")
         h.status, h.errors, h.step = status, [], ""
         h.issues = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
-        self._update_row(h)
+        if self._update_row(h):     # đổi trạng thái → dòng phải rời / vào bộ lọc đang chọn (vd «⚠ Kiểm tay»)
+            self._fill_grid()
         self._refresh()
         self._fill_tab()
 

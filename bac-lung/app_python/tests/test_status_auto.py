@@ -311,6 +311,27 @@ class StatusUi(unittest.TestCase):
         h.errors = ["K-CHUAPORT – x"]
         self.assertEqual(app._resolve_target(h)[0], "")
 
+    def test_da_kiem_thi_roi_khoi_loc_kiem_tay(self):
+        """Đang lọc «⚠ Kiểm tay»: đánh dấu đã kiểm thì dòng rời bảng ngay, ô «Hiển thị x / y» đếm lại – trước đây
+        _clear_kiemtay chỉ sửa giá trị dòng nên TB đã kiểm vẫn nằm dưới nút lọc «Kiểm tay»."""
+        from vbdlis_auto import ui
+        app = self.app
+        app.load_file(self.excel)
+        h = app.ds.hoso[0]
+        app.store.update(h.tb, done=ST_CHUYENLD)
+        app.store.mark(h.tb, "bam", "⚠ Cập nhật dữ liệu pháp lý")
+        h.status = ST_KIEMTAY
+        app._set_filter("kiemtay")
+        self.assertTrue(app.tv.exists(h.tb))
+        new, pend = app._resolve_target(h)
+        self.assertEqual(new, ST_CHUYENLD)
+        with mock.patch.object(ui.messagebox, "askyesno", return_value=True):
+            app._mark_checked(h, new, pend)
+        self.assertEqual(h.status, ST_CHUYENLD)
+        self.assertFalse(app.tv.exists(h.tb))
+        self.assertEqual(app.l_shown.cget("text"),
+                         f"Hiển thị {len(app.tv.get_children())} / {len(app.ds.hoso)} dòng")
+
 
 if __name__ == "__main__":
     unittest.main()
