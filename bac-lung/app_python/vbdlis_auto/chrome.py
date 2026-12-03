@@ -25,22 +25,34 @@ import urllib.request
 from . import config
 # --- AI giải CAPTCHA slider (#vbd-ajax-recaptcha). os / time đã import phía trên. ---
 import tempfile
-try:
-    from selenium.webdriver.common.action_chains import ActionChains
-    from selenium.webdriver.common.by import By
-    from selenium.webdriver.support.ui import WebDriverWait
-    from selenium.webdriver.support import expected_conditions as EC
-except ImportError:          # thiếu selenium thì Session.attach cũng không chạy; không chặn cả app lúc import
-    ActionChains = By = WebDriverWait = EC = None  # type: ignore
-try:
-    from sider_captcha_solver import solve as sider_solve
-except ImportError:
-    sider_solve = None       # type: ignore
-try:                         # bản PyPI 1.0.3 không có hàm solve, chỉ có CaptchaPredictor
-    from sider_captcha_solver import CaptchaPredictor as _SiderPredictor
-except ImportError:
-    _SiderPredictor = None   # type: ignore
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _load_session_tools():
+    """Chỉ nạp các thư viện phiên thật khi cần gắn WebDriver."""
+    global ActionChains, By, WebDriverWait, EC, sider_solve, _SiderPredictor
+    try:
+        from selenium.webdriver.common.action_chains import ActionChains
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.support import expected_conditions as EC
+    except ImportError:          # thiếu selenium thì Session.attach cũng không chạy; không chặn cả app lúc import
+        ActionChains = By = WebDriverWait = EC = None  # type: ignore
+    try:
+        from sider_captcha_solver import solve as sider_solve
+    except ImportError:
+        sider_solve = None       # type: ignore
+    try:                         # bản PyPI 1.0.3 không có hàm solve, chỉ có CaptchaPredictor
+        from sider_captcha_solver import CaptchaPredictor as _SiderPredictor
+    except ImportError:
+        _SiderPredictor = None   # type: ignore
+
+
 _sider_predictor = None
+
+
+ActionChains = By = WebDriverWait = EC = sider_solve = _SiderPredictor = None
 
 
 def _sider_distance(path: str) -> float:
@@ -298,7 +310,10 @@ def launch(n: int, settings: config.Settings) -> tuple[bool, str]:
 
 def quick_status(n: int, settings: config.Settings) -> tuple[str, str]:
     """Trạng thái nhanh từ cổng DevTools: ('off'|'login'|'tabs'|'vbdlis'|'other', mô tả)."""
-    tabs = devtools_tabs(config.port_of(n))
+    return tab_status(devtools_tabs(config.port_of(n)), settings)
+
+
+def tab_status(tabs, settings):
     if tabs is None:
         return "off", "Chrome chưa mở"
     vb = [t for t in tabs if t.get("url", "").startswith(settings.base_url)]
@@ -471,6 +486,7 @@ class Session:
         self.nhe_msg = ""
 
     def attach(self):
+        _load_session_tools()
         from selenium import webdriver
         from selenium.webdriver.chrome.options import Options
         from selenium.webdriver.chrome.service import Service

@@ -28,6 +28,8 @@ RUNTIME = {
     'K-TIMEOUT': ('any', 'retry', 'Hết thời gian chờ phần tử / trang phản hồi'),
     'K-KHONGTHAY': ('any', 'retry', 'Không tìm thấy nút / ô cần điền trên trang'),
     'K-CRASH': ('any', 'stop_worker', 'Chrome / ChromeDriver bị tắt đột ngột hoặc không phản hồi'),
+    'K-NGOAILE': ('any', 'stop_worker', 'Lỗi chương trình ngoài dự kiến, đã dừng luồng'),
+    'M-CHUARO': ('any', 'lock_M', 'Lỗi chương trình khi còn mốc chưa xác nhận, kiểm tra tay trên VBDLIS'),
     'K-TRANG-LAI': ('any', 'retry', 'Trang VBDLIS tải lại bất ngờ giữa chừng'),
     'K-CUASO-SAI': ('B', 'retry', 'Cửa sổ hiện không phải cửa sổ cần điền (đang mở cửa sổ khác)'),
     'S-DANGXUAT': ('login', 'stop_worker', 'Phiên đăng nhập hết hạn – bị đưa về trang đăng nhập'),

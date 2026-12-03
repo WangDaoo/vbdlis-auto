@@ -346,6 +346,24 @@ class TestGiaoDienMotViecMotCho(unittest.TestCase):
             s.mode = "demo"
             app.sessions.clear()
 
+    def test_delayed_wait_event_preserves_assigned_worker(self):
+        app = self.app
+        app.load_file(GOOD)
+        h = app.ds.hoso[0]
+        engine = ui.Engine(app.ds, app.settings, app.events, app.store)
+        stop = "Dừng trước «⚠ Lưu hồ sơ»"
+        engine._set(h, status=ui.ST_CHO, worker="")
+        # The worker finishes while Tk is draining the earlier waiting notification.
+        app.events.put(("call", lambda: engine._set(h, status=ui.ST_CHAYTHU, step=stop), ()))
+        engine._set(h, status=ui.ST_DANG, worker="L17")
+        app._pump()
+        self.assertEqual(app.tv.set(h.tb, "Luồng"), "L17")
+        self.assertEqual((h.worker, h.status, h.step), ("L17", ui.ST_CHAYTHU, stop))
+
+        engine._set(h, status=ui.ST_CHO, step="", worker="")
+        app._pump()
+        self.assertEqual(app.tv.set(h.tb, "Luồng"), "—")
+
     # ---------------------------------------------------------------- §5.7 mã lỗi kèm câu ngắn
     def test_cot_van_de_noi_ma_loi_bang_loi(self):
         app = self.app

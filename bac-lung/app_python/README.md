@@ -12,6 +12,10 @@ mỗi hồ sơ cần 1 file Đơn đăng ký và **1 Thông báo riêng cho mỗ
 
 ---
 
+## Tra lỗi theo TB
+
+Mở **Chi tiết TB** từ bảng dữ liệu để xem nhật ký của hồ sơ đang chọn. Trong file **Xuất kết quả**, trang tính **Nhật ký chạy** cho phép lọc theo lượt, số TB, luồng, bước và lần thử.
+
 ## Quy trình chuẩn 1 lượt
 
 Thanh 4 bước ở đầu cửa sổ dẫn từng thao tác:
@@ -294,6 +298,8 @@ cd bac-lung\app_python
 ```
 
 Cần `pip install pyinstaller openpyxl selenium`. File ra: `dist\VbdlisAuto-BacLung.exe`.
+
+Để khởi động EXE nhanh hơn khi dùng hằng ngày, chạy `.\build_exe.ps1 -Fast`. Mở `dist\VbdlisAuto-BacLung\VbdlisAuto-BacLung.exe`. Giữ cả thư mục này khi chép sang máy khác để EXE dùng ngay các thư viện đã giải nén.
 
 ### Chạy kiểm thử
 

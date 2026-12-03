@@ -473,6 +473,24 @@ def export(ds: Dataset, out_path: str | None = None) -> str:
         sm.column_dimensions[c].width = 28
     for i in ds.file_issues:
         sm.append([i.code, i.message])
+    from .journal import records
+    from openpyxl.cell.cell import Cell, ILLEGAL_CHARACTERS_RE
+    trace = wb.create_sheet("Nhật ký chạy")
+    trace.append(["Thời điểm", "Lượt", "Luồng", "Số TB", "Giai đoạn", "Bước", "Lần thử", "Mức", "Diễn biến"])
+    for row in records(ds.path):
+        cells = []
+        for value in row:
+            if isinstance(value, str):
+                cell = Cell(trace, value=ILLEGAL_CHARACTERS_RE.sub("", value))
+                cell.data_type = "s"
+                cells.append(cell)
+            else:
+                cells.append(value)
+        trace.append(cells)
+    trace.freeze_panes = "A2"
+    trace.auto_filter.ref = trace.dimensions
+    for col, width in zip("ABCDEFGHI", (25, 15, 8, 14, 13, 38, 10, 8, 100)):
+        trace.column_dimensions[col].width = width
     wb.save(out_path)
     return out_path
 

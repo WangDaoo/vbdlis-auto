@@ -3992,12 +3992,8 @@ class App(tk.Tk):
                 if kind == "tb":
                     h = self._hoso(key)
                     if h:
-                        h.status, h.step, h.worker = data["status"], data["step"], data["worker"]
-                        h.finished_at, h.screenshot = data["finished_at"], data["screenshot"]
-                        h.errors = data.get("errors", h.errors)
-                        if "rt_issues" in data:
-                            static = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
-                            h.issues = static + data["rt_issues"]
+                        # Engine cập nhật chính HoSo này. Sự kiện có thể đến muộn,
+                        # nên chỉ vẽ lại dòng từ trạng thái hiện tại.
                         regrid = self._update_row(h) or regrid
                         if self.detail and key == self.detail.tb:
                             self.detail.show(h)

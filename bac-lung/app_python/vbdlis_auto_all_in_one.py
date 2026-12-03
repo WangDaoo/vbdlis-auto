@@ -349,6 +349,8 @@ RUNTIME = {
     'K-TIMEOUT': ('any', 'retry', 'Hết thời gian chờ phần tử / trang phản hồi'),
     'K-KHONGTHAY': ('any', 'retry', 'Không tìm thấy nút / ô cần điền trên trang'),
     'K-CRASH': ('any', 'stop_worker', 'Chrome / ChromeDriver bị tắt đột ngột hoặc không phản hồi'),
+    'K-NGOAILE': ('any', 'stop_worker', 'Lỗi chương trình ngoài dự kiến, đã dừng luồng'),
+    'M-CHUARO': ('any', 'lock_M', 'Lỗi chương trình khi còn mốc chưa xác nhận, kiểm tra tay trên VBDLIS'),
     'K-TRANG-LAI': ('any', 'retry', 'Trang VBDLIS tải lại bất ngờ giữa chừng'),
     'K-CUASO-SAI': ('B', 'retry', 'Cửa sổ hiện không phải cửa sổ cần điền (đang mở cửa sổ khác)'),
     'S-DANGXUAT': ('login', 'stop_worker', 'Phiên đăng nhập hết hạn – bị đưa về trang đăng nhập'),
@@ -814,7 +816,7 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
       KH chưa đủ thửa / khác nội dung, còn lại theo từng thửa thiếu TBT – kèm nhãn nhóm KH nếu có file KH chưa dùng
       được).
       tiep_nhan = file gắn ở Tiếp nhận theo luồng cũ («Đơn đăng ký+GT», không dùng từ v44 – giữ lại cho kiểm P11):
-      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký (kiểu 03/12 có «KH ….TBXN.pdf» gộp mọi thửa: Đơn đăng ký).
+      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký.
     """
     def best(cands: list[dict], signed: bool) -> str:
         cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
@@ -855,7 +857,7 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
         for t in thieu_tb:
             out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "
                                 f"(TBT {_so0(t.get('so_to'))}_{_so0(t.get('so_thua'))}.pdf)")
-    if thua and not kh["TBXN"]["chosen"]:          # Thông báo gộp mọi thửa (kiểu 03/12) → không lấy TBT, dùng Đơn
+    if thua:
         k0 = key_thua(thua[0].get("so_to"), thua[0].get("so_thua"))
         out["tiep_nhan"] = best([f for f in tbt if key_thua(f.get("to"), f.get("thua")) == k0], True)
     out["tiep_nhan"] = out["tiep_nhan"] or out["ddk"]
@@ -1054,8 +1056,8 @@ def attach(ds: Dataset, root: str) -> dict:
             h.files.extend(files)
             cands = dirs_all.get(key, [])
             top = du_file(d) if len(cands) > 1 else 0
-            ngang = [c for c in cands if du_file(c) == top] if len(cands) > 1 else []
-            if len(ngang) > 1:           # vd 2 đợt / 2 thôn có «TB <số>» ngang file (kể cả cùng 0) → không đoán thầm
+            ngang = [c for c in cands if du_file(c) == top] if top else []
+            if len(ngang) > 1:           # vd 2 đợt / 2 thôn cùng có «TB <số>» đủ file → không đoán thầm
                 rel = lambda p: os.path.relpath(p, root)
                 muc = "cùng đủ file" if top == 2 else "ngang nhau, chưa đủ file"
                 h.issues.append(Issue("P14", WARN, f"TB {h.tb}: có {len(ngang)} thư mục «TB {key}» {muc} ("
@@ -1380,9 +1382,6 @@ def _check_files(h: HoSo) -> None:
     if tbt_bo:
         _add(h, "P04", WARN, f"TB {h.tb}: {len(tbt_bo)} file Thông báo thửa ({_ds_ten(tbt_bo)}) không dùng – hồ sơ "
                              f"đã có Thông báo gộp mọi thửa {os.path.basename(kh['TBXN']['chosen'])}", "File hồ sơ")
-    kx = kh["TBXN"]["chosen"]                               # TBXN khác đã báo ở P07 (_check_kh) → không P04 trùng
-    ky = any(f.get("signed") for f in h.files if f.get("path") == kx)
-    p07 = {f["path"] for f in h.files if kx and f.get("kind") == "TBXN" and (f.get("signed") or not ky)}
     for f in [f for f in h.files if f.get("kind") not in ("DDK", "GT", "TBT")]:
         path = f["path"]
         if len(path) >= 260:
@@ -1395,7 +1394,7 @@ def _check_files(h: HoSo) -> None:
             if got and want and got != want:
                 _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận của TB "
                                       f"({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
-            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name and path not in p07:
+            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name:
                 _add(h, "P04", WARN, f"TB {h.tb}: tên file {name} không giống bộ thửa của TB, kiểm lại", "File hồ sơ")
     _check_kh(h, chon)
 
@@ -1970,6 +1969,24 @@ def export(ds: Dataset, out_path: str | None = None) -> str:
         sm.column_dimensions[c].width = 28
     for i in ds.file_issues:
         sm.append([i.code, i.message])
+    from .journal import records
+    from openpyxl.cell.cell import Cell, ILLEGAL_CHARACTERS_RE
+    trace = wb.create_sheet("Nhật ký chạy")
+    trace.append(["Thời điểm", "Lượt", "Luồng", "Số TB", "Giai đoạn", "Bước", "Lần thử", "Mức", "Diễn biến"])
+    for row in records(ds.path):
+        cells = []
+        for value in row:
+            if isinstance(value, str):
+                cell = Cell(trace, value=ILLEGAL_CHARACTERS_RE.sub("", value))
+                cell.data_type = "s"
+                cells.append(cell)
+            else:
+                cells.append(value)
+        trace.append(cells)
+    trace.freeze_panes = "A2"
+    trace.auto_filter.ref = trace.dimensions
+    for col, width in zip("ABCDEFGHI", (25, 15, 8, 14, 13, 38, 10, 8, 100)):
+        trace.column_dimensions[col].width = width
     wb.save(out_path)
     return out_path
 
@@ -3024,22 +3041,34 @@ import urllib.request
 from . import config
 # --- AI giải CAPTCHA slider (#vbd-ajax-recaptcha). os / time đã import phía trên. ---
 import tempfile
-try:
-    from selenium.webdriver.common.action_chains import ActionChains
-    from selenium.webdriver.common.by import By
-    from selenium.webdriver.support.ui import WebDriverWait
-    from selenium.webdriver.support import expected_conditions as EC
-except ImportError:          # thiếu selenium thì Session.attach cũng không chạy; không chặn cả app lúc import
-    ActionChains = By = WebDriverWait = EC = None  # type: ignore
-try:
-    from sider_captcha_solver import solve as sider_solve
-except ImportError:
-    sider_solve = None       # type: ignore
-try:                         # bản PyPI 1.0.3 không có hàm solve, chỉ có CaptchaPredictor
-    from sider_captcha_solver import CaptchaPredictor as _SiderPredictor
-except ImportError:
-    _SiderPredictor = None   # type: ignore
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _load_session_tools():
+    """Chỉ nạp các thư viện phiên thật khi cần gắn WebDriver."""
+    global ActionChains, By, WebDriverWait, EC, sider_solve, _SiderPredictor
+    try:
+        from selenium.webdriver.common.action_chains import ActionChains
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.support import expected_conditions as EC
+    except ImportError:          # thiếu selenium thì Session.attach cũng không chạy; không chặn cả app lúc import
+        ActionChains = By = WebDriverWait = EC = None  # type: ignore
+    try:
+        from sider_captcha_solver import solve as sider_solve
+    except ImportError:
+        sider_solve = None       # type: ignore
+    try:                         # bản PyPI 1.0.3 không có hàm solve, chỉ có CaptchaPredictor
+        from sider_captcha_solver import CaptchaPredictor as _SiderPredictor
+    except ImportError:
+        _SiderPredictor = None   # type: ignore
+
+
 _sider_predictor = None
+
+
+ActionChains = By = WebDriverWait = EC = sider_solve = _SiderPredictor = None
 
 
 def _sider_distance(path: str) -> float:
@@ -3297,7 +3326,10 @@ def launch(n: int, settings: config.Settings) -> tuple[bool, str]:
 
 def quick_status(n: int, settings: config.Settings) -> tuple[str, str]:
     """Trạng thái nhanh từ cổng DevTools: ('off'|'login'|'tabs'|'vbdlis'|'other', mô tả)."""
-    tabs = devtools_tabs(config.port_of(n))
+    return tab_status(devtools_tabs(config.port_of(n)), settings)
+
+
+def tab_status(tabs, settings):
     if tabs is None:
         return "off", "Chrome chưa mở"
     vb = [t for t in tabs if t.get("url", "").startswith(settings.base_url)]
@@ -3470,6 +3502,7 @@ class Session:
         self.nhe_msg = ""
 
     def attach(self):
+        _load_session_tools()
         from selenium import webdriver
         from selenium.webdriver.chrome.options import Options
         from selenium.webdriver.chrome.service import Service
@@ -6490,9 +6523,11 @@ import queue
 import random
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 from . import catalog, config
+from .journal import RunJournal, diagnostic_text
 from .models import (ST_CHAYTHU, ST_CHO, ST_CHUA, ST_CHUYENLD, ST_DANG, ST_KIEMTAY, ST_LOI,
                      ST_TIEPNHAN, ST_XONG, WARN, Dataset, HoSo, Issue)
 
@@ -6500,6 +6535,7 @@ STAGE_STATUS = {"A": ST_TIEPNHAN, "B": ST_CHUYENLD, "C": ST_XONG}
 STAGE_NAME = {"A": "Tiếp nhận", "B": "Nhập đơn", "C": "Hoàn tất"}
 DONE_LEVEL = {ST_TIEPNHAN: 1, ST_CHUYENLD: 2, ST_XONG: 3}
 STAGE_LEVEL = {"A": 1, "B": 2, "C": 3}
+PAGE_BATCH_SIZE = 4
 # Giai đoạn C (Quy trình 5 tác vụ): bước ⚠ → mã tác vụ; ô «Đã xử lý» đã tích thì bỏ qua bước đó (precheck).
 # Từ v44 (nghiệp vụ Việt Yên) plan C chỉ còn Pháp lý / Lưu kho / Kết ISO; «Lưu lại Nhập đơn» và «Giấy tờ đính kèm»
 # không dùng nữa (Chuyển tiếp tích bù ô «Đã xử lý») – giữ lại trong bảng cho chạy ở màn hình đang mở / tương thích.
@@ -6523,9 +6559,11 @@ WIN_NAME = {"NhapDangKy": "Nhập đơn đăng ký", "GiayToDinhKem": "Giấy t�
 class StepError(Exception):
     # safe=True: lỗi sau khi đã bấm nhưng trang KHÔNG lưu gì (vd. Giấy tờ đính kèm báo tập tin chưa ký số, app đã đóng cửa sổ)
     # → không khoá TB (M-), gỡ dấu «đã bấm» để lượt sau làm lại bước này
-    def __init__(self, code: str, detail: str = "", safe: bool = False):
+    def __init__(self, code: str, detail: str = "", safe: bool = False, operation: str = ""):
+        detail = diagnostic_text(detail)
         super().__init__(f"{code} {detail}".strip())
         self.code, self.detail, self.safe = code, detail, safe
+        self.operation = operation
 
 
 STEP_DA_CO_SBN = "Đã có Số biên nhận – bỏ qua Tiếp nhận"
@@ -6830,7 +6868,8 @@ class RealRunner:
         except StepError:
             raise
         except Exception as e:  # chromedriver / Chrome không chạy
-            raise StepError("K-CRASH", f"Không gắn được vào Chrome luồng {self.n}: {type(e).__name__}") from e
+            reason = str(e).partition("Stacktrace:")[0].strip()
+            raise StepError("K-CRASH", f"Không gắn được vào Chrome luồng {self.n}: {type(e).__name__} · {reason}") from e
         if not ok:
             raise StepError(msg.split(" ", 1)[0], msg)
         if self.s.hide_chrome:
@@ -6926,22 +6965,35 @@ class RealRunner:
             d.set_script_timeout(timeout)
             r = d.execute_async_script(
                 "var cb = arguments[arguments.length - 1];"
-                "window.__vbdBl.run(arguments[0], arguments[1]).then(cb, function (e) {"
-                "  cb({ok: false, error: String((e && e.message) || e), log: []}); });", step, a)
+                "const route = () => /^https?:$/.test(location.protocol) ? location.origin + location.pathname : location.protocol;"
+                "const start = route();"
+                "const finish = r => cb(Object.assign({}, r, {routes: [start, route()]}));"
+                "window.__vbdBl.run(arguments[0], arguments[1]).then(finish, function (e) {"
+                "  finish({ok: false, error: String((e && e.message) || e), log: []}); });", step, a)
         except StepError:
             raise
         except Exception as e:
             name = type(e).__name__
-            raise StepError("K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI", f"{step}: {name}") from e
+            reason = str(e).partition("Stacktrace:")[0].strip()
+            raise StepError("K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI",
+                            f"{name}: {reason}", operation=step) from e
         if not isinstance(r, dict):
             raise StepError("K-TRANG-LAI", f"{step}: trang không trả kết quả")
         self.last_log = list(r.get("log") or [])
+        report = getattr(self, "report_page", None)
+        if report:
+            for route in r.get("routes", ()):
+                if route and route != getattr(self, "_last_route", ""):
+                    report(step, f"Trang thực tế: {route}")
+                    self._last_route = route
+            for line in self.last_log:
+                report(step, str(line))
         if not r.get("ok"):
             err = str(r.get("error") or "lỗi không rõ")
             if err.startswith("CHUA_LUU:"):          # JS báo: trang không lưu gì, cửa sổ đã đóng → không khoá TB
                 msg = err[len("CHUA_LUU:"):].strip()
-                raise StepError(self._code_of(msg), msg[:300], safe=True)
-            raise StepError(self._code_of(err), err[:300])
+                raise StepError(self._code_of(msg), msg, safe=True, operation=step)
+            raise StepError(self._code_of(err), err, operation=step)
         return r.get("data") or {}
 
     @staticmethod
@@ -7021,6 +7073,29 @@ class RealRunner:
     def detect_screen(self) -> dict:
         """CHỈ ĐỌC màn hình đang mở (Quy trình xử lý, cửa sổ tác vụ, dòng hồ sơ đang chọn) – không bấm gì."""
         return self._js("SCR_detect", {}, timeout=60)
+
+    def screen_summary(self) -> str:
+        """Chỉ đọc vị trí và tiêu đề hộp đang mở, kể cả khi WebDriver vừa báo lỗi."""
+        from urllib.parse import urlsplit
+        from . import cdp, chrome
+        label = "Không đọc được màn hình Chrome"
+        try:
+            tabs = chrome.devtools_tabs(config.port_of(self.n), timeout=0.5)
+            if not tabs:
+                return "Không đọc được tab Chrome"
+            urls = (urlsplit(t.get("url", "")) for t in tabs)
+            paths = [(u.path[:160] or "/") if u.scheme in ("http", "https") else u.scheme for u in urls]
+            label = f"{len(tabs)} tab · đường dẫn: " + ", ".join(paths[:6])
+            if len(tabs) == 1:
+                with cdp.CDP(tabs[0]["webSocketDebuggerUrl"], timeout=0.6) as page:
+                    dialogs = page.eval("""Array.from(document.querySelectorAll(
+                        '.modal-title,.k-window-title,.jconfirm-title,[role=dialog] h2'
+                    )).filter(e => e.getClientRects().length).slice(0,4).map(e=>e.innerText.slice(0,90))""")
+                if dialogs:
+                    label += " · hộp đang mở: " + ", ".join(dialogs)
+            return label
+        except Exception:
+            return label
 
     def _check_here(self, h: HoSo, stage: str) -> None:
         """Chạy ở màn hình đang mở: màn hình vẫn đúng hồ sơ / Quy trình / cửa sổ như lúc người dùng bấm."""
@@ -7514,6 +7589,9 @@ class Engine:
     def __init__(self, ds: Dataset, settings, events: queue.Queue, store, runner_cls=None, shot_dir: str = "",
                  only: set[str] | None = None, here: dict | None = None):
         self.ds, self.s, self.events, self.store = ds, settings, events, store
+        self.journal = None
+        self._context = threading.local()
+        self._journal_failed = False
         self.only = set(only) if only else None   # chỉ chạy các TB này (chạy riêng / chạy dòng đã chọn)
         # chạy ở màn hình đang mở: {n, tb, stage, win, sbn} – 1 TB, 1 luồng, làm đúng bước trên màn hình
         self.here = dict(here) if here else None
@@ -7525,6 +7603,9 @@ class Engine:
         self._pause = threading.Event()
         self._pause.set()
         self._stop = threading.Event()
+        self._page_changed = threading.Condition()
+        self._page_requested = 0
+        self._page_finished = 0
         self._lock = threading.Lock()
         self._captcha_ev: dict[int, threading.Event] = {}   # luồng đang chờ người dùng giải CAPTCHA
         self.captcha_poll: float = 0.5                      # chu kỳ kiểm tra CAPTCHA biến mất (giây)
@@ -7559,6 +7640,7 @@ class Engine:
 
     def start(self) -> int:
         jobs = self.eligible()
+        self.run_order = {h.tb: i for i, h in enumerate(jobs, 1)}
         for h in jobs:
             h.status, h.step, h.worker = ST_CHO, "", ""
             self._emit_tb(h)
@@ -7570,6 +7652,11 @@ class Engine:
         ids = ids[:len(jobs)]
         n = len(ids)
         self.alive = n
+        if n:
+            self.journal = RunJournal(self.ds.path)
+            mode = "Mô phỏng" if self.s.mode == "demo" else "Chrome thật"
+            self._log("ℹ", f"{mode} · {len(jobs)} TB · giai đoạn {', '.join(self.s.stages)}"
+                      + (" · chạy thử" if self.s.dry_run else ""))
         for i in ids:
             t = threading.Thread(target=self._worker, args=(i,), name=f"luong-{i}", daemon=True)
             self.threads.append(t)
@@ -7579,15 +7666,51 @@ class Engine:
         return len(jobs)
 
     def pause(self):
-        self._pause.clear()
+        with self._page_changed:
+            self._pause.clear()
 
     def resume(self):
-        self._pause.set()
+        with self._page_changed:
+            self._pause.set()
+            self._page_changed.notify_all()
 
     def stop(self):
-        self._stop.set()
-        self._pause.set()
+        with self._page_changed:
+            self._stop.set()
+            self._pause.set()
+            self._page_changed.notify_all()
         self.resume_captcha()
+
+    @contextmanager
+    def _page_turn(self, h: HoSo, step: str):
+        """Mỗi nhóm tối đa 4 yêu cầu, theo thứ tự tới. Nhóm sau chờ cả nhóm trước xong."""
+        if step in (STEP_DA_CO_SBN, "Điền người nộp", "Đối chiếu"):
+            self._pause.wait()
+            yield not self._stop.is_set()
+            return
+
+        with self._page_changed:
+            group = self._page_requested // PAGE_BATCH_SIZE
+            self._page_requested += 1
+
+            def ready():
+                return self._stop.is_set() or (self._pause.is_set() and
+                                               group == self._page_finished // PAGE_BATCH_SIZE)
+
+            if not ready():
+                previous_step = h.step
+                self._set(h, step=f"Chờ nhóm tải {group + 1} · {step}")
+                self._page_changed.wait_for(ready)
+                self._set(h, step=previous_step)
+            admitted = not self._stop.is_set()
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self._page_changed:
+                    self._page_finished += 1
+                    if self._page_finished % PAGE_BATCH_SIZE == 0:
+                        self._page_changed.notify_all()
 
     def resume_captcha(self, n: int | None = None) -> list[int]:
         """Người dùng bấm «Tiếp tục» sau khi giải CAPTCHA trên Chrome. Trả về các luồng đã mở chờ."""
@@ -7690,17 +7813,31 @@ class Engine:
         self.events.put(("worker", n, {"state": state, "msg": msg, "tb": tb}))
 
     def _log(self, level: str, msg: str) -> None:
+        msg = diagnostic_text(msg)
+        try:
+            if self.journal is not None:
+                self.journal.write(level, msg, *getattr(self._context, "step", ()))
+        except OSError as exc:
+            if not self._journal_failed:
+                self.events.put(("log", "⚠", f"Không ghi được nhật ký bước: {exc}"))
+                self._journal_failed = True
         self.events.put(("log", level, f"{datetime.now():%H:%M:%S} {msg}"))
 
     def _worker(self, n: int) -> None:
-        runner = self.runner_cls(n, self.s, self.seed)
+        runner = None
         try:
             try:
+                runner = self.runner_cls(n, self.s, self.seed)
                 me = runner.open()
                 self._w(n, "chạy", f"Phiên {me}")
             except StepError as e:
                 self._w(n, "lỗi", catalog.describe(e.code) + (f" ({e.detail})" if e.detail else ""))
-                self._log("⛔", f"Luồng {n}: {e.code} – không bắt đầu được")
+                self._log("⛔", f"Luồng {n}: Không bắt đầu được · {catalog.describe(e.code)} · {e.detail}")
+                return
+            except Exception as exc:
+                detail = f"Không khởi tạo được luồng · {type(exc).__name__}: {exc}"
+                self._w(n, "lỗi", detail)
+                self._log("⛔", f"Luồng {n}: {detail}")
                 return
             fails = 0
             while not self._stop.is_set():
@@ -7709,7 +7846,20 @@ class Engine:
                 except queue.Empty:
                     break
                 self._w(n, "chạy", f"TB {h.tb}", h.tb)
-                res = self._run_tb(n, runner, h)
+                self._context.step = ("", "Kiểm phiên", 1)
+                try:
+                    res = self._run_tb(n, runner, h)
+                except StepError as exc:
+                    res = self._handle(n, h, exc, h.step, runner)
+                except Exception as exc:
+                    import traceback
+                    from os.path import basename
+                    frame = traceback.extract_tb(exc.__traceback__)[-1]
+                    detail = f"{type(exc).__name__} tại {basename(frame.filename)}:{frame.lineno} ({frame.name}): {exc}"
+                    marks = self.store.pending_marks(h.tb)
+                    code = "M-CHUARO" if marks else "K-NGOAILE"
+                    res = self._handle(n, h, StepError(code, detail), h.step, runner)
+                self._context.step = ()
                 if res in ("ok", "fail", "fail_soft", "lock", "skip", "fail_stop"):  # R8: include fail_stop
                     with self._lock:
                         self.finished += 1
@@ -7737,6 +7887,11 @@ class Engine:
                 self.alive -= 1
                 last = self.alive == 0
             if last:
+                if self.journal is not None:
+                    try:
+                        self.journal.close()
+                    except OSError as exc:
+                        self.events.put(("log", "⚠", f"Không đóng được file nhật ký bước: {exc}"))
                 # TB còn trong hàng đợi (dừng giữa chừng / mọi luồng chết) trở về Chưa chạy
                 while True:
                     try:
@@ -7779,15 +7934,18 @@ class Engine:
         h.errors.append(f"{code} – {msg.split(' – ', 1)[-1]}")
         self._set(h, status=status, step=step,
                   finished_at=f"{datetime.now():%d/%m/%Y %H:%M:%S}")
-        self.store.update(h.tb, status=status, step=step, errors=h.errors[-5:], worker=f"L{n}")
-        self._log("⛔" if status != ST_KIEMTAY else "⚠", f"L{n} TB {h.tb}: {code} ở bước «{step}»")
+        self.store.update(h.tb, status=status, step=step, errors=h.errors[-5:], worker=f"L{n}",
+                          finished_at=h.finished_at, screenshot=h.screenshot)
+        self._log("⛔" if status != ST_KIEMTAY else "⚠",
+                  f"L{n} TB {h.tb}: {status} ở bước «{step}» · {msg}"
+                  + (f" · Ảnh lỗi: {h.screenshot}" if h.screenshot else ""))
 
     def _skip(self, n: int, h: HoSo, code: str, issue: str, msg: str) -> str:
         h.issues.append(Issue(code, WARN, issue, tb=h.tb))
         self._set(h, status=self._base_status(h), step="")
         with self._lock:
             self.counts["skip"] = self.counts.get("skip", 0) + 1
-        self._log("⚠", f"L{n} TB {h.tb}: {msg}")
+        self._log("⚠", f"L{n} TB {h.tb}: {code} · {msg}")
         return "skip"
 
     def _do_sbn(self, n: int, runner, h: HoSo) -> str:
@@ -7828,12 +7986,30 @@ class Engine:
 
     def _run_tb(self, n: int, runner, h: HoSo) -> str:
         h.errors = []
+        h.finished_at = h.screenshot = ""
+        if isinstance(runner, RealRunner):
+            runner._last_route = ""
+            people = list(h.chu) + [h.nguoi_nop or {}]
+            private = {str(p.get(k) or "").strip() for p in people
+                       for k in ("ho_ten", "dia_chi", "so_giay_to", "ngay_sinh")}
+            private.add(h.dia_chi or "")
+            masks = sorted((v for v in private if len(v) >= 4), key=len, reverse=True)
+
+            def report_page(operation, line):
+                for value in masks:
+                    line = line.replace(value, "[ẩn]")
+                level = "⚠" if "cảnh báo" in line.lower() or "⚠" in line else "ℹ"
+                self._log(level, f"L{n} TB {h.tb}: {operation} · {line}")
+            runner.report_page = report_page
         h.issues = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
         self._set(h, status=ST_DANG, worker=f"L{n}", step="Kiểm phiên")
         sbn_app = str(self.store.get(h.tb).get("so_bien_nhan") or "")   # số app đọc được sau Lưu hồ sơ
         if not h.so_bien_nhan:           # Số biên nhận VBDLIS đã cấp ở lần chạy trước (Excel để trống)
             h.so_bien_nhan = sbn_app
         here = self.here
+        self._log("ℹ", f"L{n} TB {h.tb}: " + (
+            f"Chạy từ màn hình đang mở · giai đoạn {here['stage']} · tác vụ {here.get('win') or 'quy trình'}"
+            f" · đã tích: {', '.join(here.get('ticked') or []) or 'chưa có'}" if here else "Bắt đầu theo quy trình"))
         if here:
             if not h.so_bien_nhan and here.get("sbn"):    # số đọc trên màn hình (người dùng đã xác nhận)
                 h.so_bien_nhan = str(here["sbn"])
@@ -7845,7 +8021,7 @@ class Engine:
         try:
             runner.begin_tb(h)
         except StepError as e:
-            return self._handle(n, h, e, "Kiểm phiên", None)
+            return self._handle(n, h, e, "Kiểm phiên", runner)
         level = DONE_LEVEL.get(self._base_status(h), 0)
         if here:
             try:
@@ -7857,7 +8033,11 @@ class Engine:
             plans = None
         if not here and "C" in self.s.stages and level == STAGE_LEVEL["C"] - 1 and not h.so_bien_nhan:
             try:
-                why = self._do_sbn(n, runner, h)
+                with self._page_turn(h, "Dò số biên nhận") as admitted:
+                    if not admitted:
+                        self._set(h, status=self._base_status(h), step="Dừng trước «Dò số biên nhận»")
+                        return "stopped"
+                    why = self._do_sbn(n, runner, h)
             except StepError as e:
                 return self._handle(n, h, e, "Dò số biên nhận", None)
             if why:
@@ -7868,6 +8048,7 @@ class Engine:
         ran_b = False
         for stage, steps in plans:
             idx = STAGE_LEVEL[stage]
+            self._context.step = (stage, "", None)
             if stage == "C" and ran_b and not here and getattr(runner, "CHO_LD", False):
                 # vừa chuyển Lãnh đạo: hồ sơ chưa về «Xử lý công việc» → dừng ở ◐, lượt sau tự làm 5 tác vụ
                 self._log("ℹ", f"L{n} TB {h.tb}: đã chuyển Lãnh đạo – chờ ký, lượt chạy sau làm 5 tác vụ")
@@ -7875,6 +8056,7 @@ class Engine:
             if here:
                 pass                     # người dùng đã mở đúng bước trên VBDLIS → không xét giai đoạn đã xong / còn thiếu
             elif level >= idx:
+                self._log("ℹ", f"L{n} TB {h.tb}: Bỏ qua {STAGE_NAME[stage]} · đã hoàn thành ở lượt trước")
                 continue
             elif level < idx - 1:
                 prev = STAGE_NAME.get('ABC'[idx - 2], '')
@@ -7891,6 +8073,7 @@ class Engine:
             if sau_tt:
                 self._log("ℹ", f"L{n} TB {h.tb}: đã Thực thi → Trả kết quả ở lần trước – chỉ còn Trả hồ sơ")
             for step, mcode in (steps if steps is not None else plan_steps(h, stage, sau_luu, sau_thuc_thi=sau_tt)):
+                self._context.step = (stage, step, 1)
                 self._pause.wait()
                 if self._stop.is_set():
                     self._set(h, status=self._base_status(h), step=f"Dừng trước «{step}»")
@@ -7914,14 +8097,21 @@ class Engine:
                 pre = getattr(runner, "precheck", None)
                 while True:
                     pressed = False
+                    self._context.step = (stage, step, attempt + 1)
                     try:
-                        if mcode and callable(pre) and pre(h, stage, step):
-                            self._log("✓", f"L{n} TB {h.tb}: «{step}» đã làm trước đó – bỏ qua")
-                            break
-                        if mcode:
-                            self.store.mark(h.tb, "bam", step)
-                            pressed = True
-                        res = runner.do(h, stage, step, attempt)
+                        with self._page_turn(h, step) as admitted:
+                            if not admitted:
+                                self._set(h, status=self._base_status(h), step=f"Dừng trước «{step}»")
+                                return "stopped"
+                            began = time.monotonic()
+                            self._log("ℹ", f"L{n} TB {h.tb}: {stage} · {step} · bắt đầu lần {attempt + 1}")
+                            if mcode and callable(pre) and pre(h, stage, step):
+                                self._log("✓", f"L{n} TB {h.tb}: «{step}» đã làm trước đó – bỏ qua")
+                                break
+                            if mcode:
+                                self.store.mark(h.tb, "bam", step)
+                                pressed = True
+                            res = runner.do(h, stage, step, attempt)
                         sbn = res.get("so_bien_nhan") if isinstance(res, dict) else None
                         if sbn:                  # Bắc Lũng: VBDLIS cấp Số biên nhận lúc Lưu hồ sơ → ghi lại ngay
                             h.so_bien_nhan = str(sbn)
@@ -7937,15 +8127,21 @@ class Engine:
                             self._emit_tb(h)
                         if mcode:
                             self.store.mark(h.tb, "xacnhan", step)
+                        self._log("✓", f"L{n} TB {h.tb}: {step} · hoàn thành sau {time.monotonic() - began:.2f} s")
                         if self._stop.is_set():
                             return "stopped"
                         break
                     except StepError as e:
+                        self.events.put(("step_issue", n, (h.tb, h.step, e.code)))
+                        screen = runner.screen_summary() if isinstance(runner, RealRunner) else ""
+                        evidence = " · ".join(x for x in (e.operation, e.detail, screen) if x)
+                        self._log("⚠", f"L{n} TB {h.tb}: {stage} · {step} · lần {attempt + 1} · "
+                                  f"{e.code} sau {time.monotonic() - began:.2f} s · {evidence}")
                         if mcode and pressed and getattr(e, "safe", False):   # trang không lưu gì, cửa sổ đã đóng → không khoá M
                             self.store.drop_bam(h.tb, step, e.code)
                             pressed = False
                         if mcode and pressed and e.code[:2] != "M-":   # lỗi trước khi bấm → không khoá M
-                            e = StepError(mcode, f"{e.code} sau khi bấm «{step}»")
+                            e = StepError(mcode, f"{e.code} sau khi bấm «{step}» · {evidence}")
                         act = catalog.action_of(e.code)
                         if act == "wait_captcha" and self._stop.is_set():
                             # đã bấm Dừng khi đang chờ CAPTCHA (vd. Lưu kho, chưa bấm «Cập nhật»): dừng luôn, không gọi
@@ -7962,7 +8158,7 @@ class Engine:
                             self._log("↻", f"L{n} TB {h.tb}: {e.code} – thử lại lần {attempt}")
                             continue
                         if act in ("warn", "skip_thua"):
-                            h.issues.append(Issue(e.code, WARN, catalog.describe(e.code), tb=h.tb, where=step))
+                            h.issues.append(Issue(e.code, WARN, f"{catalog.describe(e.code)} · {e.detail}", tb=h.tb, where=step))
                             self._emit_tb(h)
                             self._log("⚠", f"L{n} TB {h.tb}: {e.code} – {catalog.ACTION_VI[act].lower()}")
                             break
@@ -8014,7 +8210,11 @@ class Engine:
         act = catalog.action_of(e.code)
         if runner is not None and self.shot_dir:
             import os
-            h.screenshot = runner.screenshot(os.path.join(self.shot_dir, f"TB{h.tb}_{datetime.now():%Y%m%d_%H%M%S}.png"))
+            try:
+                h.screenshot = runner.screenshot(os.path.join(self.shot_dir, f"TB{h.tb}_{datetime.now():%Y%m%d_%H%M%S_%f}.png"))
+            except Exception as exc:
+                h.screenshot = ""
+                self._log("⚠", f"L{n} TB {h.tb}: Không chụp được ảnh ở «{step}» ({type(exc).__name__})")
         if act == "lock_M":
             self._fail(n, h, e.code, e.detail, ST_KIEMTAY, step)
             with self._lock:
@@ -8025,7 +8225,7 @@ class Engine:
                 h.errors.append(catalog.describe(e.code))
                 self._set(h, status=ST_CHO, step="Chờ luồng khác", worker="")
                 self.q.put(h)
-                self._log("⛔", f"L{n}: {e.code} – TB {h.tb} trả lại hàng đợi")
+                self._log("⛔", f"L{n} TB {h.tb}: {e.code} ở «{step}» · {e.detail} · trả lại hàng đợi")
                 return "stop_worker"
             else:
                 self._fail(n, h, e.code, e.detail, ST_LOI, step)
@@ -12116,12 +12316,8 @@ class App(tk.Tk):
                 if kind == "tb":
                     h = self._hoso(key)
                     if h:
-                        h.status, h.step, h.worker = data["status"], data["step"], data["worker"]
-                        h.finished_at, h.screenshot = data["finished_at"], data["screenshot"]
-                        h.errors = data.get("errors", h.errors)
-                        if "rt_issues" in data:
-                            static = [i for i in h.issues if i.code[:2] not in ("W-", "K-", "S-", "M-")]
-                            h.issues = static + data["rt_issues"]
+                        # Engine cập nhật chính HoSo này. Sự kiện có thể đến muộn,
+                        # nên chỉ vẽ lại dòng từ trạng thái hiện tại.
                         regrid = self._update_row(h) or regrid
                         if self.detail and key == self.detail.tb:
                             self.detail.show(h)
@@ -13840,6 +14036,98 @@ def main(argv=None):
     if argv and os.path.isfile(argv[0]):
         app.after(200, lambda: app.load_file(argv[0]))
     app.mainloop()
+'''
+
+# MODULE: vbdlis_auto.journal
+_SOURCES['vbdlis_auto.journal'] = r'''
+"""Nhật ký bước chạy theo file dữ liệu, ghi nối tiếp và đọc tuần tự khi xuất Excel."""
+import json
+import os
+import re
+import threading
+from collections import deque
+from datetime import datetime
+from uuid import uuid4
+
+from . import config
+from .state import _key
+
+
+def diagnostic_text(value):
+    """Bỏ thông tin xác thực khỏi thông báo kỹ thuật của trang hoặc driver."""
+    text = re.sub(r"(?i)(https?://[^\s?#]+)[?#][^\s]*", r"\1", str(value))
+    text = re.sub(r"(?i)\b(password|mật khẩu|otp|access_token|refresh_token|cookie|authorization)"
+                  r"(['\"]?\s*[:=]\s*['\"]?)(?:Bearer\s+)?[^\s,;\"']+", r"\1\2[ẩn]", text)
+    return re.sub(r"(?i)data:[\w.+/-]+;base64,[a-z0-9+/=]+", "[tệp]", text)
+
+
+def history_path(source):
+    return os.path.join(config.data_dir(), "logs", f"buoc_{_key(source)}.jsonl")
+
+
+def records(source):
+    try:
+        stream = open(history_path(source), encoding="utf-8")
+    except FileNotFoundError:
+        return
+    with stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:  # lần trước mất điện giữa bản ghi
+                continue
+            if isinstance(row, list) and len(row) == 9:
+                yield row
+
+
+def tb_tail(source, tb, offset):
+    """Chỉ đọc phần mới. Một dòng đang được ghi sẽ được đọc ở lượt tiếp."""
+    lines = deque(maxlen=2000)
+    try:
+        stream = open(history_path(source), "rb")
+    except FileNotFoundError:
+        return 0, lines
+    with stream:
+        size = os.fstat(stream.fileno()).st_size
+        stream.seek(offset if offset <= size else 0)
+        while stream.tell() < size:
+            start = stream.tell()
+            raw = stream.readline()
+            if not raw.endswith(b"\n"):
+                return start, lines
+            try:
+                row = json.loads(raw)
+            except (UnicodeError, ValueError):
+                continue
+            if isinstance(row, list) and len(row) == 9 and row[3] == tb:
+                lines.append(f"{row[0]}  {row[7]}  L{row[2]}  {row[8]}")
+        return stream.tell(), lines
+
+
+class RunJournal:
+    def __init__(self, source):
+        self.path = history_path(source)
+        self.run = uuid4().hex[:10]
+        self.lock = threading.Lock()
+        self.stream = None
+
+    def write(self, level, message, stage="", step="", attempt=None):
+        # Cùng cấu trúc thông điệp với bảng hoạt động. TB là một trường riêng trong file.
+        match = re.match(r"(?:L|Luồng )(\d+)(?: TB ([^:]+))?:\s*", message)
+        worker, tb = match.groups(default="") if match else ("", "")
+        row = [datetime.now().isoformat(sep=" ", timespec="milliseconds"), self.run, worker, tb,
+               stage, step, attempt, level, message[match.end():] if match else message]
+        with self.lock:
+            if self.stream is None:
+                self.stream = open(self.path, "a", encoding="utf-8")
+            self.stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self.stream.flush()
+
+    def close(self):
+        with self.lock:
+            if self.stream:
+                self.stream.close()
+                self.stream = None
 '''
 
 # ==============================================================================
