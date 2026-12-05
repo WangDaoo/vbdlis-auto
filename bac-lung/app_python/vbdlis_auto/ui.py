@@ -36,7 +36,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import catalog, cdp, chrome, config, excel_io, sbn_match, scan_dir, validator
+from . import catalog, cdp, chrome, config, excel_io, ghi_mau, sbn_match, scan_dir, validator
 from . import parsing as P
 from .engine import (DONE_LEVEL, QT_CODE_C, STAGE_LEVEL, STEP_THUCTHI_KQ, VARIANT_NAME, WIN_NAME, Engine, here_plan,
                      read_screen)
@@ -656,10 +656,11 @@ class SettingsPanel(ttk.Frame):
                     "tk_chuyen_vien", "tk_lanh_dao",
                     "thoi_han_nn", "nguon_goc_nn", "thoi_han_dat_o", "nguon_goc_dat_o",
                     "loai_hsq_don", "loai_hsq_thong_bao")}
-        self.iv = {"demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar()}
+        self.iv = {"demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar(), "ghi_mau_captcha": tk.IntVar()}
         self.dv = tk.DoubleVar()
         self.bv = {k: tk.BooleanVar() for k in ("dang_ky_lan_dau", "tu_ket_iso", "che_do_nhe")}
         self.mode = tk.StringVar()
+        self.ghi_mau = tk.StringVar()    # nhãn hiển thị của chế độ Ghi mẫu (ghi_mau.MODE_LABELS)
         self.load()
         body = self
         body.columnconfigure(1, weight=1)
@@ -759,6 +760,18 @@ class SettingsPanel(ttk.Frame):
         note("Chế độ nhẹ chỉ ẨN khối (không xóa), nút nhập liệu vẫn nguyên; không bao giờ chặn .js / .css / API. "
              "Mẫu cách nhau bởi dấu cách (vd *.png *tile*), bộ chọn cách nhau bởi dấu phẩy (vd #map, .footer). "
              "Có hiệu lực từ lần mở Chrome / chạy tiếp theo. Lỗi giao diện thì tắt ô này.", pady=(0, 2))
+        row("Ghi mẫu cho web giả lập",
+            ttk.Combobox(body, textvariable=self.ghi_mau, values=list(ghi_mau.MODE_LABELS.values()),
+                         state="readonly", width=58),
+            ttk.Button(body, text="Mở thư mục", command=self._open_ghi_mau))
+        note("Khi chạy thật: chụp trang + phản hồi VBDLIS (đọc sẵn trong Chrome, KHÔNG gửi thêm yêu cầu nào) để dựng "
+             "web giả lập chạy trên máy. Tên, số giấy tờ, địa chỉ, tài khoản… được thay bằng dữ liệu giả trước khi lưu; "
+             "không lưu cookie / trang đăng nhập. Mỗi loại trang giữ tối đa 3 mẫu, cả lượt tối đa 300 MB – nhiều luồng "
+             "dùng chung hạn mức. Phát lại: python -m vbdlis_auto.phat_lai_mau --mo", pady=(0, 2))
+        row("Ghi mẫu CAPTCHA (ảnh/lượt)",
+            ttk.Spinbox(body, from_=0, to=500, increment=10, width=7, textvariable=self.iv["ghi_mau_captcha"]))
+        note("Lưu ảnh CAPTCHA slider AI nhận + khoảng cách AI kéo + kết quả (qua / lệch). 0 = không lưu. "
+             "Thử lại bộ giải trên máy, không gọi VBDLIS: python -m vbdlis_auto.phat_lai_mau --thu-captcha", pady=(0, 2))
         d = ttk.Frame(body)
         ttk.Spinbox(d, from_=0, to=100, width=5, textvariable=self.iv["demo_loi_pct"]).pack(side="left")
         ttk.Label(d, text="% TB gặp lỗi giả     hệ số thời gian").pack(side="left", padx=4)
@@ -797,6 +810,8 @@ class SettingsPanel(ttk.Frame):
         self.iv["tre_thao_tac_ms"].set(s.tre_thao_tac_ms)
         self.dv.set(s.demo_toc_do)
         self.mode.set(s.mode)
+        self.iv["ghi_mau_captcha"].set(getattr(s, "ghi_mau_captcha", 30))
+        self.ghi_mau.set(ghi_mau.MODE_LABELS.get(getattr(s, "ghi_mau", "tat"), ghi_mau.MODE_LABELS["tat"]))
 
     def set_running(self, running: bool):
         self.b_save.state(["disabled"] if running else ["!disabled"])
@@ -835,8 +850,21 @@ class SettingsPanel(ttk.Frame):
             setattr(s, k, v.get())
         s.demo_loi_pct, s.demo_toc_do, s.tre_thao_tac_ms = loi, toc, tre
         s.mode = self.mode.get()
+        s.ghi_mau = next((k for k, v in ghi_mau.MODE_LABELS.items() if v == self.ghi_mau.get()), "tat")
+        try:
+            s.ghi_mau_captcha = max(0, min(500, int(self.iv["ghi_mau_captcha"].get())))
+        except (tk.TclError, ValueError):
+            s.ghi_mau_captcha = 30
         self.app.settings_changed()
         return True
+
+    def _open_ghi_mau(self):
+        d = ghi_mau.ghi_mau_root()
+        os.makedirs(d, exist_ok=True)
+        try:
+            os.startfile(d)              # Windows
+        except (AttributeError, OSError) as e:
+            messagebox.showinfo("Thư mục ghi mẫu", f"{d}\n({e})", parent=self)
 
 
 class SettingsDialog(tk.Toplevel):

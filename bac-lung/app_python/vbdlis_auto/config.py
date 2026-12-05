@@ -141,6 +141,10 @@ class Settings:
     che_do_nhe: bool = False       # Chế độ nhẹ: không tải ảnh/font, ẩn khối nặng, không chờ trang tải hết
     nhe_chan: str = NHE_CHAN_MAC_DINH   # mẫu địa chỉ không tải (cách nhau bởi dấu cách), vd *.png *tile*
     nhe_an: str = ""               # bộ chọn CSS các khối cần ẩn (cách nhau bởi dấu phẩy), vd #map, .footer
+    ghi_mau: str = "tat"           # Ghi mẫu cho web giả lập khi chạy thật: tat | mot (luồng đầu) | tatca
+    ghi_mau_moi_loai: int = 3      # số mẫu tối đa mỗi loại trang / yêu cầu (dùng chung mọi luồng)
+    ghi_mau_toi_da_mb: int = 300   # dung lượng tối đa một lượt ghi
+    ghi_mau_captcha: int = 30      # số ảnh CAPTCHA slider tối đa một lượt (0 = không ghi CAPTCHA)
     extra: dict = field(default_factory=dict)
 
     @property
@@ -174,6 +178,17 @@ def load_settings() -> Settings:
         s.login_mode = "manual"
     s.profiles_dir = str(s.profiles_dir or "").strip()
     s.chi_luong = str(s.chi_luong or "").strip()
+    if s.ghi_mau not in ("tat", "mot", "tatca"):
+        s.ghi_mau = "tat"
+    try:
+        s.ghi_mau_moi_loai = max(1, min(50, int(s.ghi_mau_moi_loai)))
+        s.ghi_mau_toi_da_mb = max(10, min(5000, int(s.ghi_mau_toi_da_mb)))
+    except (TypeError, ValueError):
+        s.ghi_mau_moi_loai, s.ghi_mau_toi_da_mb = 3, 300
+    try:
+        s.ghi_mau_captcha = max(0, min(500, int(s.ghi_mau_captcha)))
+    except (TypeError, ValueError):
+        s.ghi_mau_captcha = 30
     try:
         s.tre_thao_tac_ms = max(0, min(10000, int(s.tre_thao_tac_ms)))
     except (TypeError, ValueError):

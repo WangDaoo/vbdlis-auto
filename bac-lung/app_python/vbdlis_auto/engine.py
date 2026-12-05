@@ -351,6 +351,7 @@ class RealRunner:
         from .chrome import Session
         self.n, self.s = n, settings
         self.sess = Session(n, settings)
+        self.ghi = None                  # ghi_mau.Recorder khi bật «Ghi mẫu cho web giả lập» (Engine gắn vào)
 
     def open(self) -> str:
         try:
@@ -385,10 +386,29 @@ class RealRunner:
         fn = getattr(self.sess, "solve_captcha", None)
         if not callable(fn):
             return False
+        rec = getattr(self, "ghi", None)
+        got = []
+        if rec is not None:
+            self._ghi_chup("CAPTCHA", "hien")
+            try:
+                def _cb(png, info, _rec=rec):
+                    got.append(1)
+                    _rec.captcha(png, info)
+                self.sess.on_captcha = _cb
+            except Exception:
+                rec = None
         try:
             return bool(fn())
         except Exception:
             return False
+        finally:
+            if rec is not None:
+                try:
+                    self.sess.on_captcha = None
+                    if not got:          # AI không chạy (thiếu gói / không thấy slider) → vẫn giữ ảnh để thử sau
+                        rec.captcha(self.sess.captcha_png(), {"ket_qua": "chua-giai"})
+                except Exception:
+                    rec.errors += 1
 
     def after_captcha(self) -> dict | None:
         """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
@@ -449,6 +469,8 @@ class RealRunner:
         d = self._driver()
         a = dict(args or {})
         a["__delay"] = int(getattr(self.s, "tre_thao_tac_ms", 1500) or 0)
+        if getattr(self, "ghi", None) is not None:
+            self.ghi.set_step(step)
         try:
             ver = None
             for _ in range(20):          # trang vừa chuyển → chờ có jQuery / document sẵn sàng
@@ -475,10 +497,13 @@ class RealRunner:
         except Exception as e:
             name = type(e).__name__
             reason = str(e).partition("Stacktrace:")[0].strip()
+            self._ghi_chup(step, "K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI")
             raise StepError("K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI",
                             f"{name}: {reason}", operation=step) from e
         if not isinstance(r, dict):
             raise StepError("K-TRANG-LAI", f"{step}: trang không trả kết quả")
+        if getattr(self, "ghi", None) is not None:
+            self._ghi_chup(step, "ok" if r.get("ok") else self._code_of(str(r.get("error") or "")))
         self.last_log = list(r.get("log") or [])
         report = getattr(self, "report_page", None)
         if report:
@@ -495,6 +520,16 @@ class RealRunner:
                 raise StepError(self._code_of(msg), msg, safe=True, operation=step)
             raise StepError(self._code_of(err), err, operation=step)
         return r.get("data") or {}
+
+    def _ghi_chup(self, step: str, outcome: str) -> None:
+        """Ghi mẫu: chụp trang sau bước (chỉ đọc DOM đang có, không gửi gì lên VBDLIS). Lỗi bỏ qua."""
+        rec = getattr(self, "ghi", None)
+        if rec is None:
+            return
+        try:
+            rec.snapshot(getattr(self.sess, "driver", None), step, outcome)
+        except Exception:
+            rec.errors += 1
 
     @staticmethod
     def _code_of(err: str) -> str:
@@ -1123,6 +1158,7 @@ class Engine:
         self.finished = 0
         self._sbn_lock = threading.Lock()
         self._sbn_rows: dict[int, tuple[list[dict], int]] = {}   # luồng → danh sách «Xử lý công việc» đã đọc
+        self.ghi = None                  # ghi_mau.Session của lượt (chỉ chạy thật + bật Ghi mẫu)
 
     # ---- điều khiển (gọi từ luồng giao diện)
     def eligible(self) -> list[HoSo]:
@@ -1157,6 +1193,16 @@ class Engine:
         ids = ids[:len(jobs)]
         n = len(ids)
         self.alive = n
+        self.ghi = None
+        if n and isinstance(self.runner_cls, type) and issubclass(self.runner_cls, RealRunner) and getattr(self.s, "ghi_mau", "tat") in ("mot", "tatca"):
+            try:
+                from .ghi_mau import Session as GhiMau
+                self.ghi = GhiMau(self.ds, self.s, ids)
+                self.events.put(("log", "ℹ", f"Ghi mẫu cho web giả lập: luồng {', '.join(map(str, sorted(self.ghi.lanes)))}"
+                                 f" → {self.ghi.dir}"))
+            except Exception as exc:
+                self.ghi = None
+                self.events.put(("log", "⚠", f"Không bật được Ghi mẫu: {type(exc).__name__}: {exc}"))
         if n:
             self.journal = RunJournal(self.ds.path)
             mode = "Mô phỏng" if self.s.mode == "demo" else "Chrome thật"
@@ -1381,6 +1427,11 @@ class Engine:
                 runner = self.runner_cls(n, self.s, self.seed)
                 me = runner.open()
                 self._w(n, "chạy", f"Phiên {me}")
+                if self.ghi is not None and hasattr(runner, "ghi"):
+                    try:
+                        runner.ghi = self.ghi.recorder(n)
+                    except Exception:
+                        runner.ghi = None
             except StepError as e:
                 self._w(n, "lỗi", catalog.describe(e.code) + (f" ({e.detail})" if e.detail else ""))
                 self._log("⛔", f"Luồng {n}: Không bắt đầu được · {catalog.describe(e.code)} · {e.detail}")
@@ -1430,6 +1481,12 @@ class Engine:
                     return
             self._w(n, "dừng" if self._stop.is_set() else "xong", "")
         finally:
+            rec = getattr(runner, "ghi", None)
+            if rec is not None:
+                try:
+                    rec.close()
+                except Exception:
+                    pass
             try:
                 runner.close()
             except Exception:
@@ -1438,6 +1495,11 @@ class Engine:
                 self.alive -= 1
                 last = self.alive == 0
             if last:
+                if self.ghi is not None:
+                    try:
+                        self.events.put(("log", "ℹ", self.ghi.summary()))
+                    except Exception:
+                        pass
                 if self.journal is not None:
                     try:
                         self.journal.close()
