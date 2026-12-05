@@ -484,6 +484,7 @@ class Session:
     def __init__(self, n: int, settings: config.Settings):
         self.n, self.settings, self.driver = n, settings, None
         self.nhe_msg = ""
+        self.on_captcha = None           # Ghi mẫu: hàm (png, info) nhận ảnh CAPTCHA + kết quả mỗi lần AI kéo
 
     def attach(self):
         _load_session_tools()
@@ -592,6 +593,34 @@ class Session:
             pass
         return not self.has_captcha()
 
+    def _report_captcha(self, png: bytes, **info) -> None:
+        """Gửi mẫu CAPTCHA cho bộ Ghi mẫu (nếu bật). Không bao giờ làm hỏng việc giải."""
+        cb = getattr(self, "on_captcha", None)
+        if cb is None or not png:
+            return
+        try:
+            cb(png, info)
+        except Exception:
+            pass
+
+    def _nhan_giai_xong(self) -> str:
+        """Nhãn mẫu khi khung CAPTCHA biến mất: "ok" chỉ khi vẫn ở trang VBDLIS
+        (trang bị chuyển đi – hết phiên, lỗi – thì khoảng cách không phải đáp án)."""
+        try:
+            url = str(self.driver.current_url or "")
+        except Exception:
+            return "roi-trang"
+        return "ok" if url.startswith(self.settings.base_url) else "roi-trang"
+
+    def captcha_png(self) -> bytes:
+        """Ảnh nền canvas CAPTCHA đang hiện (b"" nếu không có) – để ghi mẫu khi AI không chạy."""
+        if self.driver is None or By is None:
+            return b""
+        try:
+            return self.driver.find_element(By.CSS_SELECTOR, "#vbd-ajax-recaptcha canvas:first-child").screenshot_as_png
+        except Exception:
+            return b""
+
     def _drag_slider(self, slider_el, distance: float) -> None:
         """Kéo 80% quãng đường rồi 20% còn lại, một chuỗi ActionChains (perform tách rời hay bị reset chuột)."""
         total = int(round(distance))
@@ -638,6 +667,8 @@ class Session:
 
         for attempt in (1, 2):
             tmp_path = ""
+            bg_png = b""
+            meta: dict = {"lan": attempt}
             try:
                 self._say(f"Da thay CAPTCHA. AI xu ly lan {attempt}.")
                 bg_el = self.driver.find_element(By.CSS_SELECTOR, css_bg)
@@ -655,8 +686,10 @@ class Session:
                     css_w = 0
                 if iw and css_w and abs(iw - css_w) > 2:
                     distance = distance * (css_w / iw)
+                meta.update(khoang_cach=distance, rong_anh=iw, rong_css=css_w)
                 if not (5 < distance <= 500):
                     self._say(f"Khoang cach khong dung duoc: {distance!r}")
+                    self._report_captcha(bg_png, ket_qua="khong-dung", **meta)
                     return False
                 self._say(f"Khoang cach can keo: {distance:.1f}px")
                 slider_el = self.driver.find_element(By.CSS_SELECTOR, css_slider)
@@ -665,10 +698,13 @@ class Session:
                 time.sleep(2)
                 if self._captcha_gone():
                     self._say("Giai CAPTCHA thanh cong")
+                    self._report_captcha(bg_png, ket_qua=self._nhan_giai_xong(), **meta)
                     return True
                 self._say("Keo lech hoac bi chan.")
+                self._report_captcha(bg_png, ket_qua="lech", **meta)
             except Exception as e:
                 self._say(f"Loi giai CAPTCHA: {type(e).__name__}: {e}")
+                self._report_captcha(bg_png, ket_qua="loi", **meta)
                 return False
             finally:
                 if tmp_path and os.path.exists(tmp_path):

@@ -1,7 +1,8 @@
 r"""VBDLIS Auto – Bắc Lũng – Bản gộp 1 file Python duy nhất (All-in-One).
 
 Chứa toàn bộ mã nguồn của gói vbdlis_auto (models, config, catalog, parsing, scan_dir,
-validator, excel_io, state, sbn_match, cdp, chrome, np_lib, engine, tao_file_mau, ui) dưới dạng mã nguồn thuần
+validator, excel_io, state, sbn_match, cdp, chrome, np_lib, engine, journal, ghi_mau, phat_lai_mau,
+tao_file_mau, ui) dưới dạng mã nguồn thuần
 để chạy độc lập hoặc chỉnh sửa trực tiếp trong 1 file duy nhất.
 
 Cách chạy (cần Python 3.11+, pip install openpyxl selenium websocket-client sider-captcha-solver):
@@ -123,8 +124,7 @@ class Dataset:
 # ==============================================================================
 # MODULE: vbdlis_auto.config (config.py)
 # ==============================================================================
-_SOURCES['vbdlis_auto.config'] = r'''
-"""Thư mục dữ liệu và cài đặt (settings.json). Không lưu mật khẩu / mã OTP."""
+_SOURCES['vbdlis_auto.config'] = r'''"""Thư mục dữ liệu và cài đặt (settings.json). Không lưu mật khẩu / mã OTP."""
 from __future__ import annotations
 
 import json
@@ -267,6 +267,10 @@ class Settings:
     che_do_nhe: bool = False       # Chế độ nhẹ: không tải ảnh/font, ẩn khối nặng, không chờ trang tải hết
     nhe_chan: str = NHE_CHAN_MAC_DINH   # mẫu địa chỉ không tải (cách nhau bởi dấu cách), vd *.png *tile*
     nhe_an: str = ""               # bộ chọn CSS các khối cần ẩn (cách nhau bởi dấu phẩy), vd #map, .footer
+    ghi_mau: str = "tat"           # Ghi mẫu cho web giả lập khi chạy thật: tat | mot (luồng đầu) | tatca
+    ghi_mau_moi_loai: int = 3      # số mẫu tối đa mỗi loại trang / yêu cầu (dùng chung mọi luồng)
+    ghi_mau_toi_da_mb: int = 300   # dung lượng tối đa một lượt ghi
+    ghi_mau_captcha: int = 30      # số ảnh CAPTCHA slider tối đa một lượt (0 = không ghi CAPTCHA)
     extra: dict = field(default_factory=dict)
 
     @property
@@ -300,6 +304,17 @@ def load_settings() -> Settings:
         s.login_mode = "manual"
     s.profiles_dir = str(s.profiles_dir or "").strip()
     s.chi_luong = str(s.chi_luong or "").strip()
+    if s.ghi_mau not in ("tat", "mot", "tatca"):
+        s.ghi_mau = "tat"
+    try:
+        s.ghi_mau_moi_loai = max(1, min(50, int(s.ghi_mau_moi_loai)))
+        s.ghi_mau_toi_da_mb = max(10, min(5000, int(s.ghi_mau_toi_da_mb)))
+    except (TypeError, ValueError):
+        s.ghi_mau_moi_loai, s.ghi_mau_toi_da_mb = 3, 300
+    try:
+        s.ghi_mau_captcha = max(0, min(500, int(s.ghi_mau_captcha)))
+    except (TypeError, ValueError):
+        s.ghi_mau_captcha = 30
     try:
         s.tre_thao_tac_ms = max(0, min(10000, int(s.tre_thao_tac_ms)))
     except (TypeError, ValueError):
@@ -816,7 +831,7 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
       KH chưa đủ thửa / khác nội dung, còn lại theo từng thửa thiếu TBT – kèm nhãn nhóm KH nếu có file KH chưa dùng
       được).
       tiep_nhan = file gắn ở Tiếp nhận theo luồng cũ («Đơn đăng ký+GT», không dùng từ v44 – giữ lại cho kiểm P11):
-      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký.
+      TB thửa đầu bản ĐÃ KÝ SỐ, không có thì Đơn đăng ký (kiểu 03/12 có «KH ….TBXN.pdf» gộp mọi thửa: Đơn đăng ký).
     """
     def best(cands: list[dict], signed: bool) -> str:
         cands = sorted(cands, key=lambda f: (bool(f.get("signed")) != signed, f.get("path", "")))
@@ -857,7 +872,7 @@ def chon_file(files: list[dict], thua: list[dict]) -> dict:
         for t in thieu_tb:
             out["thieu"].append(f"Thông báo thửa {t.get('so_to')}_{t.get('so_thua')} "
                                 f"(TBT {_so0(t.get('so_to'))}_{_so0(t.get('so_thua'))}.pdf)")
-    if thua:
+    if thua and not kh["TBXN"]["chosen"]:          # Thông báo gộp mọi thửa (kiểu 03/12) → không lấy TBT, dùng Đơn
         k0 = key_thua(thua[0].get("so_to"), thua[0].get("so_thua"))
         out["tiep_nhan"] = best([f for f in tbt if key_thua(f.get("to"), f.get("thua")) == k0], True)
     out["tiep_nhan"] = out["tiep_nhan"] or out["ddk"]
@@ -1056,8 +1071,8 @@ def attach(ds: Dataset, root: str) -> dict:
             h.files.extend(files)
             cands = dirs_all.get(key, [])
             top = du_file(d) if len(cands) > 1 else 0
-            ngang = [c for c in cands if du_file(c) == top] if top else []
-            if len(ngang) > 1:           # vd 2 đợt / 2 thôn cùng có «TB <số>» đủ file → không đoán thầm
+            ngang = [c for c in cands if du_file(c) == top] if len(cands) > 1 else []
+            if len(ngang) > 1:           # vd 2 đợt / 2 thôn có «TB <số>» ngang file (kể cả cùng 0) → không đoán thầm
                 rel = lambda p: os.path.relpath(p, root)
                 muc = "cùng đủ file" if top == 2 else "ngang nhau, chưa đủ file"
                 h.issues.append(Issue("P14", WARN, f"TB {h.tb}: có {len(ngang)} thư mục «TB {key}» {muc} ("
@@ -1382,6 +1397,9 @@ def _check_files(h: HoSo) -> None:
     if tbt_bo:
         _add(h, "P04", WARN, f"TB {h.tb}: {len(tbt_bo)} file Thông báo thửa ({_ds_ten(tbt_bo)}) không dùng – hồ sơ "
                              f"đã có Thông báo gộp mọi thửa {os.path.basename(kh['TBXN']['chosen'])}", "File hồ sơ")
+    kx = kh["TBXN"]["chosen"]                               # TBXN khác đã báo ở P07 (_check_kh) → không P04 trùng
+    ky = any(f.get("signed") for f in h.files if f.get("path") == kx)
+    p07 = {f["path"] for f in h.files if kx and f.get("kind") == "TBXN" and (f.get("signed") or not ky)}
     for f in [f for f in h.files if f.get("kind") not in ("DDK", "GT", "TBT")]:
         path = f["path"]
         if len(path) >= 260:
@@ -1394,7 +1412,7 @@ def _check_files(h: HoSo) -> None:
             if got and want and got != want:
                 _add(h, "P05", BLOCK, f"TB {h.tb}: số biên nhận trong tên file {name} khác số biên nhận của TB "
                                       f"({h.so_bien_nhan}) – kẻo gắn nhầm hồ sơ", "File hồ sơ")
-            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name:
+            elif pairs and not any(pr in name for pr in pairs) and h.tb not in name and path not in p07:
                 _add(h, "P04", WARN, f"TB {h.tb}: tên file {name} không giống bộ thửa của TB, kiểm lại", "File hồ sơ")
     _check_kh(h, chon)
 
@@ -3013,8 +3031,7 @@ def _who(st: dict) -> str:
 # ==============================================================================
 # MODULE: vbdlis_auto.chrome (chrome.py)
 # ==============================================================================
-_SOURCES['vbdlis_auto.chrome'] = r'''
-"""Mở Chrome cho từng luồng và kiểm phiên đăng nhập.
+_SOURCES['vbdlis_auto.chrome'] = r'''"""Mở Chrome cho từng luồng và kiểm phiên đăng nhập.
 
 Nguyên tắc (README §2, §7, §10):
 - 1 luồng = 1 thư mục hồ sơ Chrome riêng = 1 phiên đăng nhập = đúng 1 tab VBDLIS.
@@ -3500,6 +3517,7 @@ class Session:
     def __init__(self, n: int, settings: config.Settings):
         self.n, self.settings, self.driver = n, settings, None
         self.nhe_msg = ""
+        self.on_captcha = None           # Ghi mẫu: hàm (png, info) nhận ảnh CAPTCHA + kết quả mỗi lần AI kéo
 
     def attach(self):
         _load_session_tools()
@@ -3608,6 +3626,34 @@ class Session:
             pass
         return not self.has_captcha()
 
+    def _report_captcha(self, png: bytes, **info) -> None:
+        """Gửi mẫu CAPTCHA cho bộ Ghi mẫu (nếu bật). Không bao giờ làm hỏng việc giải."""
+        cb = getattr(self, "on_captcha", None)
+        if cb is None or not png:
+            return
+        try:
+            cb(png, info)
+        except Exception:
+            pass
+
+    def _nhan_giai_xong(self) -> str:
+        """Nhãn mẫu khi khung CAPTCHA biến mất: "ok" chỉ khi vẫn ở trang VBDLIS
+        (trang bị chuyển đi – hết phiên, lỗi – thì khoảng cách không phải đáp án)."""
+        try:
+            url = str(self.driver.current_url or "")
+        except Exception:
+            return "roi-trang"
+        return "ok" if url.startswith(self.settings.base_url) else "roi-trang"
+
+    def captcha_png(self) -> bytes:
+        """Ảnh nền canvas CAPTCHA đang hiện (b"" nếu không có) – để ghi mẫu khi AI không chạy."""
+        if self.driver is None or By is None:
+            return b""
+        try:
+            return self.driver.find_element(By.CSS_SELECTOR, "#vbd-ajax-recaptcha canvas:first-child").screenshot_as_png
+        except Exception:
+            return b""
+
     def _drag_slider(self, slider_el, distance: float) -> None:
         """Kéo 80% quãng đường rồi 20% còn lại, một chuỗi ActionChains (perform tách rời hay bị reset chuột)."""
         total = int(round(distance))
@@ -3654,6 +3700,8 @@ class Session:
 
         for attempt in (1, 2):
             tmp_path = ""
+            bg_png = b""
+            meta: dict = {"lan": attempt}
             try:
                 self._say(f"Da thay CAPTCHA. AI xu ly lan {attempt}.")
                 bg_el = self.driver.find_element(By.CSS_SELECTOR, css_bg)
@@ -3671,8 +3719,10 @@ class Session:
                     css_w = 0
                 if iw and css_w and abs(iw - css_w) > 2:
                     distance = distance * (css_w / iw)
+                meta.update(khoang_cach=distance, rong_anh=iw, rong_css=css_w)
                 if not (5 < distance <= 500):
                     self._say(f"Khoang cach khong dung duoc: {distance!r}")
+                    self._report_captcha(bg_png, ket_qua="khong-dung", **meta)
                     return False
                 self._say(f"Khoang cach can keo: {distance:.1f}px")
                 slider_el = self.driver.find_element(By.CSS_SELECTOR, css_slider)
@@ -3681,10 +3731,13 @@ class Session:
                 time.sleep(2)
                 if self._captcha_gone():
                     self._say("Giai CAPTCHA thanh cong")
+                    self._report_captcha(bg_png, ket_qua=self._nhan_giai_xong(), **meta)
                     return True
                 self._say("Keo lech hoac bi chan.")
+                self._report_captcha(bg_png, ket_qua="lech", **meta)
             except Exception as e:
                 self._say(f"Loi giai CAPTCHA: {type(e).__name__}: {e}")
+                self._report_captcha(bg_png, ket_qua="loi", **meta)
                 return False
             finally:
                 if tmp_path and os.path.exists(tmp_path):
@@ -6633,8 +6686,7 @@ JS = r'''/*
 # ==============================================================================
 # MODULE: vbdlis_auto.engine (engine.py)
 # ==============================================================================
-_SOURCES['vbdlis_auto.engine'] = r'''
-"""Bộ chạy nhiều luồng: hàng đợi TB dùng chung, mỗi luồng = 1 Chrome / 1 phiên / 1 tab.
+_SOURCES['vbdlis_auto.engine'] = r'''"""Bộ chạy nhiều luồng: hàng đợi TB dùng chung, mỗi luồng = 1 Chrome / 1 phiên / 1 tab.
 
 Luồng làm việc KHÔNG chạm vào widget tkinter: mọi thay đổi gửi qua `events` (queue.Queue),
 giao diện đọc hàng đợi bằng after() trên luồng chính.
@@ -6987,6 +7039,7 @@ class RealRunner:
         from .chrome import Session
         self.n, self.s = n, settings
         self.sess = Session(n, settings)
+        self.ghi = None                  # ghi_mau.Recorder khi bật «Ghi mẫu cho web giả lập» (Engine gắn vào)
 
     def open(self) -> str:
         try:
@@ -7021,10 +7074,29 @@ class RealRunner:
         fn = getattr(self.sess, "solve_captcha", None)
         if not callable(fn):
             return False
+        rec = getattr(self, "ghi", None)
+        got = []
+        if rec is not None:
+            self._ghi_chup("CAPTCHA", "hien")
+            try:
+                def _cb(png, info, _rec=rec):
+                    got.append(1)
+                    _rec.captcha(png, info)
+                self.sess.on_captcha = _cb
+            except Exception:
+                rec = None
         try:
             return bool(fn())
         except Exception:
             return False
+        finally:
+            if rec is not None:
+                try:
+                    self.sess.on_captcha = None
+                    if not got:          # AI không chạy (thiếu gói / không thấy slider) → vẫn giữ ảnh để thử sau
+                        rec.captcha(self.sess.captcha_png(), {"ket_qua": "chua-giai"})
+                except Exception:
+                    rec.errors += 1
 
     def after_captcha(self) -> dict | None:
         """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
@@ -7085,6 +7157,8 @@ class RealRunner:
         d = self._driver()
         a = dict(args or {})
         a["__delay"] = int(getattr(self.s, "tre_thao_tac_ms", 1500) or 0)
+        if getattr(self, "ghi", None) is not None:
+            self.ghi.set_step(step)
         try:
             ver = None
             for _ in range(20):          # trang vừa chuyển → chờ có jQuery / document sẵn sàng
@@ -7111,10 +7185,13 @@ class RealRunner:
         except Exception as e:
             name = type(e).__name__
             reason = str(e).partition("Stacktrace:")[0].strip()
+            self._ghi_chup(step, "K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI")
             raise StepError("K-TIMEOUT" if "Timeout" in name else "K-TRANG-LAI",
                             f"{name}: {reason}", operation=step) from e
         if not isinstance(r, dict):
             raise StepError("K-TRANG-LAI", f"{step}: trang không trả kết quả")
+        if getattr(self, "ghi", None) is not None:
+            self._ghi_chup(step, "ok" if r.get("ok") else self._code_of(str(r.get("error") or "")))
         self.last_log = list(r.get("log") or [])
         report = getattr(self, "report_page", None)
         if report:
@@ -7131,6 +7208,16 @@ class RealRunner:
                 raise StepError(self._code_of(msg), msg, safe=True, operation=step)
             raise StepError(self._code_of(err), err, operation=step)
         return r.get("data") or {}
+
+    def _ghi_chup(self, step: str, outcome: str) -> None:
+        """Ghi mẫu: chụp trang sau bước (chỉ đọc DOM đang có, không gửi gì lên VBDLIS). Lỗi bỏ qua."""
+        rec = getattr(self, "ghi", None)
+        if rec is None:
+            return
+        try:
+            rec.snapshot(getattr(self.sess, "driver", None), step, outcome)
+        except Exception:
+            rec.errors += 1
 
     @staticmethod
     def _code_of(err: str) -> str:
@@ -7759,6 +7846,7 @@ class Engine:
         self.finished = 0
         self._sbn_lock = threading.Lock()
         self._sbn_rows: dict[int, tuple[list[dict], int]] = {}   # luồng → danh sách «Xử lý công việc» đã đọc
+        self.ghi = None                  # ghi_mau.Session của lượt (chỉ chạy thật + bật Ghi mẫu)
 
     # ---- điều khiển (gọi từ luồng giao diện)
     def eligible(self) -> list[HoSo]:
@@ -7793,6 +7881,16 @@ class Engine:
         ids = ids[:len(jobs)]
         n = len(ids)
         self.alive = n
+        self.ghi = None
+        if n and isinstance(self.runner_cls, type) and issubclass(self.runner_cls, RealRunner) and getattr(self.s, "ghi_mau", "tat") in ("mot", "tatca"):
+            try:
+                from .ghi_mau import Session as GhiMau
+                self.ghi = GhiMau(self.ds, self.s, ids)
+                self.events.put(("log", "ℹ", f"Ghi mẫu cho web giả lập: luồng {', '.join(map(str, sorted(self.ghi.lanes)))}"
+                                 f" → {self.ghi.dir}"))
+            except Exception as exc:
+                self.ghi = None
+                self.events.put(("log", "⚠", f"Không bật được Ghi mẫu: {type(exc).__name__}: {exc}"))
         if n:
             self.journal = RunJournal(self.ds.path)
             mode = "Mô phỏng" if self.s.mode == "demo" else "Chrome thật"
@@ -8017,6 +8115,11 @@ class Engine:
                 runner = self.runner_cls(n, self.s, self.seed)
                 me = runner.open()
                 self._w(n, "chạy", f"Phiên {me}")
+                if self.ghi is not None and hasattr(runner, "ghi"):
+                    try:
+                        runner.ghi = self.ghi.recorder(n)
+                    except Exception:
+                        runner.ghi = None
             except StepError as e:
                 self._w(n, "lỗi", catalog.describe(e.code) + (f" ({e.detail})" if e.detail else ""))
                 self._log("⛔", f"Luồng {n}: Không bắt đầu được · {catalog.describe(e.code)} · {e.detail}")
@@ -8066,6 +8169,12 @@ class Engine:
                     return
             self._w(n, "dừng" if self._stop.is_set() else "xong", "")
         finally:
+            rec = getattr(runner, "ghi", None)
+            if rec is not None:
+                try:
+                    rec.close()
+                except Exception:
+                    pass
             try:
                 runner.close()
             except Exception:
@@ -8074,6 +8183,11 @@ class Engine:
                 self.alive -= 1
                 last = self.alive == 0
             if last:
+                if self.ghi is not None:
+                    try:
+                        self.events.put(("log", "ℹ", self.ghi.summary()))
+                    except Exception:
+                        pass
                 if self.journal is not None:
                     try:
                         self.journal.close()
@@ -8518,8 +8632,7 @@ if __name__ == "__main__":
 # ==============================================================================
 # MODULE: vbdlis_auto.ui (ui.py)
 # ==============================================================================
-_SOURCES['vbdlis_auto.ui'] = r'''
-"""Giao diện tkinter – một cửa sổ, đi theo 4 bước cố định: 1 Cài đặt → 2 Dữ liệu → 3 Chạy → 4 Kết quả.
+_SOURCES['vbdlis_auto.ui'] = r'''"""Giao diện tkinter – một cửa sổ, đi theo 4 bước cố định: 1 Cài đặt → 2 Dữ liệu → 3 Chạy → 4 Kết quả.
 
 ┌ Tệp  Chạy  Xem  Nâng cao ────────────────────────────────────────────────────────────────────────┐
 │ 1. Cài đặt › 2. Dữ liệu › 3. Chạy › 4. Kết quả        Tiếp theo: …                               │
@@ -8557,7 +8670,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import catalog, cdp, chrome, config, excel_io, sbn_match, scan_dir, validator
+from . import catalog, cdp, chrome, config, excel_io, ghi_mau, sbn_match, scan_dir, validator
 from . import parsing as P
 from .engine import (DONE_LEVEL, QT_CODE_C, STAGE_LEVEL, STEP_THUCTHI_KQ, VARIANT_NAME, WIN_NAME, Engine, here_plan,
                      read_screen)
@@ -9177,10 +9290,11 @@ class SettingsPanel(ttk.Frame):
                     "tk_chuyen_vien", "tk_lanh_dao",
                     "thoi_han_nn", "nguon_goc_nn", "thoi_han_dat_o", "nguon_goc_dat_o",
                     "loai_hsq_don", "loai_hsq_thong_bao")}
-        self.iv = {"demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar()}
+        self.iv = {"demo_loi_pct": tk.IntVar(), "tre_thao_tac_ms": tk.IntVar(), "ghi_mau_captcha": tk.IntVar()}
         self.dv = tk.DoubleVar()
         self.bv = {k: tk.BooleanVar() for k in ("dang_ky_lan_dau", "tu_ket_iso", "che_do_nhe")}
         self.mode = tk.StringVar()
+        self.ghi_mau = tk.StringVar()    # nhãn hiển thị của chế độ Ghi mẫu (ghi_mau.MODE_LABELS)
         self.load()
         body = self
         body.columnconfigure(1, weight=1)
@@ -9280,6 +9394,18 @@ class SettingsPanel(ttk.Frame):
         note("Chế độ nhẹ chỉ ẨN khối (không xóa), nút nhập liệu vẫn nguyên; không bao giờ chặn .js / .css / API. "
              "Mẫu cách nhau bởi dấu cách (vd *.png *tile*), bộ chọn cách nhau bởi dấu phẩy (vd #map, .footer). "
              "Có hiệu lực từ lần mở Chrome / chạy tiếp theo. Lỗi giao diện thì tắt ô này.", pady=(0, 2))
+        row("Ghi mẫu cho web giả lập",
+            ttk.Combobox(body, textvariable=self.ghi_mau, values=list(ghi_mau.MODE_LABELS.values()),
+                         state="readonly", width=58),
+            ttk.Button(body, text="Mở thư mục", command=self._open_ghi_mau))
+        note("Khi chạy thật: chụp trang + phản hồi VBDLIS (đọc sẵn trong Chrome, KHÔNG gửi thêm yêu cầu nào) để dựng "
+             "web giả lập chạy trên máy. Tên, số giấy tờ, địa chỉ, tài khoản… được thay bằng dữ liệu giả trước khi lưu; "
+             "không lưu cookie / trang đăng nhập. Mỗi loại trang giữ tối đa 3 mẫu, cả lượt tối đa 300 MB – nhiều luồng "
+             "dùng chung hạn mức. Phát lại: python -m vbdlis_auto.phat_lai_mau --mo", pady=(0, 2))
+        row("Ghi mẫu CAPTCHA (ảnh/lượt)",
+            ttk.Spinbox(body, from_=0, to=500, increment=10, width=7, textvariable=self.iv["ghi_mau_captcha"]))
+        note("Lưu ảnh CAPTCHA slider AI nhận + khoảng cách AI kéo + kết quả (qua / lệch). 0 = không lưu. "
+             "Thử lại bộ giải trên máy, không gọi VBDLIS: python -m vbdlis_auto.phat_lai_mau --thu-captcha", pady=(0, 2))
         d = ttk.Frame(body)
         ttk.Spinbox(d, from_=0, to=100, width=5, textvariable=self.iv["demo_loi_pct"]).pack(side="left")
         ttk.Label(d, text="% TB gặp lỗi giả     hệ số thời gian").pack(side="left", padx=4)
@@ -9318,6 +9444,8 @@ class SettingsPanel(ttk.Frame):
         self.iv["tre_thao_tac_ms"].set(s.tre_thao_tac_ms)
         self.dv.set(s.demo_toc_do)
         self.mode.set(s.mode)
+        self.iv["ghi_mau_captcha"].set(getattr(s, "ghi_mau_captcha", 30))
+        self.ghi_mau.set(ghi_mau.MODE_LABELS.get(getattr(s, "ghi_mau", "tat"), ghi_mau.MODE_LABELS["tat"]))
 
     def set_running(self, running: bool):
         self.b_save.state(["disabled"] if running else ["!disabled"])
@@ -9356,8 +9484,21 @@ class SettingsPanel(ttk.Frame):
             setattr(s, k, v.get())
         s.demo_loi_pct, s.demo_toc_do, s.tre_thao_tac_ms = loi, toc, tre
         s.mode = self.mode.get()
+        s.ghi_mau = next((k for k, v in ghi_mau.MODE_LABELS.items() if v == self.ghi_mau.get()), "tat")
+        try:
+            s.ghi_mau_captcha = max(0, min(500, int(self.iv["ghi_mau_captcha"].get())))
+        except (tk.TclError, ValueError):
+            s.ghi_mau_captcha = 30
         self.app.settings_changed()
         return True
+
+    def _open_ghi_mau(self):
+        d = ghi_mau.ghi_mau_root()
+        os.makedirs(d, exist_ok=True)
+        try:
+            os.startfile(d)              # Windows
+        except (AttributeError, OSError) as e:
+            messagebox.showinfo("Thư mục ghi mẫu", f"{d}\n({e})", parent=self)
 
 
 class SettingsDialog(tk.Toplevel):
@@ -14325,6 +14466,956 @@ class RunJournal:
             if self.stream:
                 self.stream.close()
                 self.stream = None
+'''
+
+# ==============================================================================
+# MODULE: vbdlis_auto.ghi_mau (ghi_mau.py)
+# ==============================================================================
+_SOURCES['vbdlis_auto.ghi_mau'] = r'''"""Ghi mẫu trang VBDLIS trong lúc chạy thật → dữ liệu cho web giả lập (xem phat_lai_mau.py).
+
+Nguyên tắc:
+- KHÔNG gửi thêm yêu cầu nào lên VBDLIS. Phản hồi mạng lấy bằng CDP Network.getResponseBody – đọc từ bộ nhớ
+  của Chrome cho chính lượt tải trang vừa làm; ảnh chụp trang đọc DOM đang có bằng Selenium.
+- KHÔNG làm hỏng lượt chạy: mọi lỗi của phần ghi bị nuốt; hết hạn mức thì tự ngừng nghe mạng.
+- KHÔNG lưu dữ liệu thật: họ tên, số giấy tờ, địa chỉ, số biên nhận, tài khoản, mã phiên… được thay bằng dữ liệu
+  giả NGAY trước khi ghi xuống đĩa (khoá thay đổi theo từng lượt, chỉ nằm trong bộ nhớ). Không lưu cookie / tiêu đề
+  yêu cầu / thân yêu cầu POST. Trang đăng nhập SSO / OTP không ghi. Tài liệu nhị phân (PDF…) không ghi.
+- 32 luồng: mặc định chỉ 1 luồng ghi; chế độ «mọi luồng» thì mỗi luồng ghi thư mục L<n> riêng, hạn mức
+  (số mẫu mỗi loại, dung lượng tổng) dùng chung qua Quota có khoá → không ghi trùng 32 lần.
+
+Thư mục một lượt: <data_dir>/ghi-mau/<yyyymmdd-hhmmss>/L<n>/{chi_muc.jsonl, trang/, mang/, tainguyen/}
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+MODES = ("tat", "mot", "tatca")
+MODE_LABELS = {"tat": "Tắt", "mot": "1 luồng (luồng đầu)", "tatca": "Mọi luồng"}
+
+DOC_TYPES = {"Document", "XHR", "Fetch"}                      # có thể chứa dữ liệu người dân → ẩn danh
+ASSET_TYPES = {"Script", "Stylesheet", "Font", "Image"}       # tệp tĩnh công khai → giữ nguyên, ghi 1 lần/URL
+MAX_BODY = 10 * 1024 * 1024
+MAX_ASSET_IMAGE = 2 * 1024 * 1024
+MAX_SNAPSHOT = 8 * 1024 * 1024
+# đường dẫn nhạy cảm (đăng nhập, mã, phiên) – không ghi tài liệu / XHR của chúng
+SKIP_URL = re.compile(r"(login|logout|signin|signout|connect/|oauth|token|otp|authenticat|/account/|sso)", re.I)
+SECRET_PARAMS = re.compile(r"^(token|access_token|id_token|refresh_token|code|state|session|sid|ticket|"
+                           r"__requestverificationtoken|password|matkhau|otp)$", re.I)
+
+
+def ghi_mau_root() -> str:
+    from . import config
+    return os.path.join(config.data_dir(), "ghi-mau")
+
+
+def _nfc(s: str) -> str:
+    return unicodedata.normalize("NFC", s)
+
+
+def _fold(s: str) -> str:
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.replace("đ", "d").replace("Đ", "D").lower()
+
+
+# ------------------------------------------------------------------ ẩn danh
+HO = tuple(dict.fromkeys(
+    "NGUYỄN TRẦN LÊ PHẠM HOÀNG HUỲNH PHAN VŨ VÕ ĐẶNG BÙI ĐỖ HỒ NGÔ DƯƠNG LÝ ĐÀO ĐINH LƯƠNG TRỊNH MAI TÔ "
+    "HÀ LẠI CAO CHU LƯU TẠ THÂN NGHIÊM GIÁP KIỀU QUÁCH TRIỆU VƯƠNG DIỆP LÃ ÔNG KHỔNG MẠC NÔNG LÂM "
+    "LỤC TĂNG PHÙNG TỐNG KHÚC VI ĐOÀN THÁI DOÃN HÀN LA".split()))
+# âm tiết hay gặp trong chữ của giao diện → cụm có chữ này không coi là tên người
+UI_WORDS = set(("SƠ QUÉT ĐƠN ĐĂNG KÝ THÔNG BÁO TIN TỆP TẬP ĐẤT THỬA XÃ PHƯỜNG HUYỆN TỈNH THÀNH PHỐ GIẤY TỜ "
+                "CHỨNG NHẬN QUYỀN SỬ DỤNG HỒ KHO LƯU CẬP CHỈNH SỬA XỬ LÝ TRÌNH QUY CHỌN FILE KẾT QUẢ TRẢ "
+                "NGÀY THÁNG NĂM SỐ TỜ DIỆN TÍCH MỤC ĐÍCH NGUỒN GỐC THỜI HẠN BẢN ĐỒ ĐIỀU KIỆN CẤP LẦN ĐẦU "
+                "DANH SÁCH TÌM KIẾM LỌC XEM THÊM XOÁ XÓA ĐÓNG HUỶ HỦY GỬI CHUYỂN TIẾP THỰC THI LÃNH ĐẠO "
+                "CHUYÊN VIÊN UBND NHÂN DÂN ỦY BAN UỶ CÔNG VIỆC TÁC VỤ HỆ THỐNG VBDLIS NỘI DUNG GHI CHÚ "
+                "NAM NỮ ÔNG BÀ HỘ GIA ĐÌNH CÁ NHÂN TỔ CHỨC ĐỊA CHỈ MẪU TRANG CHỦ ĐĂNG XUẤT NHẬP MỚI").split())
+_HO_UP = "|".join(sorted(map(re.escape, HO), key=len, reverse=True))
+_HO_TI = "|".join(sorted((re.escape(h.title()) for h in HO), key=len, reverse=True))
+_UP = "A-ZÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ"
+_LO = "a-zàáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
+NAME_RE = re.compile(rf"(?<![\w])(?:(?:{_HO_UP})(?:[ \t]+[{_UP}]+){{1,4}}|(?:{_HO_TI})(?:[ \t]+[{_UP}][{_LO}]*){{1,4}})(?![\w])")
+DIGITS_RE = re.compile(r"(?<!\d)\d{9,15}(?!\d)")
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+JWT_RE = re.compile(r"eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}")
+TOKEN_INPUT_RE = re.compile(r"(name=[\"']__RequestVerificationToken[\"'][^>]*?value=[\"'])([^\"']*)", re.I)
+TOKEN_INPUT_RE2 = re.compile(r"(value=[\"'])([^\"']*)([\"'][^>]*?name=[\"']__RequestVerificationToken)", re.I)
+TOKEN_META_RE = re.compile(r"(name=[\"'][^\"']*(?:RequestVerificationToken|csrf|xsrf)[^\"']*[\"'][^>]*?content=[\"'])([^\"']*)", re.I)
+TOKEN_META_RE2 = re.compile(r"(content=[\"'])([^\"']*)([\"'][^>]*?name=[\"'][^\"']*(?:RequestVerificationToken|csrf|xsrf))", re.I)
+# số giấy tờ / điện thoại viết tách nhóm: "024 090 000 123", "024.090.000.123", "0901-234-567"
+SPACED_DIGITS_RE = re.compile(r"(?<![\d.\-])\d{2,4}([ .\-])\d{2,4}(?:\1\d{2,4}){1,3}(?![\d.\-]?\d)")
+TOKEN_KEYS = ("token", "antiforgery", "csrf", "xsrf", "password", "matkhau", "secret", "sessionid", "cookie")
+PII_KEYS = ("hoten", "hovaten", "tenchu", "chusudung", "nguoinop", "nguoidangky", "diachi", "sogiayto",
+            "cmnd", "cccd", "socmnd", "socccd", "dienthoai", "sodienthoai", "email", "nguoiky", "tennguoi",
+            "sogcn", "sohokhau", "fullname", "username", "tendangnhap", "taikhoan")
+
+
+class AnDanh:
+    """Thay dữ liệu thật bằng dữ liệu giả, tất định trong 1 lượt (cùng giá trị thật → cùng giá trị giả ở mọi tệp,
+    nên các trang phát lại vẫn khớp nhau). Khoá nằm trong bộ nhớ, không ghi xuống đĩa."""
+
+    def __init__(self, ds=None, settings=None, salt: bytes | None = None):
+        self.salt = salt or secrets.token_bytes(16)
+        self.known: dict[str, str] = {}
+        if ds is not None:
+            for h in getattr(ds, "hoso", ()) or ():
+                self._add(getattr(h, "so_bien_nhan", ""), "so")
+                self._add(getattr(h, "so_bien_nhan_raw", ""), "so")
+                self._add(getattr(h, "dia_chi", ""), "dc")
+                self._add(getattr(h, "nguoi_nop_raw", ""), "raw")
+                for p in [getattr(h, "nguoi_nop", None) or {}] + list(getattr(h, "chu", None) or []):
+                    if not isinstance(p, dict):
+                        continue
+                    self._add(p.get("ho_ten", ""), "ten")
+                    self._add(p.get("so_giay_to", ""), "so")
+                    self._add(p.get("dia_chi", ""), "dc")
+                    self._add(p.get("dien_thoai", "") or p.get("sdt", ""), "so")
+                    self._add(p.get("email", ""), "email")
+        if settings is not None:
+            for k in ("tai_khoan", "tk_chuyen_vien", "tk_lanh_dao"):
+                self._add(getattr(settings, k, ""), "tk")
+        self._known_re = None
+        if self.known:
+            keys = sorted(self.known, key=len, reverse=True)
+            self._known_re = re.compile("|".join(re.escape(k) for k in keys))
+
+    def _h(self, s: str, n: int = 8) -> str:
+        return hashlib.sha256(self.salt + s.encode("utf-8")).hexdigest()[:n]
+
+    def digits(self, s: str) -> str:
+        """Dãy số → dãy số giả cùng độ dài (giữ số 0 đầu)."""
+        h = int(hashlib.sha256(self.salt + b"#" + s.encode()).hexdigest(), 16)
+        out = str(h)[:len(s)].rjust(len(s), "7")
+        return ("0" + out[1:]) if s.startswith("0") else out
+
+    def _digit_runs(self, s: str, n: int = 4) -> str:
+        return re.sub(r"\d{%d,}" % n, lambda m: self.digits(m.group()), s)
+
+    def name(self, s: str) -> str:
+        h = int(self._h(_fold(" ".join(s.split())), 6), 16)
+        ho = HO[h % len(HO)]
+        dem = ("VĂN", "THỊ", "ĐỨC", "MINH")[(h >> 4) % 4]
+        a = chr(65 + (h >> 8) % 26) + chr(65 + (h >> 13) % 26)
+        out = f"{ho} {dem} MẪU {a}"
+        return out if s.isupper() else out.title()
+
+    def _fake(self, s: str, kind: str) -> str:
+        if kind == "so":
+            return self._digit_runs(s, 3) if re.search(r"\d{3,}", s) else f"MẪU-{self._h(s, 6)}"
+        if kind == "ten":
+            return self.name(s)
+        if kind == "dc":
+            return f"Địa chỉ mẫu {self._h(_fold(s), 4)}"
+        if kind == "tk":
+            return f"taikhoan_mau_{self._h(s, 4)}"
+        if kind == "email":
+            return f"mau{self._h(s, 4)}@example.invalid"
+        return f"MẪU-{self._h(s, 6)}"
+
+    def _add(self, v, kind: str) -> None:
+        v = _nfc(str(v or "")).strip()
+        if len(v) < 4:
+            return
+        if kind == "so" and DIGITS_RE.fullmatch(v):
+            return                       # dãy số dài: luật chung DIGITS_RE đã thay, giữ thống nhất giữa HTML / JSON
+        if kind == "ten":
+            for f in {v, v.upper(), v.title()}:
+                self.known.setdefault(f, self.name(f))
+                ent = f.encode("ascii", "xmlcharrefreplace").decode()    # dạng &#7877; trong HTML máy chủ trả
+                if ent != f:
+                    self.known.setdefault(ent, self.name(f))
+            return
+        forms = {v} if kind in ("so", "tk", "email") else {v, v.upper(), v.title()}
+        fake = self._fake(v, kind)
+        for f in forms:
+            self.known.setdefault(f, fake)
+
+    # ---- áp dụng
+    def text(self, s: str) -> str:
+        if not s:
+            return s
+        s = _nfc(s)
+        if self._known_re is not None:
+            s = self._known_re.sub(lambda m: self.known[m.group()], s)
+        s = TOKEN_INPUT_RE.sub(lambda m: m.group(1) + "MAU", s)
+        s = TOKEN_INPUT_RE2.sub(lambda m: m.group(1) + "MAU" + m.group(3), s)
+        s = TOKEN_META_RE.sub(lambda m: m.group(1) + "MAU", s)
+        s = TOKEN_META_RE2.sub(lambda m: m.group(1) + "MAU" + m.group(3), s)
+        s = JWT_RE.sub("JWT_MAU", s)
+        s = EMAIL_RE.sub(lambda m: f"mau{self._h(m.group(), 4)}@example.invalid", s)
+        s = DIGITS_RE.sub(lambda m: self.digits(m.group()), s)
+        s = SPACED_DIGITS_RE.sub(self._spaced_match, s)
+        s = NAME_RE.sub(self._name_match, s)
+        return s
+
+    def _spaced_match(self, m) -> str:
+        g = m.group()
+        if len(re.sub(r"\D", "", g)) < 9:      # ngày tháng, số nhỏ… giữ nguyên
+            return g
+        return re.sub(r"\d+", lambda d: self.digits(d.group()), g)
+
+    def _name_match(self, m) -> str:
+        words = m.group().upper().split()
+        if any(w in UI_WORDS for w in words[1:]):
+            return m.group()
+        return self.name(m.group())
+
+    def _walk(self, v, key: str = ""):
+        if isinstance(v, dict):
+            return {k: self._walk(x, str(k)) for k, x in v.items()}
+        if isinstance(v, list):
+            return [self._walk(x, key) for x in v]
+        if isinstance(v, str) and v.strip():
+            k = re.sub(r"[^a-z]", "", _fold(key))
+            if any(p in k for p in TOKEN_KEYS):
+                return "MAU"
+            if any(p in k for p in PII_KEYS):
+                t = v.strip()
+                if re.fullmatch(r"[\d .\-/+]+", t):
+                    return self._digit_runs(v, 3)
+                if "email" in k:
+                    return f"mau{self._h(t, 4)}@example.invalid"
+                if "diachi" in k:
+                    return f"Địa chỉ mẫu {self._h(_fold(t), 4)}"
+                if any(x in k for x in ("username", "tendangnhap", "taikhoan")):
+                    return f"taikhoan_mau_{self._h(t, 4)}"
+                return self.name(t) if len(t.split()) >= 2 else f"MẪU-{self._h(t, 6)}"
+            return self.text(v)
+        if isinstance(v, (int,)) and not isinstance(v, bool) and len(str(abs(v))) >= 9:
+            return int(self.digits(str(abs(v))))
+        return v
+
+    def json_text(self, s: str) -> str:
+        try:
+            v = json.loads(s)
+        except (ValueError, TypeError):
+            return self.text(s)
+        return json.dumps(self._walk(v), ensure_ascii=False)
+
+    def url(self, u: str) -> str:
+        try:
+            p = urlsplit(u)
+            q = parse_qsl(p.query, keep_blank_values=True)
+        except ValueError:
+            return self.text(u)
+        q = [(k, "MAU" if SECRET_PARAMS.match(k) else self.text(v)) for k, v in q]
+        return urlunsplit((p.scheme, p.netloc, self.text(p.path), urlencode(q), ""))
+
+
+# ------------------------------------------------------------------ hạn mức dùng chung
+class Quota:
+    """Dùng chung cho mọi luồng ghi của 1 lượt: tối đa `per_key` mẫu mỗi loại, tổng `max_mb`, tệp tĩnh 1 lần/URL."""
+
+    def __init__(self, per_key: int = 3, max_mb: int = 300):
+        self.per_key = max(1, int(per_key or 1))
+        self.max_bytes = max(1, int(max_mb or 1)) * 1024 * 1024
+        self.used = 0
+        self._counts: dict[str, int] = {}
+        self._hashes: set[str] = set()
+        self._lock = threading.Lock()
+
+    @property
+    def full(self) -> bool:
+        return self.used >= self.max_bytes
+
+    def wants(self, key: str, limit: int | None = None) -> bool:
+        with self._lock:
+            return (self.used < self.max_bytes
+                    and self._counts.get(key, 0) < (self.per_key if limit is None else limit))
+
+    def claim(self, key: str, size: int, digest: str = "", limit: int | None = None) -> bool:
+        with self._lock:
+            if self.used + size > self.max_bytes:
+                return False
+            if digest and digest in self._hashes:
+                return False
+            if self._counts.get(key, 0) >= (self.per_key if limit is None else limit):
+                return False
+            self._counts[key] = self._counts.get(key, 0) + 1
+            if digest:
+                self._hashes.add(digest)
+            self.used += size
+            return True
+
+
+def endpoint_key(method: str, url: str) -> str:
+    """Loại yêu cầu: phương thức + đường dẫn (số / mã GUID trong đường dẫn gộp lại), bỏ tham số."""
+    p = urlsplit(url)
+    path = re.sub(r"/\d+(?=/|$)", "/{so}", p.path)
+    path = re.sub(r"/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}(?=/|$)", "/{id}", path)
+    return f"{method.upper()} {path}"
+
+
+def _slug(s: str, n: int = 40) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", _fold(s or ""))[:n].strip("_") or "x"
+
+
+SNAP_JS = r"""
+try {
+  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+  const modals = Array.from(document.querySelectorAll('.modal')).filter(vis).map(m => m.id || m.className).slice(0, 20);
+  const jc = Array.from(document.querySelectorAll('.jconfirm')).filter(vis).map(j => (j.innerText || '').slice(0, 300));
+  const html = document.documentElement ? document.documentElement.outerHTML : '';
+  return {url: location.href, title: document.title, modals: modals, jc: jc,
+          html: html.length > arguments[0] ? '' : '<!DOCTYPE html>\n' + html, len: html.length};
+} catch (e) { return {error: String(e)}; }
+"""
+
+
+# ------------------------------------------------------------------ bộ ghi của 1 luồng
+class Recorder:
+    def __init__(self, n: int, settings, session_dir: str, quota: Quota, an: AnDanh, connect=None):
+        self.n, self.s, self.quota, self.an = n, settings, quota, an
+        self.dir = os.path.join(session_dir, f"L{n}")
+        for sub in ("trang", "mang", "tainguyen"):
+            os.makedirs(os.path.join(self.dir, sub), exist_ok=True)
+        self.base = urlsplit(getattr(settings, "base_url", "") or "").netloc
+        self.step = ""
+        self._connect = connect          # test: hàm trả về đối tượng ws giả
+        self._seq = 0
+        self._idx_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._ws = None
+        self.listening = False
+        self.errors = 0
+        self.counts = {"trang": 0, "mang": 0, "tainguyen": 0, "captcha": 0}
+        try:
+            self.captcha_limit = max(0, int(getattr(settings, "ghi_mau_captcha", 30)))
+        except (TypeError, ValueError):
+            self.captcha_limit = 30
+
+    # ---- nghe mạng: 1 luồng nền sở hữu websocket riêng (không dùng chung kết nối với Selenium / luồng chạy)
+    def start(self) -> bool:
+        try:
+            self._ws = self._open_ws()
+        except Exception:
+            self._ws = None
+            return False
+        self.listening = True
+        self._thread = threading.Thread(target=self._loop, name=f"ghi-mau-{self.n}", daemon=True)
+        self._thread.start()
+        return True
+
+    def _open_ws(self):
+        if self._connect is not None:
+            return self._connect()
+        import websocket
+        from . import cdp, config
+        t = cdp.main_page(config.port_of(self.n), self.s.base_url)
+        if not t or not t.get("webSocketDebuggerUrl"):
+            raise RuntimeError("không có tab VBDLIS")
+        return websocket.create_connection(t["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+
+    def _send(self, i: int, method: str, **params) -> None:
+        self._ws.send(json.dumps({"id": i, "method": method, "params": params}))
+
+    def _loop(self) -> None:
+        reqs: dict[str, dict] = {}
+        waiting: dict[int, str] = {}
+        ids = iter(range(1, 1 << 30))
+        try:
+            self._ws.settimeout(0.5)
+        except Exception:
+            pass
+        try:
+            self._send(next(ids), "Network.enable", maxTotalBufferSize=64 * 1024 * 1024,
+                       maxResourceBufferSize=MAX_BODY)
+            while not self._stop.is_set() and not self.quota.full:
+                try:
+                    raw = self._ws.recv()
+                except Exception as e:
+                    if "timed out" in str(e).lower() or type(e).__name__.endswith("TimeoutException"):
+                        continue
+                    break                # tab đóng / Chrome tắt
+                try:
+                    self._on_msg(json.loads(raw), reqs, waiting, ids)
+                except Exception:
+                    self.errors += 1
+                if len(reqs) > 4000:     # yêu cầu treo không bao giờ xong → không phình bộ nhớ
+                    for k in list(reqs)[:2000]:
+                        reqs.pop(k, None)
+                if len(waiting) > 500:
+                    waiting.clear()
+        except Exception:
+            self.errors += 1
+        finally:
+            self.listening = False
+            self._close_ws()
+
+    def _on_msg(self, msg: dict, reqs: dict, waiting: dict, ids) -> None:
+        if "id" in msg:
+            rid = waiting.pop(msg["id"], None)
+            info = reqs.pop(rid, None) if rid else None
+            if info is not None and "result" in msg:
+                self._save_net(info, msg["result"])
+            return
+        m, p = msg.get("method"), msg.get("params") or {}
+        if m == "Network.requestWillBeSent":
+            r = p.get("request") or {}
+            url = r.get("url", "")
+            if url.startswith(("http://", "https://")):
+                reqs[p.get("requestId")] = {"method": r.get("method", "GET"), "url": url,
+                                            "type": p.get("type", ""), "step": self.step}
+        elif m == "Network.responseReceived":
+            info = reqs.get(p.get("requestId"))
+            if info is not None:
+                resp = p.get("response") or {}
+                info.update(status=resp.get("status"), mime=resp.get("mimeType", ""),
+                            type=p.get("type") or info["type"])
+        elif m == "Network.loadingFinished":
+            rid = p.get("requestId")
+            info = reqs.get(rid)
+            if info is None or not self._want(info, p.get("encodedDataLength") or 0):
+                reqs.pop(rid, None)
+                return
+            i = next(ids)
+            waiting[i] = rid
+            self._send(i, "Network.getResponseBody", requestId=rid)
+        elif m == "Network.loadingFailed":
+            reqs.pop(p.get("requestId"), None)
+
+    def _want(self, info: dict, size: int) -> bool:
+        t, url = info.get("type", ""), info["url"]
+        if size > MAX_BODY or not (200 <= int(info.get("status") or 0) < 400 or t in DOC_TYPES):
+            return False
+        if t in ASSET_TYPES:
+            if t == "Image" and size > MAX_ASSET_IMAGE:
+                return False
+            return self.quota.wants(*self._asset_key(url))
+        if t in DOC_TYPES:
+            sp = urlsplit(url)
+            if sp.netloc != self.base or SKIP_URL.search(sp.path):
+                return False
+            return self.quota.wants(endpoint_key(info["method"], url))
+        return False
+
+    def _asset_key(self, url: str) -> tuple[str, int]:
+        """Tệp tĩnh: 1 lần/URL. Ảnh CAPTCHA (URL đổi mỗi lần) gộp chung 1 hạn mức để không chiếm hết dung lượng."""
+        url = url.split("#")[0]
+        if "captcha" in url.lower():
+            return "TN captcha", self.captcha_limit
+        return "TN " + url, 1
+
+    def _save_net(self, info: dict, result: dict) -> None:
+        body = result.get("body", "")
+        b64 = bool(result.get("base64Encoded"))
+        t = info.get("type", "")
+        if t in ASSET_TYPES:
+            data = base64.b64decode(body) if b64 else body.encode("utf-8")
+            if len(data) > MAX_BODY:
+                return
+            url = info["url"].split("#")[0]
+            key, lim = self._asset_key(url)
+            if not self.quota.claim(key, len(data), limit=lim):
+                return
+            ext = re.sub(r"[^A-Za-z0-9.]", "", os.path.splitext(urlsplit(url).path)[1])[:8] or ".bin"
+            name = hashlib.sha1(url.encode()).hexdigest()[:16] + ext
+            self._write(os.path.join("tainguyen", name), data)
+            self._index({"loai": "tainguyen", "tep": f"tainguyen/{name}", "url": url,
+                         "mime": info.get("mime", ""), "kieu": t, "co": len(data)})
+            self.counts["tainguyen"] += 1
+            return
+        if b64:
+            try:
+                body = base64.b64decode(body).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                return                   # tài liệu nhị phân (PDF…) có thể chứa dữ liệu thật → bỏ
+        mime = info.get("mime", "")
+        clean = self.an.json_text(body) if ("json" in mime or body.lstrip()[:1] in ("[", "{")) else self.an.text(body)
+        data = clean.encode("utf-8")
+        if len(data) > MAX_BODY:
+            return
+        key = endpoint_key(info["method"], info["url"])
+        digest = hashlib.sha1(key.encode() + b"\n" + data).hexdigest()
+        if not self.quota.claim(key, len(data), digest):
+            return
+        url = self.an.url(info["url"])
+        name = f"{self._next():05d}_{_slug(urlsplit(url).path.rsplit('/', 1)[-1] or 'goc')}.txt"
+        self._write(os.path.join("mang", name), data)
+        self._index({"loai": "mang", "tep": f"mang/{name}", "method": info["method"].upper(), "url": url,
+                     "khoa": key, "status": info.get("status"), "mime": mime, "kieu": t,
+                     "buoc": info.get("step", ""), "co": len(data)})
+        self.counts["mang"] += 1
+
+    # ---- ảnh chụp trang sau mỗi bước (gọi từ luồng chạy, qua Selenium của chính luồng đó)
+    def set_step(self, step: str) -> None:
+        self.step = step or ""
+
+    def snapshot(self, driver, step: str, outcome: str) -> bool:
+        key = f"TRANG {step} {outcome}"
+        if driver is None or not self.quota.wants(key):
+            return False
+        r = driver.execute_script(SNAP_JS, MAX_SNAPSHOT)
+        if not isinstance(r, dict) or not r.get("html"):
+            return False
+        url = r.get("url", "")
+        sp = urlsplit(url)
+        if sp.netloc != self.base or SKIP_URL.search(sp.path):
+            return False
+        data = self.an.text(r["html"]).encode("utf-8")
+        if not self.quota.claim(key, len(data), hashlib.sha1(data).hexdigest()):
+            return False
+        name = f"{self._next():05d}_{_slug(step)}_{_slug(outcome, 20)}.html"
+        self._write(os.path.join("trang", name), data)
+        self._index({"loai": "trang", "tep": f"trang/{name}", "buoc": step, "ket_qua": outcome,
+                     "url": self.an.url(url), "tieu_de": self.an.text(r.get("title", "")),
+                     "modal": r.get("modals") or [], "hop": [self.an.text(x) for x in (r.get("jc") or [])],
+                     "co": len(data)})
+        self.counts["trang"] += 1
+        return True
+
+    # ---- mẫu CAPTCHA slider: đúng ảnh AI nhận + khoảng cách AI tính + kết quả kéo (gọi từ chrome.solve_captcha)
+    def captcha(self, png: bytes, info: dict | None = None) -> bool:
+        """Ảnh nền canvas CAPTCHA (không chứa dữ liệu người dân). ket_qua: ok | lech | khong-dung | loi | chua-giai.
+        Mẫu «ok» có khoảng cách đã kéo qua được → dùng làm đáp án khi thử lại bộ giải trên máy."""
+        if not png or len(png) > MAX_ASSET_IMAGE or self.captcha_limit <= 0:
+            return False
+        info = dict(info or {})
+        kq = re.sub(r"[^a-z0-9-]+", "-", _fold(str(info.get("ket_qua") or "")).lower()).strip("-")[:16] or "x"
+        if not self.quota.claim("CAPTCHA", len(png), "cap:" + hashlib.sha1(png).hexdigest(), limit=self.captcha_limit):
+            return False
+        os.makedirs(os.path.join(self.dir, "captcha"), exist_ok=True)
+        name = f"{self._next():05d}_{kq}.png"
+        self._write(os.path.join("captcha", name), png)
+        rec = {"loai": "captcha", "tep": f"captcha/{name}", "buoc": self.step, "ket_qua": kq, "co": len(png)}
+        for k in ("khoang_cach", "rong_anh", "rong_css", "lan"):
+            v = info.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                rec[k] = round(float(v), 1)
+        self._index(rec)
+        self.counts["captcha"] += 1
+        return True
+
+    # ---- tệp
+    def _next(self) -> int:
+        with self._idx_lock:
+            self._seq += 1
+            return self._seq
+
+    def _write(self, rel: str, data: bytes) -> None:
+        path = os.path.join(self.dir, rel)
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+
+    def _index(self, rec: dict) -> None:
+        line = json.dumps({"luong": self.n, "luc": time.strftime("%Y-%m-%d %H:%M:%S"), **rec}, ensure_ascii=False)
+        with self._idx_lock:
+            with open(os.path.join(self.dir, "chi_muc.jsonl"), "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+
+    def _close_ws(self) -> None:
+        ws, self._ws = self._ws, None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        self._close_ws()                 # recv() đang chờ sẽ thoát ngay → luồng đọc kết thúc nhanh
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=3)
+
+
+# ------------------------------------------------------------------ cả lượt
+class Session:
+    """Một lượt ghi: thư mục, ẩn danh, hạn mức dùng chung, chọn luồng ghi."""
+
+    README = ("Bản ghi trang VBDLIS cho web giả lập – CHỈ để trên máy này, KHÔNG đưa vào git / gửi đi.\n"
+              "Dữ liệu người dân đã được thay bằng dữ liệu giả theo khả năng tốt nhất (tên, số giấy tờ, địa chỉ,\n"
+              "số biên nhận, tài khoản, mã phiên) nhưng vẫn có thể sót – kiểm tra trước khi chia sẻ.\n"
+              "Phát lại: python -m vbdlis_auto.phat_lai_mau \"<thư mục này>\"\n")
+
+    def __init__(self, ds, settings, ids, root: str | None = None, stamp: str | None = None):
+        self.s = settings
+        mode = getattr(settings, "ghi_mau", "tat")
+        ids = list(ids)
+        self.lanes = set(ids[:1]) if mode == "mot" else set(ids) if mode == "tatca" else set()
+        base = root or ghi_mau_root()
+        stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+        self.dir = os.path.join(base, stamp)
+        k = 1
+        while os.path.exists(self.dir):          # 2 lượt trong cùng 1 giây
+            k += 1
+            self.dir = os.path.join(base, f"{stamp}-{k}")
+        os.makedirs(self.dir)
+        sp = urlsplit(settings.base_url)
+        with open(os.path.join(self.dir, "DOC_TRUOC.txt"), "w", encoding="utf-8") as f:
+            f.write(self.README + f"Gốc: {sp.scheme}://{sp.netloc}\n")
+        self.quota = Quota(getattr(settings, "ghi_mau_moi_loai", 3), getattr(settings, "ghi_mau_toi_da_mb", 300))
+        self.an = AnDanh(ds, settings)
+        self.recorders: dict[int, Recorder] = {}
+        self._lock = threading.Lock()
+
+    def recorder(self, n: int, connect=None) -> Recorder | None:
+        if n not in self.lanes:
+            return None
+        try:
+            rec = Recorder(n, self.s, self.dir, self.quota, self.an, connect=connect)
+        except OSError:
+            return None
+        rec.start()                      # không nghe được mạng vẫn chụp trang được
+        with self._lock:
+            self.recorders[n] = rec
+        return rec
+
+    def summary(self) -> str:
+        tot = {"trang": 0, "mang": 0, "tainguyen": 0, "captcha": 0}
+        with self._lock:
+            recs = list(self.recorders.values())
+        for r in recs:
+            for k in tot:
+                tot[k] += r.counts[k]
+        mb = self.quota.used / 1024 / 1024
+        full = " · đã đầy hạn mức" if self.quota.full else ""
+        cap = f", {tot['captcha']} CAPTCHA" if tot["captcha"] else ""
+        return (f"Ghi mẫu: {tot['trang']} trang, {tot['mang']} phản hồi, {tot['tainguyen']} tệp tĩnh{cap} "
+                f"({mb:.1f} MB{full}) → {self.dir}")
+'''
+
+# ==============================================================================
+# MODULE: vbdlis_auto.phat_lai_mau (phat_lai_mau.py)
+# ==============================================================================
+_SOURCES['vbdlis_auto.phat_lai_mau'] = r'''"""Web giả lập từ bản ghi mẫu (ghi_mau.py) – chạy hoàn toàn trên máy, không nối tới VBDLIS.
+
+    python -m vbdlis_auto.phat_lai_mau "<thư mục ghi mẫu>" [--port 8766] [--mo]
+
+- Chỉ nghe 127.0.0.1.
+- Trang chủ "/" liệt kê các ảnh chụp trang theo bước / kết quả; mở một ảnh → trang hiện ở ĐÚNG đường dẫn gốc
+  (thêm ?__mau=<số>) để CSS / JS / AJAX tương đối vẫn trỏ đúng.
+- Yêu cầu khác: tìm theo phương thức + đường dẫn + tham số → phương thức + đường dẫn → loại (số trong đường
+  dẫn gộp lại). Không có → trả 404 JSON và ghi vào thieu.txt (danh sách cần ghi thêm ở lượt chạy thật sau).
+- Địa chỉ tuyệt đối tới VBDLIS trong nội dung được đổi thành tương đối → trình duyệt không gọi ra ngoài.
+- Mẫu CAPTCHA slider (ảnh nền AI nhận + khoảng cách + kết quả kéo) hiện ở cuối trang chủ, ảnh tại /__captcha/<số>.
+  Thử lại bộ giải trên máy, không gọi VBDLIS:  python -m vbdlis_auto.phat_lai_mau --thu-captcha
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import mimetypes
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from .ghi_mau import endpoint_key
+
+TEXT_MIME = ("text/", "application/javascript", "application/json", "application/x-javascript", "image/svg")
+
+
+def _pq(url: str, drop: tuple[str, ...] = ("__mau", "_")) -> tuple[str, str]:
+    p = urlsplit(url)
+    q = sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in drop)
+    return p.path or "/", urlencode(q)
+
+
+class Kho:
+    """Chỉ mục của một thư mục ghi mẫu (một lượt hoặc nhiều lượt bên trong)."""
+
+    def __init__(self, root: str):
+        self.root = os.path.abspath(root)
+        self.trang: list[dict] = []
+        self.exact: dict[tuple[str, str, str], dict] = {}
+        self.by_path: dict[tuple[str, str], dict] = {}
+        self.by_key: dict[str, dict] = {}
+        self.origins: set[str] = set()
+        self.thieu: list[str] = []
+        self.captcha: list[dict] = []
+        self._thieu_set: set[str] = set()
+        self._lock = threading.Lock()
+        for dirpath, _dirs, files in os.walk(self.root):
+            if "chi_muc.jsonl" in files:
+                self._load(dirpath)
+        self.trang.sort(key=lambda r: (r.get("buoc", ""), r.get("ket_qua", ""), r.get("luc", "")))
+        self.captcha.sort(key=lambda r: (r.get("luc", ""), r["_path"]))
+
+    def _load(self, d: str) -> None:
+        with open(os.path.join(d, "chi_muc.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                path = self._safe(d, r.get("tep", ""))
+                if not path:
+                    continue
+                r["_path"] = path
+                url = r.get("url", "")
+                sp = urlsplit(url)
+                if sp.scheme and sp.netloc:
+                    self.origins.add(f"{sp.scheme}://{sp.netloc}")
+                loai = r.get("loai")
+                if loai == "captcha":
+                    self.captcha.append(r)
+                    continue
+                if loai == "trang":
+                    self.trang.append(r)
+                    continue
+                method = (r.get("method") or "GET").upper()
+                p, q = _pq(url)
+                self.exact.setdefault((method, p, q), r)
+                self.by_path.setdefault((method, p), r)
+                if loai == "mang":
+                    self.by_key.setdefault(endpoint_key(method, url), r)
+
+    def _safe(self, d: str, rel: str) -> str:
+        if not rel:
+            return ""
+        path = os.path.abspath(os.path.join(d, rel))
+        if not path.startswith(self.root + os.sep) or not os.path.isfile(path):
+            return ""
+        return path
+
+    def find(self, method: str, url: str) -> dict | None:
+        method = method.upper()
+        p, q = _pq(url)
+        return (self.exact.get((method, p, q)) or self.by_path.get((method, p))
+                or self.by_key.get(endpoint_key(method, url))
+                or (self.by_path.get(("GET", p)) if method == "HEAD" else None))
+
+    def page_for(self, path: str) -> dict | None:
+        for r in reversed(self.trang):
+            if _pq(r.get("url", ""))[0] == path:
+                return r
+        return None
+
+    def miss(self, method: str, url: str) -> None:
+        line = f"{method.upper()} {url}"
+        with self._lock:
+            if line in self._thieu_set:
+                return
+            self._thieu_set.add(line)
+            self.thieu.append(line)
+            try:
+                with open(os.path.join(self.root, "thieu.txt"), "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+    def relink(self, data: bytes) -> bytes:
+        """Đổi https://<VBDLIS>/… thành /… để trình duyệt chỉ gọi web giả lập."""
+        for o in sorted(self.origins, key=len, reverse=True):
+            host = o.split("://", 1)[1]
+            for pat in (o, "//" + host):
+                data = data.replace(pat.encode(), b"")
+                data = data.replace(pat.replace("/", "\\/").encode(), b"")   # dạng https:\/\/… trong JSON
+        return data
+
+
+def _mime(r: dict) -> str:
+    m = r.get("mime") or ""
+    if not m:
+        m = mimetypes.guess_type(r["_path"])[0] or "application/octet-stream"
+    if m.startswith(TEXT_MIME) and "charset" not in m:
+        m += "; charset=utf-8"
+    return m
+
+
+def index_html(kho: Kho) -> bytes:
+    rows = []
+    for i, r in enumerate(kho.trang):
+        p, q = _pq(r.get("url", ""))
+        q = (q + "&" if q else "") + f"__mau={i}"
+        hop = " · ".join(r.get("hop") or [])[:160]
+        rows.append(f"<tr><td>{html.escape(r.get('buoc', ''))}</td><td>{html.escape(str(r.get('ket_qua', '')))}</td>"
+                    f"<td><a href='{html.escape(p + '?' + q)}'>{html.escape(p)}</a></td>"
+                    f"<td>{html.escape(', '.join(r.get('modal') or []))}</td><td>{html.escape(hop)}</td>"
+                    f"<td>L{html.escape(str(r.get('luong', '')))}</td></tr>")
+    cap_rows = []
+    for i, r in enumerate(kho.captcha):
+        kc = r.get("khoang_cach")
+        cap_rows.append(f"<tr><td><img src='/__captcha/{i}' style='max-width:340px'></td>"
+                        f"<td>{html.escape(str(r.get('ket_qua', '')))}</td>"
+                        f"<td>{'' if kc is None else html.escape(str(kc))}</td>"
+                        f"<td>{html.escape(str(r.get('buoc', '')))}</td>"
+                        f"<td>L{html.escape(str(r.get('luong', '')))}</td></tr>")
+    cap = ("<h3>Mẫu CAPTCHA slider</h3><p>«ok» = AI kéo đúng khoảng cách này và qua được → dùng làm đáp án. "
+           "Thử lại bộ giải: <code>python -m vbdlis_auto.phat_lai_mau --thu-captcha</code></p>"
+           "<table><tr><th>Ảnh AI nhận</th><th>Kết quả</th><th>Khoảng cách (px)</th><th>Bước</th><th>Luồng</th></tr>"
+           + "".join(cap_rows) + "</table>") if cap_rows else ""
+    net = len(kho.by_key)
+    thieu = "".join(f"<li>{html.escape(x)}</li>" for x in kho.thieu[-200:]) or "<li>(chưa có)</li>"
+    body = f"""<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><title>Web giả lập VBDLIS</title>
+<style>body{{font:14px system-ui,sans-serif;margin:20px}}table{{border-collapse:collapse;width:100%}}
+td,th{{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}}th{{background:#eef}}</style></head>
+<body><h2>Web giả lập VBDLIS – bản ghi mẫu</h2>
+<p>{len(kho.trang)} ảnh trang · {net} loại phản hồi · thư mục <code>{html.escape(kho.root)}</code></p>
+<table><tr><th>Bước</th><th>Kết quả</th><th>Trang</th><th>Cửa sổ mở</th><th>Hộp thông báo</th><th>Luồng</th></tr>
+{''.join(rows)}</table>
+{cap}
+<h3>Yêu cầu chưa có mẫu (thieu.txt)</h3><ul>{thieu}</ul></body></html>"""
+    return body.encode("utf-8")
+
+
+def make_handler(kho: Kho):
+    class H(BaseHTTPRequestHandler):
+        server_version = "VbdlisGiaLap/1"
+
+        def log_message(self, fmt, *args):     # yên lặng; xem thieu.txt
+            pass
+
+        def _send(self, code: int, data: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def _file(self, r: dict, code: int = 200) -> None:
+            with open(r["_path"], "rb") as f:
+                data = f.read()
+            ctype = _mime(r)
+            if ctype.startswith(TEXT_MIME):
+                data = kho.relink(data)
+            self._send(code, data, ctype)
+
+        def _handle(self) -> None:
+            try:
+                n = max(0, int(self.headers.get("Content-Length") or 0))
+            except ValueError:
+                n = 0
+            if n:
+                self.rfile.read(min(n, 50 * 1024 * 1024))     # bỏ thân yêu cầu
+            sp = urlsplit(self.path)
+            if sp.path in ("/", "/__mau") and not sp.query:
+                return self._send(200, index_html(kho), "text/html; charset=utf-8")
+            if sp.path.startswith("/__captcha/"):
+                try:
+                    i = int(sp.path.rsplit("/", 1)[1])
+                    if i < 0:
+                        raise IndexError(i)
+                    r = kho.captcha[i]
+                except (ValueError, IndexError):
+                    return self._send(404, b"khong co mau captcha", "text/plain; charset=utf-8")
+                return self._file({**r, "mime": "image/png"})
+            q = dict(parse_qsl(sp.query))
+            if "__mau" in q:
+                try:
+                    i = int(q["__mau"])
+                    if i < 0:
+                        raise IndexError(i)
+                    r = kho.trang[i]
+                except (ValueError, IndexError):
+                    return self._send(404, b"khong co anh trang", "text/plain; charset=utf-8")
+                return self._file({**r, "mime": "text/html"})
+            r = kho.find(self.command, self.path)
+            if r is None and self.command in ("GET", "HEAD"):
+                r = kho.page_for(sp.path)
+                if r is not None:
+                    r = {**r, "mime": "text/html"}
+            if r is None:
+                kho.miss(self.command, self.path)
+                return self._send(404, json.dumps({"ok": False, "mau": "thieu", "url": self.path}).encode(),
+                                  "application/json; charset=utf-8")
+            st = r.get("status")
+            self._file(r, st if isinstance(st, int) and 200 <= st < 600 and st not in (204, 304) else 200)
+
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = _handle
+
+    return H
+
+
+def serve(root: str, port: int = 8766) -> ThreadingHTTPServer:
+    kho = Kho(root)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(kho))
+    srv.daemon_threads = True
+    srv.kho = kho
+    return srv
+
+
+def thu_captcha(root: str, solve=None, out=print) -> dict:
+    """Chạy lại bộ giải trên các mẫu CAPTCHA đã ghi (không mở Chrome, không gọi VBDLIS).
+
+    solve(path) → khoảng cách theo pixel ẢNH (mặc định: chrome._sider_distance – cùng hàm luồng chạy thật dùng).
+    Đổi sang pixel CSS như solve_captcha rồi so với khoảng cách đã kéo ở mẫu «ok» (đã qua được = đáp án)."""
+    kho = Kho(root)
+    if solve is None:
+        from . import chrome
+        chrome._load_session_tools()
+        solve = chrome._sider_distance
+    res = {"tong": len(kho.captcha), "co_dap_an": 0, "trong_5px": 0, "loi": 0, "lech_tb": None}
+    diffs = []
+    for i, r in enumerate(kho.captcha):
+        try:
+            d = float(solve(r["_path"]))
+        except Exception as e:
+            res["loi"] += 1
+            out(f"#{i:<3} {r.get('ket_qua', ''):<10} lỗi bộ giải: {type(e).__name__}: {e}")
+            continue
+        iw, cw = r.get("rong_anh") or 0, r.get("rong_css") or 0
+        if iw and cw and abs(iw - cw) > 2:
+            d = d * (cw / iw)
+        ref = r.get("khoang_cach") if r.get("ket_qua") == "ok" else None
+        line = f"#{i:<3} {r.get('ket_qua', ''):<10} AI={d:7.1f}px"
+        if isinstance(ref, (int, float)):
+            diff = abs(d - ref)
+            diffs.append(diff)
+            res["co_dap_an"] += 1
+            res["trong_5px"] += diff <= 5
+            line += f"  đáp án={ref:7.1f}px  lệch={diff:5.1f}px"
+        out(line)
+    if diffs:
+        res["lech_tb"] = round(sum(diffs) / len(diffs), 2)
+    out(f"Tổng {res['tong']} mẫu · {res['co_dap_an']} mẫu có đáp án · trong 5px: {res['trong_5px']} · "
+        f"lệch TB: {res['lech_tb']} · lỗi: {res['loi']}")
+    return res
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Web giả lập VBDLIS từ bản ghi mẫu")
+    ap.add_argument("thu_muc", nargs="?", help="thư mục ghi mẫu (mặc định: lượt mới nhất)")
+    ap.add_argument("--port", type=int, default=8766)
+    ap.add_argument("--mo", action="store_true", help="mở trình duyệt")
+    ap.add_argument("--thu-captcha", action="store_true", help="chạy lại AI giải CAPTCHA trên các mẫu đã ghi rồi thoát")
+    a = ap.parse_args(argv)
+    root = a.thu_muc
+    if not root:
+        from .ghi_mau import ghi_mau_root
+        base = ghi_mau_root()
+        runs = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))) if os.path.isdir(base) else []
+        if not runs:
+            print(f"Chưa có bản ghi nào trong {base}")
+            return 1
+        root = os.path.join(base, runs[-1])
+    if a.thu_captcha:
+        r = thu_captcha(root)
+        return 0 if r["tong"] and not r["loi"] else 1
+    srv = serve(root, a.port)
+    url = f"http://127.0.0.1:{a.port}/"
+    print(f"Web giả lập: {url}  ({len(srv.kho.trang)} ảnh trang, {len(srv.kho.by_key)} loại phản hồi) – Ctrl+C để dừng")
+    if a.mo:
+        import webbrowser
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 '''
 
 # ==============================================================================
