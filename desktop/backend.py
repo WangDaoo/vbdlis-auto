@@ -8,6 +8,7 @@ import logging
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -36,6 +37,13 @@ chrome = import_module("bac-lung.app_python.vbdlis_auto.chrome")
 
 def launch_chrome(n, settings):
     from .chrome import launch
+    if getattr(sys, "frozen", False) and not chrome.find_chrome_exe(settings.chrome_path):
+        from desktop.portable import managed_chrome
+        settings = copy.copy(settings)
+        try:
+            settings.chrome_path = managed_chrome()
+        except RuntimeError as exc:
+            return False, str(exc)
     return launch(n, settings)
 
 
@@ -306,13 +314,17 @@ class Backend:
         elif b == "do" and st_raw == ST_CHUYENLD:
             phase = "ld"
         worker = h.worker or ""
-        if b == "dang" and not worker:
-            worker = next((f"L{n}" for n, (state, tb, _) in self.workers_state.items()
-                           if tb == h.tb and state in ("chạy", "captcha")), "")
+        if b == "dang":
+            for n, (state, tb, _) in self.workers_state.items():
+                if tb == h.tb and state in ("chạy", "captcha"):
+                    worker = worker or f"L{n}"
+                    if state == "captcha":
+                        phase = "captcha"
+                    break
         if b == "loi" and h.blocked and not st_raw.startswith("✗"):
             st_lbl = "Lỗi đầu vào"
         elif b == "dang":
-            st_lbl = "Đang chạy"
+            st_lbl = "Chờ xác thực" if phase == "captcha" else "Đang chạy"
         elif b == "hoan":
             st_lbl = "Tạm hoãn"
         else:
@@ -642,10 +654,13 @@ class Backend:
                             tb_dirty.add(key)
                     elif kind == "worker":
                         prev = self.active_tbs
+                        old_state, old_tb, _ = self.workers_state.get(key, ("", "", ""))
                         self.workers_state[key] = (data["state"], data.get("tb", ""), data.get("msg", ""))
                         self.active_tbs = {w[1] for w in self.workers_state.values()
                                            if w[0] in ("chạy", "captcha") and w[1]}
                         tb_dirty.update(prev ^ self.active_tbs)
+                        if old_tb and old_tb == data.get("tb") and old_state != data["state"]:
+                            tb_dirty.add(old_tb)
                         if data["state"] == "lỗi":
                             self.sessions[key] = ("err", data.get("msg", ""))
                         elif data["state"] == "chạy" and data.get("msg", "").startswith("Phiên"):
@@ -1453,7 +1468,7 @@ class Backend:
                     except Exception:
                         pass
             else:
-                self.events.put(("session", n, ("login" if k == "captcha" else "err", msg)))
+                self.events.put(("session", n, ("challenge" if k == "captcha" else "err", msg)))
                 self.events.put(("log", "warn", f"L{n}: {msg}"))
                 try:
                     cdp.show(n, s)
@@ -1517,6 +1532,16 @@ class Backend:
                 self._hud_busy = False
 
     def open_allowed_path(self, kind: str = "", path: str = "") -> None:
+        if kind == "captcha":
+            folder = self.workspace.captcha_dir
+            try:
+                folder.mkdir(exist_ok=True)
+                if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+                    raise ValueError("Captcha phải là thư mục thường bên cạnh ứng dụng.")
+                os.startfile(str(folder), "explore")
+            except OSError as exc:
+                raise ValueError(f"Không mở được thư mục {folder}. Kiểm tra tên và quyền truy cập.") from exc
+            return
         if kind == "data_dir":
             os.startfile(config.data_dir())
             return

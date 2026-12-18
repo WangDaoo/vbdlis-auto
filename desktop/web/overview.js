@@ -3,6 +3,7 @@
 // Mỗi TB thuộc đúng một nhóm. Cảnh báo và lỗi đầu vào vẫn được đếm riêng trong Kiểm tra dữ liệu.
 const TB_PHASES = {
   chua: ['Chưa chạy', 'Chưa chạy'], cho: ['Đang chờ', 'Chờ'], dang: ['Đang chạy', 'Chạy'],
+  captcha: ['Chờ xác thực', 'Xác thực'],
   do: ['Đã tiếp nhận', 'Nhận'], ld: ['Đã chuyển lãnh đạo', 'LĐ'],
   thu: ['Đã chạy thử', 'Thử'], xong: ['Hoàn tất', 'Xong'],
   excel: ['Lỗi dữ liệu', 'Dữ liệu'], chay: ['Lỗi chạy', 'Lỗi'], kiemtay: ['Cần kiểm tra', 'Kiểm'],
@@ -79,7 +80,7 @@ class TbOverview {
     }
     this.worker.value = s.workerFilter;
     s.filtered = filtered;
-    c.attention = c.excel + c.chay + c.kiemtay;
+    c.attention = c.excel + c.chay + c.kiemtay + c.captcha;
     return c;
   }
 
@@ -94,7 +95,7 @@ class TbOverview {
     const nav = document.getElementById('navAttention');
     nav.hidden = !c.attention;
     nav.textContent = c.attention;
-    nav.title = c.attention + ' TB lỗi hoặc cần kiểm tra tay';
+    nav.title = c.attention + ' TB lỗi, cần kiểm tra hoặc chờ xác thực';
     if (!c.all) {
       this.rows.replaceChildren();
       this.space.style.height = '0px';
@@ -123,7 +124,7 @@ class TbOverview {
       document.getElementById('summaryDone').textContent = status;
     }
     for (const [key, chip] of this.chips) {
-      chip.hidden = !c[key] && s.filter !== key && (s.simple || ['cho','thu','hoan','ld','do'].includes(key));
+      chip.hidden = !c[key] && s.filter !== key && (s.simple || ['cho','thu','hoan','ld','do','captcha'].includes(key));
       chip.classList.toggle('active', s.filter === key);
       chip.setAttribute('aria-pressed', String(s.filter === key));
       chip.lastElementChild.textContent = c[key];
@@ -190,6 +191,7 @@ class TbOverview {
         this.rows.append(btn);
       }
       const short = s.simple ? ({ld:'Chuyển LĐ', do:'Đã nhận', thu:'Đã thử', dang:'Đang chạy',
+        captcha:width / cols >= 94 ? 'Chờ xác thực' : 'Xác thực',
         excel:'Lỗi tệp', kiemtay:'Kiểm tra'}[h.phase] || TB_PHASES[h.phase][1]) :
         (h.worker ? h.worker + ' · ' : '') + TB_PHASES[h.phase][1];
       const detail = ['TB ' + h.tb, h.status_label, h.worker, h.step, h.problem].filter(Boolean).join(' · ');

@@ -7,6 +7,7 @@ import os
 import queue
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -45,6 +46,9 @@ class Workspace:
     areas = AREAS
 
     def __init__(self, *, test_mode=False):
+        # Dữ liệu đặt cạnh EXE phải còn sau khi PyInstaller dọn thư mục tạm.
+        app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else HERE.parent
+        self.captcha_dir = app_dir / "Captcha"
         self.test_mode = test_mode
         self.lock = threading.RLock()
         self.loaded = {}

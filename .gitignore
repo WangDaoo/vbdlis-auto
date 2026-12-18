@@ -7,7 +7,10 @@ venv/
 # PyInstaller (exe đưa lên GitHub Release, không commit)
 */app_python/build/
 */app_python/dist/
+/build/
+/dist/
 *.spec
+!/desktop/portable.spec
 
 # Dữ liệu chạy thật – không bao giờ đẩy lên
 *.xlsx

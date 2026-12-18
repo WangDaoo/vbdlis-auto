@@ -9,7 +9,7 @@
 [data-phase="xong"] { --phase:var(--ok); --tint:var(--ok-soft); }
 [data-phase="chay"], [data-phase="excel"] { --phase:var(--danger); --tint:var(--danger-soft); }
 [data-phase="excel"] { --phase:light-dark(#c13464,#ff89b1); --tint:light-dark(#fff0f6,#49223a); }
-[data-phase="kiemtay"] { --phase:var(--manual); --tint:var(--manual-soft); }
+[data-phase="kiemtay"], [data-phase="captcha"] { --phase:var(--manual); --tint:var(--manual-soft); }
 [data-phase="hoan"] { --phase:var(--muted); --tint:var(--neutral-soft); }
 #view-hoso { flex-direction:column; }
 #workspace { flex:1; height:auto; }

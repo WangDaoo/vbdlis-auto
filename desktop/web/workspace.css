@@ -150,6 +150,9 @@ h1 { font-size:22px; font-weight:650; line-height:1.25; letter-spacing:-.65px; m
   padding: 7px 12px; font-size: 13px; border-bottom: 1px solid var(--border);
 }
 .banner.show { display: flex; }
+:is(.session-alert,.banner) { flex-wrap:wrap; }
+:is(.session-alert,.banner) > span { flex:1 1 240px; }
+:is(.session-alert,.banner) > .top-group { margin-left:auto; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); border-bottom-color: #ebd68f; }
 .banner.danger { background: var(--danger-soft); color: var(--danger); border-bottom-color: #f3bcbc; }
 .banner.manual { background: var(--manual-soft); color: var(--manual); border-bottom-color: #f6cba0; }

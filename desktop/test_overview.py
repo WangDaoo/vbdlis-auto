@@ -1,4 +1,5 @@
 """Kiểm tra bảng, tổng quan và tiến độ bằng hồ sơ mẫu riêng biệt."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -42,6 +43,24 @@ def pdf_folder(root, count):
 
 
 class ProductionTests(unittest.TestCase):
+    def test_shared_captcha_folder_opens_only_the_directory(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, VBDLIS_AUTO_HOME=root), \
+                LocalApp() as web, patch.object(os, "startfile", create=True) as explore:
+            folder = Path(root) / "Captcha"
+            web.workspace.captcha_dir = folder
+            for key in AREAS:
+                tab = web.workspace.get(key)
+                tab.open_allowed_path("captcha", str(folder / "ignored.exe"))
+                self.assertTrue(folder.is_dir())
+                explore.assert_called_once_with(str(folder), "explore")
+                explore.reset_mock()
+            self.assertEqual(list(folder.iterdir()), [])
+            folder.rmdir()
+            folder.write_text("Không phải thư mục", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                tab.open_allowed_path("captcha")
+            explore.assert_not_called()
+
     def test_live_start_ignores_old_demo_settings(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, VBDLIS_AUTO_HOME=root), \
                 LocalApp() as web, patch.object(web.workspace, "refresh_sessions"):
@@ -75,16 +94,40 @@ class ProductionTests(unittest.TestCase):
                 expect(f.locator("#modalBody")).to_contain_text("ld.test")
                 self.assertIsNone(tab.engine)
                 f.locator("#modalClose").click()
-                with patch.object(tab, "chrome_visibility") as show:
+                web.workspace.captcha_dir = Path(root) / "Captcha"
+                folder = f.get_by_role("button", name="Mở thư mục", exact=True)
+                expect(folder).to_have_count(0)
+                with patch.object(tab, "chrome_visibility") as show, \
+                        patch.object(os, "startfile", create=True) as explore, \
+                        patch.object(tab, "resume_captcha") as resume:
                     tab._broadcast({"meta": {"running": True, "captcha": [2]},
                                     "workers": [{"n": 2, "run_state": "captcha", "tb": "1002"}]})
                     expect(f.locator("#bannerText")).to_contain_text("1002")
+                    expect(folder).to_be_visible()
+                    explore.assert_not_called()
+                    with page.expect_response(lambda r: r.url.endswith("/api/open-path")) as opened:
+                        folder.click()
+                    self.assertTrue(opened.value.ok)
+                    explore.assert_called_once_with(str(web.workspace.captcha_dir), "explore")
+                    expect(folder).to_be_visible()
+                    show.assert_not_called()
+                    resume.assert_not_called()
                     with page.expect_response(lambda r: r.url.endswith("/api/chrome/visibility")):
                         f.locator("#bannerAction").click()
                     show.assert_called_once_with([2], False)
+                    page.locator("#advanced").click()
+                    f.locator('[data-view="wall"]').click()
+                    expect(folder).to_be_visible()
                     tab._broadcast({"reload": True})
                     expect(f.locator("#btnRun")).to_be_visible()
-                page.locator("#advanced").click()
+                    expect(folder).to_have_count(0)
+                    with patch.object(tab.module.cdp, "show"):
+                        tab._al_done(1, "captcha", "Cần xác thực", tab.settings, False)
+                    expect(folder).to_be_visible()
+                    tab._al_done(1, "otp", "Cần OTP", tab.settings, False)
+                    expect(f.locator("#sessionAlert")).to_contain_text("OTP")
+                    expect(folder).to_have_count(0)
+                    self.assertEqual(explore.call_count, 1)
                 f.locator('[data-view="caidat"]').click()
                 expect(f.locator("#cfg_dry_run")).to_be_hidden()
                 expect(f.locator("#btnModeDry")).to_be_hidden()
@@ -105,6 +148,18 @@ class OverviewTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.web = LocalApp(test_mode=True)
         self.addCleanup(self.web.server_close)
+
+    def test_waiting_and_resuming_updates_same_tb(self):
+        tab = self.web.workspace.get("bac-lung")
+        tab.load_file(sample(tab, self.root, 2))
+        h = tab.ds.hoso[1]
+        h.status, h.worker = tab.module.ST_DANG, "L2"
+        messages = tab.subscribe()
+        self.addCleanup(tab.unsubscribe, messages)
+        for state, phase in [("chạy", "dang"), ("captcha", "captcha"), ("chạy", "dang")]:
+            tab.events.put(("worker", 2, {"state": state, "tb": h.tb}))
+            rows = json.loads(messages.get(timeout=3)).get("tbs", [])
+            self.assertEqual([(r["tb"], r["worker"], r["phase"]) for r in rows], [(h.tb, "L2", phase)])
 
     def test_distinct_phases(self):
         for key in AREAS:

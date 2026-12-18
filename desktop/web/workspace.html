@@ -118,7 +118,11 @@
   </header>
 
   <div class="session-alert" id="sessionAlert" role="status" hidden>
-    <span></span><button id="reviewLogin">Kiểm tra phiên</button>
+    <span></span>
+    <div class="top-group">
+      <button data-captcha-folder title="Mở thư mục Captcha trong File Explorer" hidden>Mở thư mục</button>
+      <button id="reviewLogin">Kiểm tra phiên</button>
+    </div>
   </div>
   <div class="body">
     <nav class="rail" aria-label="Điều hướng chính">
@@ -176,6 +180,13 @@
     </nav>
 
     <main class="main">
+      <div class="banner" id="banner" role="status">
+        <span id="bannerText"></span>
+        <div class="top-group">
+          <button class="btn-sm" data-captcha-folder title="Mở thư mục Captcha trong File Explorer" hidden>Mở thư mục</button>
+          <button class="btn-sm" id="bannerAction"></button>
+        </div>
+      </div>
       <!-- VIEW 1: HO SO -->
       <section class="view active" id="view-hoso">
         <section id="tbSummary" aria-label="Tình trạng tất cả TB" hidden>
@@ -207,11 +218,6 @@
               <button class="btn-sm" id="btnFindSbn" title="Đọc danh sách Xử lý công việc để dò Số biên nhận">Dò SBN</button>
               <button class="btn-sm" id="btnRunHere" title="Chạy lẻ đúng bước đang mở trên Chrome">Chạy màn hình mở</button>
               <button class="btn-sm" id="btnToggleInspector" title="Ẩn/hiện khung Chi tiết TB"><svg class="ic"><use href="#ic-panel"/></svg>Chi tiết</button>
-            </div>
-
-            <div class="banner" id="banner">
-              <span id="bannerText"></span>
-              <button class="btn-sm" id="bannerAction"></button>
             </div>
 
             <section id="welcome" hidden>

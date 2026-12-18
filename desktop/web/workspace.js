@@ -457,7 +457,7 @@
 
     document.getElementById('workerTbody').innerHTML = S.workers.map(w => {
       const bad = w.run_state === 'lỗi' || ['err', 'login', 'tabs', 'reauth', 'unconfigured', 'switch_failed'].includes(w.sess_state);
-      const cap = w.run_state === 'captcha';
+      const cap = w.run_state === 'captcha' || w.sess_state === 'challenge';
       const busy = w.run_state === 'chạy' && Boolean(w.tb);
       const pill = bad ? 'pill-err' : cap ? 'pill-manual' : busy ? 'pill-run' : w.sess_state === 'ok' ? 'pill-ok' : 'pill-chua';
       const winTxt = w.sess_state === 'off' ? 'Chưa mở' : (w.hidden ? 'Đang ẩn' : 'Đang hiện');
@@ -532,17 +532,23 @@
     }).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted);">Không có vấn đề nào khớp bộ lọc.</td></tr>';
   }
 
+  function waitingForCaptcha() {
+    return Boolean(S.meta.running && S.meta.captcha?.length);
+  }
+
   function renderBanner(c) {
     const el = document.getElementById('banner');
     const txt = document.getElementById('bannerText');
     const btn = document.getElementById('bannerAction');
     el.className = 'banner';
-    if (S.meta.running && S.meta.captcha && S.meta.captcha.length) {
+    const waiting = waitingForCaptcha();
+    el.querySelector('[data-captcha-folder]').hidden = !waiting;
+    if (waiting) {
       el.classList.add('show', 'manual');
       if (S.simple) {
         const workers = S.meta.captcha;
         const tbs = S.workers.filter(w => workers.includes(w.n) && w.tb).map(w => w.tb);
-        txt.textContent = (tbs.length ? 'TB ' + tbs.join(', ') : 'Hồ sơ') + ' cần xác thực trên Chrome.';
+        txt.textContent = (tbs.length ? 'TB ' + tbs.join(', ') : 'Hồ sơ') + ' cần xác thực CAPTCHA trên Chrome.';
         btn.textContent = 'Mở xác thực';
         btn.onclick = () => api('/api/chrome/visibility', {ns:workers, hide:false});
         return;
@@ -552,6 +558,7 @@
       btn.onclick = () => api('/api/captcha/resume', {});
       return;
     }
+    if (!isDataView()) return;
     if (S.meta.running && S.meta.paused) {
       el.classList.add('show', 'warn');
       txt.textContent = 'Đã tạm dừng - các luồng dừng lại sau bước đang làm.';
@@ -645,6 +652,8 @@
     const moving = S.workers.filter(w => w.sess_state === 'switching');
     const pending = S.workers.filter(w => ['otp', 'challenge'].includes(w.sess_state));
     const alert = document.getElementById('sessionAlert');
+    const hasChallenge = pending.some(w => w.sess_state === 'challenge');
+    alert.querySelector('[data-captcha-folder]').hidden = waitingForCaptcha() || !hasChallenge;
     const review = document.getElementById('reviewLogin');
     const label = alert.querySelector('span');
     const lines = ws => ws.map(w => 'L' + w.n).join(', ');
@@ -656,7 +665,8 @@
       review.textContent = 'Xem tiến độ';
       review.dataset.action = 'progress';
     } else if (pending.length) {
-      label.textContent = lines(pending) + ' · Cần xác thực OTP hoặc CAPTCHA trên Chrome để tiếp tục.';
+      const methods = [hasChallenge && 'CAPTCHA', pending.some(w => w.sess_state === 'otp') && 'OTP'];
+      label.textContent = lines(pending) + ' · Cần xác thực ' + methods.filter(Boolean).join(' hoặc ') + ' trên Chrome để tiếp tục.';
       review.textContent = 'Hiện Chrome';
       review.dataset.action = 'verify';
     } else if (!S.meta.switch_ready) {
@@ -670,7 +680,7 @@
       review.textContent = failed ? 'Thử lại' : 'Đổi tài khoản';
       review.dataset.action = 'switch';
     }
-    parent.postMessage({ type: 'status', running, waiting: running && S.meta.captcha?.length > 0 }, location.origin);
+    parent.postMessage({ type: 'status', running, waiting: waitingForCaptcha() }, location.origin);
     document.getElementById('lblExcel').textContent = S.meta.excel_name || 'Chọn tệp Excel';
     document.getElementById('btnPickExcel').title = S.meta.excel_path || 'Chọn file Excel / CSV dữ liệu';
     document.getElementById('lblDir').textContent = s.scan_dir ? S.meta.scan_hint : 'Thư mục hồ sơ';
@@ -794,7 +804,7 @@
 
     const ok = ws.filter(w => w.sess_state === 'ok').length;
     const run = ws.filter(w => w.run_state === 'chạy').length;
-    const cap = ws.filter(w => w.run_state === 'captcha' || w.sess_state === 'otp').length;
+    const cap = ws.filter(w => w.run_state === 'captcha' || ['otp','challenge'].includes(w.sess_state)).length;
     const err = ws.filter(w => w.run_state === 'lỗi' || ['err', 'tabs', 'reauth', 'unconfigured', 'switch_failed'].includes(w.sess_state)).length;
     const hid = ws.filter(w => w.hidden).length;
     document.getElementById('lblWallSummary').textContent =
@@ -1250,6 +1260,14 @@
   });
   document.getElementById('btnOpenDataDir').addEventListener('click', () => api('/api/open-path', { kind: 'data_dir' }));
   document.getElementById('btnOpenShots').addEventListener('click', () => api('/api/open-path', { kind: 'shots' }));
+  for (const button of document.querySelectorAll('[data-captcha-folder]')) {
+    button.onclick = async () => {
+      button.disabled = true;
+      try { await api('/api/open-path', { kind: 'captcha' }); }
+      catch { /* api() hiển thị thông báo lỗi. */ }
+      finally { button.disabled = false; }
+    };
+  }
 
   document.getElementById('btnModeDry').addEventListener('click', () => saveSettings({ dry_run: true }));
   document.getElementById('btnModeReal').addEventListener('click', () => saveSettings({ dry_run: false }));
