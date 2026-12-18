@@ -2,11 +2,19 @@
 
 ## Giao diện chung cho ba địa bàn
 
+Tải [ứng dụng Windows và trang giả lập Bắc Lũng](https://github.com/WangDaoo/vbdlis-auto/releases/tag/v0.3.0-rc.1). Chọn `VBDLIS.exe` để dùng ứng dụng hoặc `Bac-Lung-demo.zip` để mở [trang giả lập ngoại tuyến](demo/README.md).
+
+**Dùng bản EXE trên Windows 10/11 x64** — Chép riêng `dist\VBDLIS.exe` vào thư mục bạn có quyền ghi rồi nhấp đúp. Máy nhận không cần cài Python hoặc Excel. Lần đầu trên mỗi máy, vào **Nâng cao → Cài đặt** để cấu hình tài khoản từng địa bàn. Hồ sơ, mật khẩu, phiên Chrome và nhật ký của máy cũ không đi kèm tệp EXE.
+
+Ứng dụng ưu tiên Chrome có sẵn. Nếu chưa có Chrome, giao diện mở bằng trình duyệt mặc định và khi bạn mở luồng, Selenium Manager sẽ thử tải Chrome for Testing. Lần đầu dùng hoặc khi đổi phiên bản Chrome có thể cần mạng để tải ChromeDriver tương thích. Nếu mạng cơ quan chặn tải, có thể cài Chrome và chọn đường dẫn ChromeDriver tương ứng trong Cài đặt.
+
 Mở [VBDLIS.pyw](VBDLIS.pyw) trên Windows bằng Python 3.12. Chọn **Bắc Lũng**, **Việt Yên** hoặc **Nghĩa Phương** trên thanh đầu cửa sổ. Mỗi tab giữ tệp, bộ lọc, tiến độ, nhật ký và cấu hình nghiệp vụ riêng. Giao diện chạy trên máy qua địa chỉ `127.0.0.1`. Bản Nghĩa Phương dùng các mô-đun của ứng dụng Python gốc trong [nghia-phuong/](nghia-phuong/app_python/vbdlis_auto/).
 
 **Dùng hằng ngày** — Chọn địa bàn, nạp **Tệp Excel**, chọn hoặc dán đường dẫn **Thư mục PDF**, nhập hoặc chọn tài khoản **Chuyển lãnh đạo** rồi bấm **Chạy**. Bản này luôn chạy thật. Đối chiếu người nhận và số TB trên cửa sổ xác nhận trước khi bấm **Chạy thật**. Ứng dụng chuẩn bị các cửa sổ Chrome cần thiết theo nhóm tối đa 4 luồng và kiểm tra tài khoản trước khi nhập.
 
 Khung dưới hiện một ô cho mỗi TB theo thứ tự tệp. Bấm vào TB để xem chi tiết hoặc chọn một trạng thái để lọc. **Đã chuyển lãnh đạo** và **Hoàn tất** là hai mốc khác nhau. Khi ứng dụng yêu cầu xác thực, bấm **Mở xác thực** để xử lý trên Chrome.
+
+Khi gặp CAPTCHA, bấm **Mở thư mục** để xem thư mục [Captcha](Captcha/) cạnh `VBDLIS.exe` hoặc `VBDLIS.pyw` trong File Explorer. Nút này dùng chung cho ba địa bàn. Ứng dụng không chạy tệp trong thư mục và vẫn chờ bạn xác thực trên Chrome. Git bỏ qua các tệp bạn đặt trong thư mục này.
 
 ### Thiết lập ban đầu trong Nâng cao
 
@@ -18,7 +26,19 @@ Khung dưới hiện một ô cho mỗi TB theo thứ tự tệp. Bấm vào TB 
 
 Trong bản chung, các luồng dùng cổng 9222–9253. Tránh chạy bản riêng đồng thời trên cùng phiên Chrome. Việt Yên hiện chỉ hỗ trợ đăng nhập và kiểm phiên trên web thật, chưa hỗ trợ nhập hồ sơ thật.
 
+### Đóng gói lại trên Windows
+
+Chạy trong thư mục gốc bằng PowerShell với Python 3.12 x64. Chỉ cần chép tệp `dist\VBDLIS.exe` vừa tạo sang máy nhận.
+
+```powershell
+python -m venv build\pack-env
+& .\build\pack-env\Scripts\python.exe -m pip install -r desktop\requirements-build.txt
+& .\build\pack-env\Scripts\python.exe -m PyInstaller --noconfirm --workpath build\onefile --distpath dist desktop\portable.spec
+```
+
 ### Dành cho người kiểm thử
+
+Trang giả lập Bắc Lũng nằm trong [demo/](demo/README.md). Mở `demo/bac-lung/index.html` hoặc chạy `python demo/serve.py` rồi truy cập [localhost](http://127.0.0.1:8765/). Kiểm tra cả hai cách mở bằng `python -m unittest demo.test_demo` khi máy đã có Chrome và Playwright.
 
 Dùng `python VBDLIS.pyw --test` để mở chế độ mô phỏng với cấu hình riêng trong `%LOCALAPPDATA%\VbdlisDesk\kiem-thu` và các cổng 9422–9453. Chỉ chế độ này mới hiện công cụ tạo mẫu, chọn nguồn chạy và chạy thử. Nếu chọn nguồn VBDLIS trong lúc kiểm thử, **Chạy thử** vẫn thao tác trên trang thật và dừng trước bước lưu.
 

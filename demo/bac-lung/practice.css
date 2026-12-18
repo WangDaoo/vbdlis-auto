@@ -1,0 +1,17 @@
+#practice-box {
+  box-sizing: border-box;
+  background: #fff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 12px 56px #26364866;
+  font: 14px Arial, sans-serif;
+}
+#practice-box::backdrop { background: #172d4255; }
+#practice-box header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+#practice-box h2 { margin: 0; font-size: 17px; }
+#practice-close { background: #eef2f6; color: #364966; border: 0; border-radius: 50%; font-size: 20px; width: 28px; height: 28px; cursor: pointer; }
+#manual-widget { position: relative; width: 280px; }
+#manual-widget .refreshIcon::after { content: '↻'; }
+#manual-widget .sliderIcon::after { content: '→'; }
