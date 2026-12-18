@@ -3734,8 +3734,12 @@ _SOURCES['vbdlis_auto.np_lib'] = r"""
 # - VERSION 44: Lưu kho theo luồng Việt Yên mới – HT_lkOpen / HT_lkFile / HT_lkSave («+» → «Thêm tập tin» → Loại / Mô tả /
 #   Tên giấy tờ → Lưu → «Tải lên» từng dòng → «Cập nhật» một lần); lỗi trước «Cập nhật» → «CHUA_LUU: …», captcha →
 #   «CAPTCHA: …»; HT_luuKho giữ nguyên (không dùng từ v44 – giữ lại)
+# - VERSION 45: hộp captcha nhận theo PHẦN TỬ (#vbd-ajax-recaptcha…, jcCap) – app không bấm nút nào của hộp đó, mọi bước
+#   gặp hộp / ô captcha → «CAPTCHA: …»; bước mới CAP_after (giải xong: đóng hộp «… thành công» còn sót, đọc màn hình đang
+#   ở đâu); hộp «… thành công» còn sót trước 1 bước → đóng rồi làm; HT_lkSave gọi lại sau captcha (again) không bấm
+#   «Cập nhật» lần hai khi trang đã báo «Cập nhật thành công»
 
-VERSION = 46
+VERSION = 45
 
 JS = r'''/*
  * Thư viện thao tác trang VBDLIS (bước riêng của Xã Bắc Lũng) – chạy trong MAIN world của trang (để dùng jQuery/Select2 của trang).
@@ -3743,7 +3747,7 @@ JS = r'''/*
  * Không đọc cookie/token, không gọi API nội bộ – chỉ thao tác giao diện như người dùng.
  */
 (() => {
-  const VERSION = 46;
+  const VERSION = 45;
   let DELAY = 2000; // thời gian chờ tải dữ liệu sau xác nhận/chuyển tiếp (ms), Extension gửi sang
   // Lần cuối NGƯỜI DÙNG bấm / gõ trên trang (sự kiện thật, isTrusted) – luồng Việt Yên không bấm nút khi người dùng đang thao tác
   if (!window.__vbdBlUserHook) {
@@ -3887,6 +3891,7 @@ JS = r'''/*
     };
   }
   async function jcClick(j, kind = 'ok') {
+    if (jcCap(j)) throw new Error('CAPTCHA: trang đang hiện hộp captcha – app không bấm nút nào của hộp đó; bạn giải rồi bấm Tiếp tục');
     let b;
     if (kind === 'ok') {
       b = q('.jconfirm-buttons button.btn-orange', j) ||
@@ -3975,6 +3980,7 @@ JS = r'''/*
       const j = openJc();
       if (j) {
         const info = jcInfo(j); notices.push(info); last = Date.now();
+        if (info.cap) throw new Error(`CAPTCHA: ${label}: trang hiện hộp captcha – app không bấm gì; bạn giải rồi bấm Tiếp tục`);
         if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`${label}: hệ thống báo "${info.title} – ${info.text}"${errHint(info)}`); }
         if (allow && !allow.test(info.title + ' ' + info.text) && !/thành công/i.test(info.title + ' ' + info.text)) throw new Error(`${label}: trang hiện hộp lạ "${info.title} – ${info.text}" – tool không bấm, kiểm tra tay`);
         await jcClick(j, 'ok');
@@ -4095,6 +4101,7 @@ JS = r'''/*
       if (j) {
         const info = jcInfo(j); const f = fold(info.title + ' ' + info.text);
         notices.push(info);
+        if (info.cap) throw new Error(`CAPTCHA: ${label}: trang hiện hộp captcha – app không bấm gì; bạn giải rồi bấm Tiếp tục`);
         if (auto && auto.test(f) && !ERR_W.test(f) && await jcYes(j)) continue;
         if (isErrorNotice(info)) { await jcClick(j, 'ok').catch(() => {}); throw new Error(`${label}: hệ thống báo "${info.title} – ${info.text}"${errHint(info)}`); }
         if (okRe && okRe.test(f)) ok = true;
@@ -4472,17 +4479,20 @@ JS = r'''/*
   const CAP_TXT = /xac (thuc|nhan) nguoi dung|khong phai (la )?nguoi may|not a robot|captcha/;
   // ô mã trả lời của reCAPTCHA / hCaptcha / Turnstile: có mã (> 20 ký tự) = người dùng đã giải xong
   const CAP_DONE = 'textarea[name="g-recaptcha-response"], textarea.g-recaptcha-response, textarea[name="h-captcha-response"], input[name="cf-turnstile-response"]';
-  function capVis() {
-    const shown = (e) => {
-      if (!e || !e.isConnected || e.closest('#vbdlis-auto-hud')) return false;
-      const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
-      const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none';
-    };
-    // giải xong thì khung reCAPTCHA / hCaptcha / Turnstile vẫn hiện (dấu tích xanh) → không tính khung đó nữa
-    const solved = qa(CAP_DONE).some((x) => String(x.value || '').length > 20);
+  // giải xong thì khung reCAPTCHA / hCaptcha / Turnstile vẫn hiện (dấu tích xanh) → không tính khung đó nữa
+  const capSolved = () => qa(CAP_DONE).some((x) => String(x.value || '').length > 20);
+  // phần tử captcha đang hiện (như cdp.CAPTCHA_DETECT_JS – Python cũng thấy)
+  function capVisEl() {
+    const solved = capSolved();
     const done = (e) => solved && !!e.closest('[data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile');
-    if (qa('[id*="captcha" i], [class*="captcha" i], [data-sitekey], img[src*="captcha" i]').some((e) => shown(e) && !done(e))) return true;
-    if (qa('iframe').some((f) => CAP_RE.test([f.src, f.title, f.name, f.id, String(f.className || '')].join(' ')) && shown(f) && !done(f))) return true;
+    if (qa('[id*="captcha" i], [class*="captcha" i], [data-sitekey], img[src*="captcha" i]').some((e) => capShown(e) && !done(e))) return true;
+    return qa('iframe').some((f) => CAP_RE.test([f.src, f.title, f.name, f.id, String(f.className || '')].join(' ')) && capShown(f) && !done(f));
+  }
+  function capVis() {
+    if (capVisEl()) return true;
+    const shown = capShown;
+    const solved = capSolved();
+    const done = (e) => solved && !!e.closest('[data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile');
     // cộng thêm: chữ «Tôi không phải là người máy» / «not a robot» đang hiện
     const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
     for (let n = tw.nextNode(); n; n = tw.nextNode()) {
@@ -4494,15 +4504,19 @@ JS = r'''/*
     return false;
   }
 
+  // hộp captcha: có ô captcha (jcCap) hoặc chữ hỏi xác thực người dùng
+  const capDlg = (i) => !!i.cap || CAP_TXT.test(fold(i.title + ' ' + i.text));
+  // captcha đang hiện: trong hộp jconfirm đang mở, hoặc phần tử captcha ở đâu đó trên trang (Python cũng thấy)
+  const capNow = () => jcCap(openJc()) || capVisEl();
   // hộp jconfirm bật ra khi đang làm Lưu kho mới → lỗi: hộp hỏi xác thực người dùng → «CAPTCHA: …», hộp khác → lỗi thường
-  const lkDlgErr = (i, what) => (CAP_TXT.test(fold(i.title + ' ' + i.text))
+  const lkDlgErr = (i, what) => (capDlg(i)
     ? new Error(`CAPTCHA: ${what}, trang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`)
     : new Error(`${what}, trang báo "${i.title} – ${i.text}"${errHint(i)} – xem trên trang rồi chạy lại`));
   // trước khi bấm nút: đang có hộp mở sẵn → không bấm
   const lkNoDlg = (what) => {
     const j = openJc(); if (!j) return;
     const i = jcInfo(j);
-    if (CAP_TXT.test(fold(i.title + ' ' + i.text))) throw new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
+    if (capDlg(i)) throw new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
     throw new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – app không bấm ${what}; trả lời / đóng hộp đó rồi chạy lại`);
   };
   // hộp có 1 nút (OK / Đồng ý) báo lỗi → bấm cho hộp đóng (trang chưa lưu gì), rồi báo lỗi
@@ -4528,6 +4542,9 @@ JS = r'''/*
     const msg = String((e && e.message) || e);
     if (/^CAPTCHA:/.test(msg)) return e instanceof Error ? e : new Error(msg);
     const why = msg.replace(/^CHUA_LUU:\s*/, '');
+    if (/^CAPTCHA:/.test(why)) return e instanceof Error ? e : new Error(msg);
+    // lỗi lúc captcha đang hiện (hộp captcha không nói gì tới captcha, hết giờ chờ…) → coi là captcha, không đóng cửa sổ nào
+    if (capNow()) return new Error('CHUA_LUU: CAPTCHA: ' + why);
     let note = '';
     try { note = await lkCloseKids(log); } catch (x) { note = ''; }
     return new Error('CHUA_LUU: ' + why + note);
@@ -4537,7 +4554,7 @@ JS = r'''/*
   // HT_lkSave giữ lỗi thường (lần gọi trước có thể đã bấm «Cập nhật»)
   function lkPreDlg(step, i, e) {
     if (!/^HT_lk(Open|File|Save)$/.test(step)) return e;
-    if (CAP_TXT.test(fold(i.title + ' ' + i.text))) return new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
+    if (capDlg(i)) return new Error(`CAPTCHA: trang đang hỏi "${i.title} – ${i.text}" – bạn xác nhận / giải rồi bấm Tiếp tục`);
     return step === 'HT_lkSave' ? e : new Error('CHUA_LUU: ' + e.message);
   }
   // chờ cửa sổ Lưu kho tải xong danh sách hồ sơ quét: 3 lần đọc liền (cách 0,5 giây) giống nhau
@@ -4621,7 +4638,7 @@ JS = r'''/*
       const j = openJc();
       if (j) {
         const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
-        if (CAP_TXT.test(f)) throw lkDlgErr(i, what);
+        if (capDlg(i)) throw lkDlgErr(i, what);
         const one = jcSole(j);
         if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
         if (isErrorNotice(i) || ERR_W.test(f)) await lkAck(j);
@@ -4669,7 +4686,7 @@ JS = r'''/*
       const j = openJc();
       if (j) {
         const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
-        if (CAP_TXT.test(f)) throw lkDlgErr(i, what);
+        if (capDlg(i)) throw lkDlgErr(i, what);
         if (KY_SO.test(f)) { await lkAck(j); throw new Error(`Trang báo tập tin «${ten}» chưa được ký số – ký số tập tin rồi chạy lại`); }
         const one = jcSole(j);
         if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { click(one); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
@@ -6284,7 +6301,7 @@ JS = r'''/*
           if (j) {
             const i = jcInfo(j); const f = fold(i.title + ' ' + i.text);
             notices.push(i);
-            if (CAP_TXT.test(f)) throw new Error(`CAPTCHA: sau khi bấm «Cập nhật» trang hỏi "${i.title} – ${i.text}" – bạn xác nhận rồi bấm Tiếp tục (app sẽ kiểm / bấm lại)`);
+            if (capDlg(i)) throw new Error(`CAPTCHA: sau khi bấm «Cập nhật» trang hỏi "${i.title} – ${i.text}" – bạn xác nhận rồi bấm Tiếp tục (app sẽ kiểm / bấm lại)`);
             if (KY_SO.test(f)) throw new Error('Trang báo tập tin chưa được ký số khi Cập nhật hồ sơ quét – xem trên VBDLIS (app không bấm lại)');
             const one = jcSole(j);
             if (one && /thanh cong/.test(f) && !ERR_W.test(f)) { okNote(i); click(one); okAt = okAt || Date.now(); await waitFor(() => !openJc(), 8000, 100, 'đóng hộp thành công').catch(() => null); continue; }
@@ -6320,6 +6337,11 @@ JS = r'''/*
           + (notices.length ? ' – ' + notices.map((n) => (n.title ? n.title + ': ' : '') + String(n.text || '').slice(0, 120)).join(' | ') : ''));
         return await done(false, ok ? { notices } : { notices, unverified: true });
       } catch (e) {
+        const msg = String((e && e.message) || e);
+        // đã bấm «Cập nhật» mà lỗi lúc captcha đang hiện (hộp lạ / hết giờ chờ…) → coi là captcha: Python chờ giải rồi gọi lại
+        if ((clicked || hard) && !/^CAPTCHA:/.test(msg) && capNow()) {
+          throw new Error(`CAPTCHA: sau khi bấm «Cập nhật» trang hiện captcha (${msg.slice(0, 160)}) – bạn giải rồi bấm Tiếp tục (app sẽ kiểm, không bấm lại khi trang đã lưu)`);
+        }
         if (clicked || hard) throw e;
         throw await lkFail(e, log);
       }
@@ -6550,23 +6572,22 @@ JS = r'''/*
 
     async notices() { return collectNotices(); },
 
-    // Sau khi người dùng giải captcha: chờ captcha tắt hẳn (tới a.capMs, mặc định 15 giây) → chờ trang yên
+    // Sau khi captcha được giải (AI kéo / người dùng): chờ captcha tắt hẳn (tới a.capMs, mặc định 15 giây) → chờ trang yên
     // (không bận, không hộp, 1,5 giây liền; tối đa a.maxMs, mặc định 20 giây). Hộp chỉ báo «… thành công» (vd. trang tự
     // lưu / tải lên sau captcha) → bấm đóng, ghi lại; hộp khác (hỏi / báo lỗi) → để nguyên, KHÔNG bấm (bước sau tự báo).
     // Không bấm nút nào khác. Trả về trang đang ở đâu để app ghi nhật ký rồi chạy tiếp đúng bước.
     async CAP_after(a, log) {
-      const pending = () => capVis() || jcCap(openJc());
       const closed = [];
       const capMs = Math.max(0, Number(a.capMs) || 15000), maxMs = Math.max(2000, Number(a.maxMs) || 20000), quiet = 1500;
       const t0 = Date.now();
-      while (pending() && Date.now() - t0 < capMs) await sleep(300);
-      if (pending()) return { captcha: true, closed, here: pageWhere() };
+      while (capNow() && Date.now() - t0 < capMs) await sleep(300);
+      if (capNow()) return { captcha: true, closed, here: pageWhere() };
       const seenT = new Set(); let dlg = null;
       // thông báo nổi còn sót từ TRƯỚC lần bấm «Cập nhật» (vd. «Tải tập tin thành công» chưa tắt) → không ghi là «đã lưu»
       const pre = window.__vbdBlLkPre instanceof Set ? window.__vbdBlLkPre : null;
       const t1 = Date.now(); let calm = Date.now();
       while (Date.now() - t1 < maxMs) {
-        if (pending()) return { captcha: true, closed, here: pageWhere() };
+        if (capNow()) return { captcha: true, closed, here: pageWhere() };
         for (const t of toastEls()) {
           if (seenT.has(t)) continue;
           seenT.add(t);
@@ -6605,9 +6626,13 @@ JS = r'''/*
           // người dùng vừa bấm / gõ trên trang → chờ họ ngừng 3 giây (tối đa 2 phút) rồi mới làm
           const t0 = Date.now(); let said = false;
           while (Date.now() - (window.__vbdBlUserAt || 0) < 3000 && Date.now() - t0 < 120000) { if (!said) { log.push('Bạn đang thao tác trên trang – chờ bạn ngừng 3 giây'); said = true; } await sleep(300); }
-          // hộp thông báo lạ đang mở từ trước (không phải bước này tạo ra) → không làm gì trên trang
+          // captcha đang hiện (hộp captcha / ô captcha trên trang) → bước này chưa làm gì: Python chờ giải rồi gọi lại
+          if (capNow()) throw new Error('CHUA_LUU: CAPTCHA: trang đang hiện captcha – app chưa làm gì ở bước này; bạn giải rồi bấm Tiếp tục');
+          // hộp thông báo lạ đang mở từ trước (không phải bước này tạo ra) → không làm gì trên trang;
+          // hộp chỉ báo «… thành công» còn mở (vd. trang tự lưu sau khi giải captcha) → đóng rồi làm tiếp
           if (!['A_addThua', 'A_save', 'A_fill', 'A_readSBN', 'B_soThuTu'].includes(step)) {
-            const j = openJc();
+            let j = openJc();
+            if (j && await jcOkClose(j, log)) j = openJc();
             if (j) { const i = jcInfo(j); throw lkPreDlg(step, i, new Error(`Trang đang hiện hộp "${i.title} – ${i.text}" – trả lời / đóng hộp đó trước`)); }
           }
         }
@@ -6618,6 +6643,14 @@ JS = r'''/*
       } catch (e) {
         if (!NODUP && !/^TRÙNG:/.test(String((e && e.message) || e))) {
           try { const d = await dupSoBN(0); if (d) e = new Error(d); } catch (x) {}
+        }
+        // lỗi lúc captcha đang hiện (hộp captcha không nói gì tới captcha → «hộp lạ», hết giờ chờ…) → «CAPTCHA: …»: Python
+        // chờ giải rồi chạy lại bước; giữ «CHUA_LUU:» (an toàn – trang chưa lưu gì)
+        if (!READONLY.has(step)) {
+          try {
+            const m0 = String((e && e.message) || e); const core = m0.replace(/^CHUA_LUU:\s*/, '');
+            if (!/^(CAPTCHA:|TRÙNG)/.test(core) && capNow()) e = new Error((core !== m0 ? 'CHUA_LUU: ' : '') + 'CAPTCHA: ' + core);
+          } catch (x) {}
         }
         let notices = [];
         try { notices = collectNotices(); } catch (x) {}
@@ -7027,7 +7060,7 @@ class RealRunner:
             return False
 
     def after_captcha(self) -> dict | None:
-        """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
+        """Sau khi qua CAPTCHA (AI kéo / người dùng giải): JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
         «… thành công» còn mở (vd. trang tự tải / lưu xong sau captcha) và cho biết trang đang ở đâu → engine ghi
         nhật ký rồi làm tiếp đúng bước đang dở. Không bấm nút nào khác; hộp hỏi / báo lỗi để nguyên cho bước sau."""
         sess = getattr(self, "sess", None)
@@ -7911,6 +7944,8 @@ class Engine:
                 return False
 
         if not manual_only and self._try_ai_captcha(n, runner, h, detail or step) and (not callable(ready) or page_clear()):
+            if not self._stop.is_set():   # đã bấm Dừng lúc AI đang kéo → không kiểm trang (tới 20 giây), dừng ngay
+                self._after_captcha(n, runner, h, detail or step)
             return True
         show_fn = getattr(runner, "show_for_captcha", None)
         if callable(show_fn):

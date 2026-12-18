@@ -25,9 +25,9 @@ def _body(js, name):
 class TestNpLibLuuKho(unittest.TestCase):
     js = np_lib.JS
 
-    def test_version_46(self):
-        self.assertEqual(np_lib.VERSION, 46)
-        self.assertIn("const VERSION = 46;", self.js)
+    def test_version_45(self):
+        self.assertEqual(np_lib.VERSION, 45)
+        self.assertIn("const VERSION = 45;", self.js)
         self.assertEqual(self.js.count("const VERSION = "), 1)
 
     def test_ba_buoc_moi_co_va_buoc_cu_giu_lai(self):
@@ -92,6 +92,23 @@ class TestNpLibLuuKho(unittest.TestCase):
         self.assertEqual(self.js.count("if (!NODUP) { const d = await dupSoBN("), 2)
 
     # ---- v45: sau khi giải captcha tự kiểm trang đang ở đâu rồi làm tiếp
+    def test_captcha_nhan_theo_phan_tu(self):
+        self.assertIn("#vbd-ajax-recaptcha", self.js)                        # hộp captcha nhận theo phần tử, không theo chữ
+        self.assertIn("const jcBtns = (j) => (jcCap(j) ? [] :", self.js)    # không trả nút của hộp captcha → không bấm
+        i = self.js.index("function jcClick(")
+        self.assertIn("CAPTCHA", self.js[i:i + 600])
+
+    def test_run_kiem_captcha_truoc_moi_buoc(self):
+        m = re.search(r"const READONLY = new Set\(\[(.*?)\]\)", self.js)
+        self.assertIn("'CAP_after'", m.group(1))
+        self.assertIn("const NODUP = step === 'SCR_detect' || step === 'CAP_after';", self.js)
+        i = self.js.index("if (!READONLY.has(step)) {")
+        pre = self.js[i:i + 1600]
+        k = pre.index("if (capNow()) throw new Error('CHUA_LUU: CAPTCHA:")          # captcha đang hiện → chưa làm gì
+        self.assertLess(k, pre.index("let j = openJc();"))
+        self.assertIn("if (j && await jcOkClose(j, log)) j = openJc();", pre)    # hộp «… thành công» còn mở → đóng
+        self.assertIn("'CHUA_LUU: ' : '') + 'CAPTCHA: ' + core", self.js)         # lỗi lúc captcha hiện → CAPTCHA
+
     def test_cap_after_chi_dong_hop_thanh_cong(self):
         b = _body(self.js, "CAP_after")
         self.assertIn("await jcOkClose(j, log)", b)

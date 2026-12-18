@@ -469,8 +469,14 @@ Trường hợp rút gọn:
 - **Nút ⚠ không hoàn tác**: app ghi mốc `bam` trước khi bấm và mốc `xacnhan` sau khi trang xác nhận. Nếu lỗi nằm giữa hai mốc → TB thành `⚠ Cần kiểm tra tay`.
 - **Mở khóa TB ⚠**: người dùng kiểm tay VBDLIS, bấm «Đã kiểm» trong menu chuột phải hoặc hộp xác nhận.
 - **CAPTCHA**: app thử AI slider (thư viện `sider-captcha-solver`); nếu không được → đưa cửa sổ Chrome lên, chờ người dùng giải tay.
-  Sau khi người dùng giải CAPTCHA, ứng dụng kiểm tra màn hình đang mở, ghi nhật ký theo TB và đóng hộp chỉ báo thành công. Hộp hỏi và hộp báo lỗi được giữ để người dùng xử lý.
-  Khi Lưu kho đã nhận thông báo thành công của lần bấm «Cập nhật» trước, ứng dụng đối chiếu danh sách giấy tờ. Nếu chưa xác định được kết quả, hồ sơ cần kiểm tra tay để tránh lưu hai lần.
+  Hộp captcha nhận theo phần tử (`#vbd-ajax-recaptcha` …), app không bấm nút nào của hộp đó. Giải xong (AI hoặc tay), app
+  kiểm trang (bước JS `CAP_after`, np_lib v45): chờ captcha tắt, đóng hộp chỉ báo «… thành công» còn mở (vd. «Tải tập
+  tin thành công»), ghi nhật ký «sau CAPTCHA trang đang ở: …» rồi làm tiếp đúng bước đang dở. Hộp hỏi / báo lỗi để nguyên
+  cho bước sau xét. Lưu kho gọi lại «Cập nhật» sau captcha với cờ `again`: trang đã báo thành công cho lần bấm trước
+  thì không bấm lần hai, chỉ đóng cửa sổ Hồ sơ quét và kiểm Lưu kho (thông báo «Tải tập tin thành công» hay thông báo
+  nổi có từ trước lần bấm không được tính là «đã lưu»). Bấm Dừng lúc AI đang kéo → không kiểm trang, dừng ngay.
+  CAPTCHA hiện SAU khi đã bấm một nút ⚠ khác (Pháp lý, Kết ISO, Thực thi, Lấy Số thứ tự…) → vẫn khoá M (kiểm tay):
+  app không biết trang đã làm chưa, bấm lại có thể làm hai lần.
 - **Thử lại K-**: lỗi K-TIMEOUT / K-KHONGTHAY / K-TRANG-LAI / K-CUASO-SAI → thử lại tối đa 2 lần.
 - **Cầu dao W-5TB-LIEN**: 5 TB liên tiếp lỗi → luồng dừng (không tính W-THIEUFILE và W-KHONGTHAYHS).
 - **Phiên hết / Chrome sập** (S-DANGXUAT / K-CRASH): luồng dừng. TB chưa có mốc chờ xác nhận (`pending_marks`) → `Chờ`, trả lại hàng đợi để luồng khác làm; TB đã có mốc `bam` chưa xác nhận → `✗ Lỗi` (kiểm VBDLIS trước khi chạy lại).

@@ -685,6 +685,35 @@ class LuuKhoEngineTest(_Base):
         self.assertEqual(self.drv().steps().count("HT_lkFile"), 4)
         self.assertTrue(any("AI giải CAPTCHA xong" in x for x in logs), logs)
 
+    def test_sau_captcha_kiem_trang_roi_lam_tiep(self):
+        # AI kéo xong: hỏi trang đang ở đâu (CAP_after) – trang còn hộp «Tải tập tin thành công» → JS đóng, app ghi
+        # nhật ký rồi đẩy lại đúng file đang dở (không mở lại tác vụ, không bấm «Cập nhật» hai lần)
+        here = "Quy trình xử lý › Lưu kho hồ sơ quét › Hồ sơ quét: 1 dòng, 1 đã tải tập tin"
+        _Real.SCRIPT = {**C_SCRIPT, "HT_lkFile": [CAP_FILE, C_SCRIPT["HT_lkFile"]],
+                        "CAP_after": {"captcha": False, "here": {"text": here},
+                                      "closed": [{"title": "Thông báo", "text": "Tải tập tin thành công"}]}}
+        _Real.AI_OK = True
+        h = _ho_so()
+        eng, logs = self.chay([h], _s("C"))
+        self.assertEqual(h.status, ST_XONG)
+        st = self.drv().steps()
+        k = st.index("HT_lkFile")
+        self.assertEqual(st[k:k + 3], ["HT_lkFile", "CAP_after", "HT_lkFile"])
+        self.assertEqual(st.count("CAP_after"), 1)
+        self.assertEqual(st.count("HT_lkOpen"), 1)
+        self.assertEqual(st.count("HT_lkSave"), 1)
+        self.assertTrue(any("sau CAPTCHA đóng hộp «Thông báo – Tải tập tin thành công»" in x for x in logs), logs)
+        self.assertTrue(any(f"sau CAPTCHA trang đang ở: {here}" in x for x in logs), logs)
+
+    def test_sau_captcha_kiem_trang_loi_van_lam_tiep(self):
+        _Real.SCRIPT = {**C_SCRIPT, "HT_lkFile": [CAP_FILE, C_SCRIPT["HT_lkFile"]],
+                        "CAP_after": "Hết thời gian chờ trang"}
+        _Real.AI_OK = True
+        h = _ho_so()
+        eng, logs = self.chay([h], _s("C"))
+        self.assertEqual(h.status, ST_XONG)
+        self.assertTrue(any("không kiểm được trang sau CAPTCHA" in x for x in logs), logs)
+
     def test_captcha_sau_khi_bam_phap_ly_thi_khoa_khong_bam_lai(self):
         # CAPTCHA hiện SAU khi đã bấm một nút ⚠ khác Lưu kho (JS không biết trang đã làm chưa → «CAPTCHA:» không có
         # CHUA_LUU): khoá M, KHÔNG chờ captcha rồi bấm lại (bấm lại nút ⚠ có thể làm 2 lần – vd. Lấy Số thứ tự cấp số mới)

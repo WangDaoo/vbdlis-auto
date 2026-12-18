@@ -391,7 +391,7 @@ class RealRunner:
             return False
 
     def after_captcha(self) -> dict | None:
-        """Sau khi người dùng giải CAPTCHA: JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
+        """Sau khi qua CAPTCHA (AI kéo / người dùng giải): JS CAP_after chờ captcha tắt hẳn, đóng hộp chỉ báo
         «… thành công» còn mở (vd. trang tự tải / lưu xong sau captcha) và cho biết trang đang ở đâu → engine ghi
         nhật ký rồi làm tiếp đúng bước đang dở. Không bấm nút nào khác; hộp hỏi / báo lỗi để nguyên cho bước sau."""
         sess = getattr(self, "sess", None)
@@ -1275,6 +1275,8 @@ class Engine:
                 return False
 
         if not manual_only and self._try_ai_captcha(n, runner, h, detail or step) and (not callable(ready) or page_clear()):
+            if not self._stop.is_set():   # đã bấm Dừng lúc AI đang kéo → không kiểm trang (tới 20 giây), dừng ngay
+                self._after_captcha(n, runner, h, detail or step)
             return True
         show_fn = getattr(runner, "show_for_captcha", None)
         if callable(show_fn):

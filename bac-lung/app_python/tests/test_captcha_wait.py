@@ -300,6 +300,26 @@ class TestCaptchaWait(unittest.TestCase):
         self.assertIsNone(NoSess(1, config.Settings()).after_captcha())
         self.assertIsNone(engine.DemoRunner(1, config.Settings()).after_captcha())
 
+    def test_ai_solved_but_stop_pressed_skips_page_check(self):
+        # bấm Dừng lúc AI đang kéo: AI xong thì không kiểm trang (CAP_after chờ tới 20 giây) – trả về ngay
+        ds = _make_dataset()
+        eng = Engine(ds, _stage_c_settings(), queue.Queue(), StateStore(os.path.join(self.tmp, "f5.xlsx")))
+        calls = []
+
+        class R:
+            def after_captcha(self):
+                calls.append("after")
+                return {}
+
+        h = ds.hoso[0]
+        with mock.patch.object(eng, "_try_ai_captcha", side_effect=lambda *a: (eng._stop.set(), True)[1]):
+            self.assertTrue(eng.wait_for_captcha(1, R(), h, "⚠ Lưu kho hồ sơ quét"))
+        self.assertEqual(calls, [])
+        eng._stop.clear()
+        with mock.patch.object(eng, "_try_ai_captcha", return_value=True):
+            self.assertTrue(eng.wait_for_captcha(1, R(), h, "⚠ Lưu kho hồ sơ quét"))
+        self.assertEqual(calls, ["after"])
+
     def test_after_captcha_no_result_still_resets_step(self):
         ds = _make_dataset()
         eng = Engine(ds, _stage_c_settings(), queue.Queue(), StateStore(os.path.join(self.tmp, "f6.xlsx")))
