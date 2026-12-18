@@ -1,0 +1,53 @@
+html, body.ios-app { margin: 0; height: 100%; overflow: hidden; }
+body.ios-app {
+  display: grid; grid-template-rows: auto minmax(0, 1fr);
+  font-family: -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif;
+  background: var(--ios-bg); color: var(--ios-label);
+}
+header {
+  min-height: 64px; display: grid; align-items: center; grid-template-columns: 1fr auto 1fr;
+  padding: 10px 22px; gap: 16px; background: light-dark(#f8f9fb,#202023);
+  border-bottom: 1px solid var(--ios-gray5); user-select: none;
+}
+.brand, .actions, nav.ios-segment { display: flex; align-items: center; }
+.brand { gap: 10px; font-size: 19px; letter-spacing: -.6px; }
+.actions { justify-content: flex-end; gap: 6px; }
+#advanced { font-size: 13px; font-weight: 500; color: light-dark(#0063c8,#7dbaff); padding: 9px; white-space:nowrap; }
+#advanced:hover { background:var(--ios-fill-4); }
+nav.ios-segment {
+  background: var(--ios-fill-3); border-radius: 11px; padding: 3px; gap: 2px;
+  width: clamp(385px, 37vw, 520px); height: 39px;
+}
+button {
+  font: inherit; cursor: pointer; background: transparent; color: inherit; border: 0;
+  display: flex; align-items: center; justify-content: center; border-radius: 8px;
+}
+button:focus-visible { outline: 2px solid var(--ios-blue); outline-offset: 1px; }
+button[role=tab] {
+  height: 100%; flex: 1; font-size: 14px; font-weight: 500; color: light-dark(#45454b,#e4e4ea);
+  white-space: nowrap; gap: 6px; transition: background .18s;
+}
+button[role=tab]:hover, #appearance:hover { background: var(--ios-fill-4); }
+button[role=tab][aria-selected=true] {
+  background: light-dark(white,#57575c); font-weight: 600; color: var(--ios-label);
+  box-shadow: 0 1px 4px #0002, 0 0 0 .5px #00000008;
+}
+button[role=tab][data-status]::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ios-blue);
+}
+button[role=tab][data-status="wait"]::after { background: var(--ios-orange); }
+#appearance { width: 36px; height: 36px; }
+#tabs, iframe { width: 100%; height: 100%; min-height: 0; border: 0; }
+iframe:not([hidden]) { display: block; }
+#notice {
+  position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 1;
+  padding: 12px 20px; border-radius: 12px; background: var(--ios-bg-2); font-size: 14px;
+  box-shadow: 0 4px 28px #0002;
+}
+@media (max-width: 760px) {
+  header { padding: 6px 10px; gap: 5px; grid-template-columns: 1fr auto; }
+  .brand { font-size: 16px; } .brand svg { height: 26px; width: 26px; }
+  nav.ios-segment { grid-area: 2/1/3/3; width: 100%; height: 42px; }
+  button[role=tab] { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) { button[role=tab] { transition: none; } }
