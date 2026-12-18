@@ -1,6 +1,6 @@
 ---
 name: ho-so-dat-dai-bac-lung
-description: Hồ sơ đăng ký đất đai xã Bắc Lũng. Trên VBDLIS có 2 tài khoản chuyên viên và 1 tài khoản lãnh đạo - Thảo làm bước 2 tác vụ, Bình làm bước 5 tác vụ và Kết ISO rồi gửi Thảo, Thảo làm bước cuối. Thư mục đẩy lên tách riêng TB cho từng thửa, tên file `TBT <tờ>_<thửa>.pdf`, kèm một file `DDK.pdf`. Khi Lưu kho hồ sơ quét, DDK và TB đặt tên theo số tờ, số thửa thay cho tên mặc định. Dùng khi người dùng nhắc tới xã Bắc Lũng, chuyên viên Thảo hoặc Bình, TB từng thửa, file TBT, khi cần chuẩn bị hoặc kiểm tra thư mục đẩy lên, ghép TB với đơn, kiểm tra sai sót bộ đơn Bắc Lũng, hoặc chỉnh công cụ VBDLIS cho Bắc Lũng. KHÔNG dùng cho phường Việt Yên; Việt Yên dùng skill ho-so-dat-dai-viet-yen.
+description: Hồ sơ đăng ký đất đai xã Bắc Lũng. Trên VBDLIS có 2 tài khoản chuyên viên và 1 tài khoản lãnh đạo - Thảo làm bước 2 tác vụ, Bình làm bước 5 tác vụ và Kết ISO rồi gửi Thảo, Thảo làm bước cuối. Làm TB mới (từ 03/12/2026): mỗi hồ sơ (đơn) một TB, 1 thửa dùng mẫu 1 thửa, nhiều thửa gộp chung một TB bằng mẫu nhiều thửa (không tách từng thửa nữa), thư mục `TB <số>`, Word từ mẫu có chữ ký, PDF từ mẫu có chữ ký và dấu. Sau đó gộp 1 file in «TBXN kèm đơn» (TBXN có chữ ký + nguyên file đơn gồm cả GT, không tách) theo số TB, và dựng thư mục ký số `<Thôn> <dd.mm>\TB <số>\` gồm `KH 2959.07498.<tờ>.<thửa>….DDK.pdf` (nguyên đơn) + `.TBXN.pdf` (bản có dấu). Làm xong đợt nào cũng lập Excel báo cáo nhập liệu `<Thôn> <dd.mm> - Báo cáo nhập liệu (TB …).xlsx` (mỗi thửa 1 dòng, có lọc). Các đợt cũ có thư mục đẩy lên tách riêng TB cho từng thửa, tên file `TBT <tờ>_<thửa>.pdf`, kèm một file `DDK.pdf`. Khi Lưu kho hồ sơ quét, DDK và TB đặt tên theo số tờ, số thửa thay cho tên mặc định. Dùng khi người dùng nhắc tới xã Bắc Lũng, chuyên viên Thảo hoặc Bình, TB từng thửa, file TBT, khi cần chuẩn bị hoặc kiểm tra thư mục đẩy lên, ghép TB với đơn, kiểm tra sai sót bộ đơn Bắc Lũng, hoặc chỉnh công cụ VBDLIS cho Bắc Lũng. KHÔNG dùng cho phường Việt Yên; Việt Yên dùng skill ho-so-dat-dai-viet-yen.
 ---
 
 # Hồ sơ đăng ký đất đai xã Bắc Lũng: phân vai tài khoản VBDLIS, TB từng thửa, thư mục đẩy lên (lập 01/12/2026)
@@ -8,7 +8,7 @@ description: Hồ sơ đăng ký đất đai xã Bắc Lũng. Trên VBDLIS có 2
 File riêng cho **xã Bắc Lũng**, tách từ skill `ho-so-dat-dai-viet-yen` (bản tổng hợp đến 22/11/2026). Các nguyên tắc chung và cách đọc hồ sơ scan được giữ lại. Phần nghiệp vụ riêng của Bắc Lũng được thay:
 
 - phân vai 3 tài khoản trên VBDLIS;
-- mỗi thửa một TB riêng;
+- TB: **từ 03/12/2026 mỗi hồ sơ một TB** (mẫu 1 thửa / mẫu nhiều thửa như Việt Yên, mục 7); các đợt trước tách mỗi thửa một TB riêng (mục 4);
 - cách đặt tên file trong thư mục đẩy lên và khi Lưu kho hồ sơ quét.
 
 Chỗ ghi **⟨CHƯA CÓ⟩** là thông số Bắc Lũng chưa biết. Chỗ ghi **⟨CẦN XÁC NHẬN⟩** là cách hiểu tạm, chưa được người dùng chốt. Gặp các chỗ này thì **hỏi người dùng**. **Không lấy số, mã hay tên của Việt Yên để điền vào.**
@@ -25,11 +25,13 @@ Chỗ ghi **⟨CHƯA CÓ⟩** là thông số Bắc Lũng chưa biết. Chỗ gh
 | Người dùng cần | Làm theo |
 |---|---|
 | Hỏi ai làm bước nào trên VBDLIS | Mục 3 |
-| Chuẩn bị hoặc kiểm tra thư mục đẩy lên (`DDK.pdf` + các `TBT <tờ>_<thửa>.pdf`) | Mục 4 |
+| Chuẩn bị hoặc kiểm tra thư mục đẩy lên (từ 03/12/2026: thư mục ký số `KH ….DDK.pdf` + `.TBXN.pdf`; đợt cũ: `DDK.pdf` + các `TBT <tờ>_<thửa>.pdf`) | Mục 7.4 (kiểu mới), mục 4 (đợt cũ) |
 | Đặt tên DDK và TB khi Lưu kho hồ sơ quét (bước 5 tác vụ) | Mục 5 |
 | Ghép TB (từng thửa) với đơn thành thư mục đẩy lên | Mục 6 |
 | "Kiểm tra dữ liệu sai sót" một bộ đơn | Phụ lục B (K1–K8), bỏ phần quy đổi tờ của Việt Yên |
-| Làm TB mới | Mục 7, chỉ làm khi đã đủ thông số ở mục 2 |
+| Làm TB mới (Word có chữ ký + PDF có chữ ký và dấu, theo số TB người dùng giao) | Mục 7 |
+| Gộp file in «TBXN kèm đơn» theo số TB; dựng thư mục ký số `<Thôn> <dd.mm>\TB <số>\` (DDK nguyên đơn có cả GT + TBXN có dấu) | Mục 7.4 |
+| Excel báo cáo nhập liệu (bắt buộc sau mỗi đợt, để lọc lại) | Mục 7.5 |
 | Chỉnh app VBDLIS Auto cho Bắc Lũng | Mục 8 |
 
 ---
@@ -58,15 +60,17 @@ Giữ nguyên các nguyên tắc của Việt Yên:
 | Ô Phường/Xã khi tiếp nhận trên VBDLIS | `Xã Bắc Lũng (Huyện Lục Nam)` (đã chạy thật 01/12/2026) | `Phường Việt Yên (Phường Bích Động - Thị xã Việt Yên cũ)` |
 | Quy trình VBDLIS | `XA_KH2959` (giống Việt Yên; đã chạy thật 01/12/2026) | `XA_KH2959` |
 | Mẫu số biên nhận | 15 chữ số, **VBDLIS tự cấp khi bấm Lưu hồ sơ** ở bước tiếp nhận, ví dụ `7498120260xxxxx`. App ghi số này vào cột Số biên nhận của Excel; B và 5 tác vụ tìm hồ sơ theo số này | `KH 2959.07777.<tờ>.<thửa>[-<tờ>.<thửa>…]` |
+| Số định danh trong tên file DDK/TB đã làm | **`KH 2959.07498`** (người dùng chốt 03/12/2026). Tên theo kiểu Quy định HSQ 25.10 của Việt Yên: `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].TBXN.pdf` / `.DDK.pdf`, ví dụ `KH 2959.07498.57.40.TBXN.pdf`. Công cụ theo dõi (`00. QUAN LY CONG VIEC`) đếm các file này và báo file có số định danh khác. Từ 03/12/2026 thư mục ký số (mục 7.4) dùng kiểu tên này và app VBDLIS Auto nhận thẳng thư mục đó (mục 8); các đợt cũ vẫn dùng `TBT <tờ>_<thửa>.pdf` (mục 4.2) | `KH 2959.07777` |
+| Giới hạn độ dài tên file `KH 2959.07498…` | **200 ký tự** (người dùng 03/12/2026). App đếm cả `.pdf`; người dùng có đếm `.pdf` không: ⟨CẦN XÁC NHẬN⟩ (mục 9, câu 14). Tên dài hơn thì chia theo mục 4.2 | 100 ký tự (skill Việt Yên mục 3.10) |
 | Tài khoản chuyên viên Thảo | `bgi.⟨CHƯA CÓ⟩` | 1 tài khoản chuyên viên làm hết |
 | Tài khoản chuyên viên Bình | `bgi.⟨CHƯA CÓ⟩` | (không có) |
 | Tài khoản lãnh đạo | `<tk-lanh-dao>` (tài khoản lãnh đạo xã, điền ở tab Cài đặt), chọn ở «3. Lãnh đạo UBND xã» (đã chạy thật 01/12/2026). Gõ sai 1 chữ là lỗi W-CHONNGUOI | tài khoản lãnh đạo UBND |
 | Số tờ trong tên `TBT` là 2 cấp hay 3 cấp; có phải quy đổi không | ⟨CẦN XÁC NHẬN⟩. Thư mục mẫu có tờ 18, 56, 57, 63, 64, 65, 72 | Tĩnh Lai +155, Lý Nhân +230, Trung Xuân đã 2 cấp |
-| Excel đối chiếu (tên file, sheet, cột) | ⟨CHƯA CÓ⟩ | `Tổng P Việt Yên giao xã KH…xlsx`, sheet "Giao xã" |
-| Mẫu TB 1 thửa (.docx), người ký, địa danh ghi ngày | ⟨CHƯA CÓ⟩ | `KH 2959.07777....TBXN 1 THỬA.docx`, Phó Chủ tịch UBND phường |
-| Cách ghi địa chỉ thửa | ⟨CHƯA CÓ⟩ | `Xứ đồng …, KDC …, Tổ dân phố …, phường Việt Yên, TP Bắc Ninh` |
-| Đánh số TB khi mỗi thửa một TB | ⟨CẦN XÁC NHẬN⟩: mỗi thửa một số TB riêng, hay dùng chung số kèm đuôi | Mỗi hồ sơ (nhiều thửa) một số TB |
-| Tên thư mục của mỗi hồ sơ trong thư mục đẩy lên | ⟨CẦN XÁC NHẬN⟩ | `TB <số>` |
+| Excel đợt (nguồn làm TB) | File Excel trong thư mục đợt, mỗi thôn một sheet (vd `DAnh sach thon muoi lan 3.xlsx`, sheet «Thôn Muối»). Dòng 1 tiêu đề, cột A–Q: Mã xã · Tình trạng · Stt · Số TB · Ngày · Tháng · Họ tên · CCCD · Địa chỉ thường trú · Số tờ · Số thửa · Thôn · Địa chỉ thửa đất · Diện tích · Loại đất · Nguồn gốc sử dụng · Tên file pdf. Mỗi dòng một thửa; các thửa cùng hồ sơ nằm liền nhau. Đơn scan để ở thư mục con, tên `CHUACOGIAY_<mã xã>_<tờ>_<thửa đầu>….pdf` | `Tổng P Việt Yên giao xã KH…xlsx`, sheet "Giao xã" |
+| Mẫu TB (.docx), người ký, địa danh ghi ngày | **4 mẫu** trong `Bắc Lũng\Mẫu TBXN có chữ ký và dấu đỏ\`, tên chung «Thông báo xác nhận kết quả đăng ký đất đai mẫu mới nhất»: <br>• 1 thửa: «… - có chữ ký_1.docx» (MERGEFIELD) và «… - có dấu_1.docx» ([placeholder], chữ ký + dấu đỏ); <br>• nhiều thửa (lập 03/12/2026 từ 2 mẫu 1 thửa theo bố cục mẫu nhiều thửa của Việt Yên): «… - nhiều thửa - có chữ ký.docx» và «… - nhiều thửa - có chữ ký và dấu.docx». <br>Mẫu **có chữ ký → bản Word**; mẫu **có chữ ký và dấu → bản PDF**. Người ký KT.CHỦ TỊCH, PHÓ CHỦ TỊCH UBND xã (họ tên in sẵn trong mẫu); «Bắc Lũng, ngày … tháng … năm 2026»; số «…/TB-ĐKĐĐ». Mẫu tô đỏ chỗ trộn, TB in **đen**. Cách dùng: mục 7 | `KH 2959.07777....TBXN 1 THỬA.docx` / `(NHIỀU THỬA).docx`, Phó Chủ tịch UBND phường |
+| Cách ghi địa chỉ thửa | Lấy nguyên cột «Địa chỉ thửa đất» của Excel đợt, vd «Thôn Muối, xã Bắc Lũng, thành phố Bắc Ninh». Mẫu ví dụ ghi «…, tỉnh Bắc Ninh» ⟨CẦN XÁC NHẬN⟩ | `Xứ đồng …, KDC …, Tổ dân phố …, phường Việt Yên, TP Bắc Ninh` |
+| Đánh số TB | **Mỗi hồ sơ (đơn) một số TB** (người dùng chốt 03/12/2026). Số liên tiếp từ số đầu người dùng giao, theo thứ tự hồ sơ trong Excel. Ngày, tháng theo người dùng giao; năm 2026 in sẵn trong mẫu. Vd thôn Muối lần 3: TB 11678–11684, «ngày 03 tháng 12». Các đợt trước 03/12/2026 làm mỗi thửa một TB | Mỗi hồ sơ (nhiều thửa) một số TB |
+| Tên thư mục của mỗi TB / hồ sơ | **`TB <số TB>`**, vd `TB 11678` (người dùng chốt 03/12/2026) | `TB <số>` |
 
 ---
 
@@ -121,9 +125,11 @@ Quy tắc khi làm:
 
 ## 4. Thư mục đẩy lên (hồ sơ quét)
 
+> **Cập nhật 03/12/2026:** người dùng chốt Bắc Lũng dùng chung mẫu 1 thửa và mẫu nhiều thửa như Việt Yên: **người có nhiều thửa gộp chung một TB, không tách nữa** (mục 7). TB làm từ ngày này là 1 file/hồ sơ, tên `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].TBXN.pdf`, trong thư mục `TB <số>`. Khi kiểm thư mục loại này, mục 4.4 ý 2–3 đổi thành: danh sách thửa trong bảng của TB (trang 2) khớp đúng danh sách thửa trên đơn. Cấu trúc `DDK.pdf` + nhiều `TBT <tờ>_<thửa>.pdf` ở 4.1–4.4 dưới đây là của các đợt đã tách TB từng thửa trước đó. App VBDLIS Auto nhận thẳng thư mục ký số kiểu mới (mục 7.4) và cả kiểu cũ dưới đây (mục 8).
+
 ### 4.1 Cấu trúc
 
-Mỗi thửa có **một TB riêng**, thay cho cách Việt Yên dùng một TB cho nhiều thửa. Đơn đăng ký là **một file `DDK.pdf`** cho cả hồ sơ.
+Đợt cũ: mỗi thửa có **một TB riêng**, thay cho cách Việt Yên dùng một TB cho nhiều thửa. Đơn đăng ký là **một file `DDK.pdf`** cho cả hồ sơ.
 
 ```
 <thư mục hồ sơ>/            ← tên thư mục ⟨CẦN XÁC NHẬN⟩ (số TB? số biên nhận? tên chủ?)
@@ -148,11 +154,18 @@ TBT 56_242.pdf   TBT 18_82.pdf    TBT 18_35.pdf    TBT 18_149.pdf   DDK.pdf
   - Không thêm số 0 ở đầu, không thêm chữ khác.
 - **Đơn:** đúng tên `DDK.pdf`.
 - Số tờ/thửa trong tên lấy theo **dòng "Thửa đất số … Tờ bản đồ số …" in trên chính TB đó**.
-- Không còn giới hạn 100 ký tự và không phải chia cặp như Việt Yên (mục 3.10 của skill Việt Yên), vì tên đã ngắn.
+- Tên `TBT <tờ>_<thửa>.pdf` và `DDK.pdf` ngắn, không cần xét độ dài.
+- **Tên kiểu `KH 2959.07498.<chuỗi tờ.thửa>.DDK.pdf` / `.TBXN.pdf` (mục 2): giới hạn 200 ký tự** (người dùng 03/12/2026; thay mức 100 của skill Việt Yên mục 3.10).
+  - Đếm cả đuôi `.pdf`. Chưa rõ người dùng đếm có tính `.pdf` không ⟨CẦN XÁC NHẬN⟩: hồ sơ TB 11148 (đợt 01-12-2026) tên 201 ký tự tính cả `.pdf`, 197 không tính, người dùng chọn giữ 1 file. Tên vượt 200 chỉ vài ký tự thì hỏi người dùng trước khi chia.
+  - Chuỗi thửa xếp theo thứ tự Số TB.
+  - Tên dài hơn 200: tăng k = 2, 3… và chia danh sách thửa thành k phần **liên tiếp, gần bằng nhau, giữ thứ tự**, cho tới khi mọi tên ≤ 200 (cách chia của skill Việt Yên mục 3.10). Mỗi phần là **bản sao nguyên nội dung** của cùng một file: chép nguyên byte, kiểm sha1, giữ chữ ký số.
+  - Excel đối chiếu: ghi tên các file (xuống dòng giữa các file) và ghi chú "Tên đủ X ký tự > 200: chia k file (a+b thửa), cùng nội dung".
+  - Kiểm thêm **đường dẫn đầy đủ dưới 260 ký tự** (giới hạn Windows). Tên gần 200 ký tự trong thư mục sâu dễ vượt: đợt 01-12-2026 có file đường dẫn 306 ký tự. Vượt thì File Explorer, Adobe hay phần mềm tải lên có thể không mở được file: báo người dùng, gợi ý chép thư mục ra chỗ ngắn như `D:\HS`.
 
 ### 4.3 TB từng thửa
 
-- TB từng thửa là **văn bản riêng do xã lập và ký**. **Không tự cắt một TB nhiều thửa thành nhiều file `TBT`**, vì một TB nhiều thửa không thành TB từng thửa. Gặp TB nhiều thửa thì báo người dùng.
+- TB từng thửa là **văn bản riêng do xã lập và ký**. **Không tự cắt một TB nhiều thửa thành nhiều file `TBT`**, vì một TB nhiều thửa không thành TB từng thửa.
+- Từ 03/12/2026 TB nhiều thửa là bình thường (mục 7): giữ nguyên 1 file. Chỉ báo người dùng khi gặp TB nhiều thửa trong một đợt cũ đang làm theo kiểu tách từng thửa.
 - Nhận file scan gộp nhiều TB từng thửa (thường mỗi TB 1 trang):
   1. Tách theo trang đầu của mỗi TB (trang có tiêu đề "THÔNG BÁO…", mã trang `T`).
   2. Đọc thửa và tờ trên từng TB rồi đặt tên.
@@ -174,6 +187,8 @@ TBT 56_242.pdf   TBT 18_82.pdf    TBT 18_35.pdf    TBT 18_149.pdf   DDK.pdf
 ## 5. Lưu kho hồ sơ quét (Bình, trong bước 5 tác vụ)
 
 Thao tác trên trang giống Việt Yên (README dự án VBDLIS Auto, mục 6.3, Tác vụ 3): bấm nút **+**, **Thêm tập tin**, chọn loại hồ sơ quét, điền Mô tả và Tên giấy tờ, Lưu, tải file lên, cuối cùng bấm **Cập nhật**.
+
+**Kiểu 03/12/2026 (mỗi hồ sơ một TB gộp; app VBDLIS Auto đang làm, chưa chạy thật):** 2 mục, `KH ….DDK.pdf` (loại «Đơn đăng ký») rồi `KH ….TBXN.pdf` (loại «Thông báo xác nhận kết quả đăng ký»). Mô tả = Tên giấy tờ = tên file bỏ `.pdf` (và `_signed`), vd `KH 2959.07498.57.40-57.41.TBXN` (DDK theo cách (a) dưới đây). Tên dài có nhiều bản tách giống hệt nhau (mục 4.2) thì chỉ tải 1 bản. Phần «Khác Việt Yên» dưới đây là của các đợt tách TB từng thửa.
 
 Khác Việt Yên:
 
@@ -211,36 +226,267 @@ Theo khung G1–G9 của Việt Yên (khung gốc và lỗi đã gặp ở Phụ
 
 ## 7. Làm TB mới cho Bắc Lũng
 
-Chỉ làm khi đã có đủ Excel đối chiếu, mẫu TB 1 thửa, cách đánh số TB và cách ghi địa chỉ (mục 2). Khung làm giống Việt Yên (B0–B11, Phụ lục D có mã nguồn). Khác Việt Yên:
+Quy tắc người dùng chốt 03/12/2026, áp dụng ngay (thay quy tắc cũ "luôn dùng mẫu 1 thửa, mỗi thửa một TB"):
 
-- **Luôn dùng mẫu 1 thửa: mỗi thửa một TB**, không dùng mẫu nhiều thửa.
-- Hồ sơ dùng chung hay riêng (mẫu 1 thửa) theo Phụ lục A, mục 3.4.
-- Đầu ra đặt tên `TBT <tờ>_<thửa>.docx/.pdf`. Mỗi TB phải vừa 1 trang.
-- Số tờ/thửa lấy theo Excel của Bắc Lũng. **Không dùng các mức cộng +155 hay +230 của Việt Yên.**
-- Không còn chuỗi `KH 2959.07777…` của Việt Yên trong tên file. Mã script ở Phụ lục D (B.5) đang sinh tên theo chuỗi đó, nên phải sửa lại.
+> hiện tại Bắc Lũng đã có thể áp dụng mẫu 1 thửa và nhiều thửa của Việt Yên làm chung, nên các người dân nhiều thửa gộp chung vào, ko tách nữa
+
+### 7.1 Quy tắc
+
+1. **Mỗi hồ sơ (một đơn) = một TB = một số TB.**
+   - Hồ sơ 1 thửa: mẫu **1 thửa**.
+   - Hồ sơ nhiều thửa: mẫu **nhiều thửa**, gộp mọi thửa vào một TB. **Không tách mỗi thửa một TB nữa.**
+2. **Xác định hồ sơ:**
+   - Các dòng Excel **liền nhau cùng CCCD** là một hồ sơ.
+   - Đối chiếu với thư mục đơn: số hồ sơ phải bằng số file đơn, và tờ_thửa của dòng đầu mỗi hồ sơ phải khớp tên đơn `CHUACOGIAY_<mã xã>_<tờ>_<thửa>…`.
+   - Một người có 2 đơn thì làm 2 TB. Vd thôn Muối lần 3: [người A] có TB 11678 (8 thửa, đơn 123_168) và TB 11684 (6 thửa, đơn 123_345).
+   - Lệch (số đơn khác số nhóm, một nhóm khác tên hoặc địa chỉ, không có đơn) thì dừng và hỏi người dùng.
+3. **Số TB, ngày:**
+   - Số TB liên tiếp từ số đầu người dùng giao, theo thứ tự hồ sơ trong Excel.
+   - Ngày và tháng theo người dùng giao; năm 2026 in sẵn trong mẫu.
+   - Chưa có số TB thì làm Word để trống Số/ngày/tháng (như đợt 02-12 lúc đầu), chờ có số rồi chạy lại.
+   - Excel đã có cột Số TB thì đối chiếu; lệch thì hỏi.
+4. **Hai bản đầu ra cho mỗi TB:**
+   - **Word** điền từ mẫu **có chữ ký**.
+   - **PDF** điền từ mẫu **có chữ ký và dấu**, rồi xuất PDF bằng Word.
+   - Mỗi bản đặt trong thư mục **`TB <số>`**.
+   - Hai thư mục cha nằm trong thư mục đợt:
+     ```
+     <thư mục đợt>\TB WORD - CÓ CHỮ KÝ (TB <đầu>-<cuối>)\TB <số>\<tên>.docx
+     <thư mục đợt>\TB PDF - CÓ CHỮ KÝ VÀ DẤU (TB <đầu>-<cuối>)\TB <số>\<tên>.pdf
+     ```
+5. **Tên file:** `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].TBXN`.
+   - Thửa xếp theo thứ tự dòng trong Excel.
+   - Giới hạn 200 ký tự tính cả `.pdf`; quá thì chia theo mục 4.2.
+   - Đường dẫn đầy đủ phải dưới 260 ký tự.
+6. **Nội dung điền** (lựa chọn đã báo người dùng, giữ cho các đợt sau):
+   - Họ tên: Excel viết HOA thì ghi Hoa Đầu Chữ.
+   - Nguồn gốc: Excel bị cụt «…không thu tiền» thì ghi đủ «Công nhận QSD đất như giao đất không thu tiền sử dụng đất».
+   - Địa chỉ thửa: giữ nguyên theo Excel.
+   - Chữ trộn in **đen** (mẫu tô đỏ chỗ trộn).
+   - Diện tích người dùng chốt khác Excel: sửa trong script (`SUA_DIEN_TICH`), **không sửa Excel nguồn**.
+   - Mẫu chữ ký (MERGEFIELD) thiếu dấu cách ở «…tháng«Tháng»năm» và ««Diện_tích»m²»: khi điền phải thêm dấu cách nếu chữ ngay sau là chữ hoặc số. Mẫu nhiều thửa có chữ ký đã sửa sẵn « năm 2026».
+7. Số tờ/thửa lấy theo Excel của Bắc Lũng. **Không dùng các mức cộng +155 hay +230 của Việt Yên.**
+
+### 7.2 Mẫu nhiều thửa (bố cục theo mẫu NHIỀU THỬA của Việt Yên)
+
+- **Trang 1 (dọc)** giống mẫu 1 thửa. Riêng mục «2. Thông tin về thửa đất đăng ký» chỉ có dòng «Tổng số thửa đất: N». Các dòng a) c) d) đ) e) g) và «Diện tích quản lý» bỏ đi. Chữ ký (và dấu) vẫn ở trang 1.
+- **Section break, trang 2 (ngang, lề 2 cm):**
+  - Tiêu đề in đậm: «DANH SÁCH CÁC THỬA ĐẤT CỦA MỘT HỘ GIA ĐÌNH, CÁ NHÂN, CỘNG ĐỒNG DÂN CƯ, NGƯỜI GỐC VIỆT NAM ĐỊNH CƯ Ở NƯỚC NGOÀI».
+  - Dòng nghiêng: «(Kèm Thông báo xác nhận đăng ký đất đai của Chủ tịch UBND xã Bắc Lũng)».
+  - Bảng 8 cột: Số thứ tự · Thửa đất số (nếu có) · Tờ bản đồ số (nếu có) · Địa chỉ thửa đất · Diện tích (m2) · Sử dụng vào mục đích · Thời hạn đề nghị được sử dụng đất (để trống) · Nguồn gốc sử dụng đất.
+- **Ô trộn:**
+  - Mẫu có chữ ký có 1 dòng mẫu dùng MERGEFIELD `STT`, `Số_thửa`, `Số_tờ`, `Địa_chỉ_thửa_đất`, `Diện_tích`, `Loại_đất`, `Nguồn_gốc_sử_dụng`, cộng `Tổng_số_thửa` ở trang 1.
+  - Mẫu có dấu dùng các placeholder `[STT]` `[Số thửa]` `[Số tờ]` `[Địa chỉ thửa đất]` `[Diện tích]` `[Loại đất]` `[Nguồn gốc sử dụng]` `[Tổng số thửa]`.
+  - Khi điền: nhân dòng mẫu theo số thửa (STT 1..n) rồi xoá dòng mẫu.
+- **Số trang:** hàng tiêu đề bảng lặp lại khi sang trang, dòng không bị cắt ngang trang. 8 thửa vừa 1 trang ngang, nên TB 8 thửa có 2 trang. TB 1 thửa phải vừa 1 trang.
+
+### 7.3 Script (trong `D:\tmp\bl_tb2\`; thư mục tạm, mất thì dựng lại theo 7.1–7.2)
+
+| Script | Việc |
+|---|---|
+| `tao_mau_nhieu.py` | Dựng 2 mẫu nhiều thửa từ 2 mẫu 1 thửa. Kiểm md5 nguồn, không ghi đè. Chỉ chạy lại khi mẫu 1 thửa đổi |
+| `tao_tb2.py` | Điền TB cho một đợt. Đầu file có các hằng số phải sửa cho mỗi đợt: `DOT`, `XLSX`, `DON_DIR`, `SHEET`, `SO_TB_DAU`, `NGAY`, `THANG`, `SUA_DIEN_TICH`. <br>Ghi ra `--out` (mặc định `D:\tmp\bl_tb2\out`): `WORD\TB <số>\` từ mẫu chữ ký, `DAU\TB <số>\` từ mẫu dấu. <br>Kiểm: giữ đủ hình (chữ ký 1, dấu 2), không còn MERGEFIELD, `[ ]` hay `«`, file nguồn không đổi md5 |
+| `conv.ps1 -dir <thư mục>` | Xuất PDF mọi .docx bằng Word và in số trang. Mở một phiên Word riêng; tài liệu người dùng đang mở không bị đóng |
+| `kiem_tb2.py` | Kiểm độc lập từ PDF so với Excel: tên file; «Số: <số>/TB-ĐKĐĐ»; ngày; họ tên; CCCD; địa chỉ; thửa hoặc bảng thửa đúng thứ tự; số trang; số hình; không còn chữ đỏ. **Viết cứng cho đợt thôn Muối lần 3 (dòng, nhóm, số TB), phải sửa cho đợt khác** |
+
+Trình tự:
+
+1. Chạy `tao_tb2.py --out <tạm>`.
+2. Chạy `conv.ps1` trên thư mục tạm.
+3. Chạy `kiem_tb2.py`; phải ra 0 lỗi.
+4. **Xem bằng mắt**: contact sheet mọi trang của bản PDF, cùng 1 TB nhiều thửa ở cả 2 trang.
+5. Chép vào thư mục đợt, không ghi đè: Word lấy `.docx` từ `WORD`, PDF lấy `.pdf` từ `DAU`.
+6. Đếm lại: số thư mục `TB <số>` bằng số hồ sơ, tổng số thửa bằng số dòng Excel.
+
+7. Chạy `dong_goi.py` để làm file in gộp và thư mục ký số (mục 7.4). Xem bằng mắt contact sheet của file in.
+8. Chạy `bao_cao.py` để làm Excel báo cáo nhập liệu (mục 7.5). **Bắt buộc ở mọi đợt.**
+
+Script cũ `C:\tmp\bl_tb\tao_tb.py` (mỗi thửa một TB, tên `CHUACOGIAY_…-TB.docx`) không dùng nữa.
+
+### 7.4 Đóng gói sau khi có TB: file in gộp và thư mục ký số (người dùng chốt 03/12/2026)
+
+Nguyên văn người dùng:
+
+> gộp 1 file pdf duy nhất chứa cả DDK GT và TBXN có chữ ký thành 1 file duy nhất sắp xếp đúng theo số tt TB / bản có cả chữ ký và dấu thì tách thành 1 folder riêng đặt tên theo thư mục theo Thôn ví dụ Thôn Muội 03.12, bên trong là các thư mục TB, trong các thư mục TB là chứa DDK và TB được đặt tên theo quy tắc như Việt Yên đó để tôi đem đi ký số
+
+> ko tách, gộp chung cả GT vào đơn đăng ký
+
+1. **DDK là nguyên file đơn. Không tách GT ra.**
+   - File đơn scan `CHUACOGIAY_<tờ>_<thửa>…pdf` thường gồm:
+     - tr.1–2: GT, tức CCCD mặt trước và mặt sau (trang ngang);
+     - tr.3: đơn;
+     - tr.4: danh sách thửa (chỉ hồ sơ nhiều thửa có).
+   - DDK là bản sao nguyên file đơn, md5 trùng file gốc (giống G8 của Việt Yên).
+2. **File in gộp (bản có chữ ký):** một file PDF trong thư mục đợt, tên `<Thôn> <dd.mm> - TBXN kèm đơn (TB <đầu>-<cuối>).pdf`.
+   - Xếp theo số TB tăng dần. Mỗi bộ gồm:
+     - TBXN bản có chữ ký (PDF xuất từ Word có chữ ký);
+     - rồi nguyên file đơn (GT + DDK), giữ thứ tự trang scan.
+   - Mỗi bộ có một bookmark `TB <số> - <Họ tên> (<Thôn>)`, trỏ vào trang TBXN.
+   - Trang scan bị quay ngang (danh sách thửa chụp dọc): chỉ xoay trong file in bằng `set_rotation`. Không sửa file đơn gốc, không xoay trong DDK.
+3. **Thư mục ký số (bản có chữ ký và dấu):** `<thư mục đợt>\<Thôn> <dd.mm>\TB <số>\`, vd `Thôn Muối 03.12\TB 11678\`.
+   - Mỗi thư mục TB có đúng 2 file:
+     - `KH 2959.07498.<chuỗi>.DDK.pdf`: nguyên file đơn;
+     - `KH 2959.07498.<chuỗi>.TBXN.pdf`: PDF có chữ ký và dấu.
+   - `<chuỗi>` giống hệt chuỗi trong tên TBXN: các tờ.thửa theo thứ tự Excel, nối bằng `-`.
+   - Tên file tối đa 200 ký tự tính cả `.pdf`; đường dẫn dưới 260 ký tự.
+   - `<Thôn>` lấy từ cột Thôn của Excel, thêm chữ «Thôn» nếu thiếu. `<dd.mm>` là ngày và tháng ghi trên TB.
+4. **Kiểm:**
+   - Số trang file in = tổng số trang TBXN + tổng số trang đơn.
+   - Số bookmark = số TB. Trang đầu của mỗi bookmark là TBXN có đúng số đó.
+   - Mỗi thư mục TB có đúng 2 file.
+   - DDK trùng md5 với file đơn gốc; TBXN trùng md5 với bản có dấu đã giao.
+   - Xem bằng mắt contact sheet của file in, và riêng trang đã xoay.
+5. Có thư mục ký số rồi thì thư mục `TB PDF - CÓ CHỮ KÝ VÀ DẤU (…)` (mục 7.1, bước 4) trùng phần TBXN. Chỉ chuyển nó vào Thùng rác khi người dùng bảo.
+6. **Script `D:\tmp\bl_tb2\dong_goi.py`:**
+   - Lấy nhóm hồ sơ bằng `tao_tb2.doc_excel` và `tao_tb2.gop_ho_so`.
+   - TBXN có chữ ký lấy ở `out2\WORD`; bản có dấu lấy ở `out2\DAU`, có đối chiếu md5 với bản đã giao trong thư mục đợt.
+   - `XOAY_IN` ghi các trang cần xoay khi in.
+   - Không ghi đè; kiểm md5 nguồn không đổi.
+   - Các hằng `OUT2`, `TM_WORD`, `TM_DAU`, `XOAY_IN` viết cho đợt thôn Muối lần 3, **phải sửa cho đợt khác**.
+
+### 7.5 Excel báo cáo nhập liệu: bắt buộc sau mỗi đợt (người dùng chốt 03/12/2026)
+
+Nguyên văn người dùng:
+
+> Sau khi làm xong luôn có 1 file excel báo cáo, tổng hợp các trường nhập liệu vào đó để sau có thể lọc lại
+
+1. **Làm xong đợt nào cũng phải có file này.** Lập sau cùng, khi đã có TB, file in và thư mục ký số.
+2. **Tên và chỗ để:** `<thư mục đợt>\<Thôn> <dd.mm> - Báo cáo nhập liệu (TB <đầu>-<cuối>).xlsx`. Không ghi đè.
+3. **Sheet «Chi tiet thua»:** sheet chính để lọc, mỗi thửa một dòng. Các cột giữ cố định ở mọi đợt để gộp được nhiều đợt:
+   - STT · Số TB · Ngày TB (kiểu ngày) · Thôn
+   - Họ tên (trên TB) · CCCD (kiểu chữ) · Địa chỉ thường trú
+   - Mẫu TB (1 thửa / nhiều thửa) · Tổng số thửa của TB · STT thửa trong TB
+   - Số tờ · Số thửa (kiểu số) · Tờ.thửa · Địa chỉ thửa đất · Diện tích (m², kiểu số) · Loại đất · Nguồn gốc sử dụng
+   - Dòng Excel nguồn · File đơn gốc · Tên file TBXN · Tên file DDK · Thư mục ký số · Trang trong file in
+   - Khác Excel nguồn · Ghi chú / cần xem · Trạng thái (mặc định «Đã làm TB, chờ ký số»)
+   - Có AutoFilter; cố định hàng tiêu đề và 2 cột đầu.
+4. **Sheet «Theo TB»:** mỗi TB một dòng. Gồm số TB, chủ, số thửa, danh sách tờ.thửa, tổng diện tích, dòng Excel, file đơn, số trang đơn và TBXN, trang trong file in, tên file, thư mục ký số, ghi chú, trạng thái.
+5. **Sheet «Thong tin dot»:**
+   - Thư mục đợt; Excel nguồn (sheet, dòng); số TB từ…đến; ngày TB; số thửa, số đơn, tổng diện tích.
+   - File in (số trang); thư mục ký số; thư mục Word; số định danh.
+   - Các **quy tắc điền chung** (họ tên Hoa Đầu Chữ, nguồn gốc ghi đủ, …).
+   - Các **điểm chờ xác nhận chung**.
+6. **Cột «Khác Excel nguồn»** chỉ ghi chỗ TB khác Excel mà quy tắc chung không giải thích được, ví dụ «Diện tích Excel 262.2 → TB 262.6». Thay đổi theo quy tắc chung (viết hoa, nguồn gốc bị cụt) ghi một lần ở «Thong tin dot», **không lặp ở từng dòng**.
+7. **Cột «Ghi chú / cần xem»:**
+   - Ghi mọi điểm đã báo người dùng cho thửa hoặc TB đó (lấy từ `GHI_CHU_THUA` trong script).
+   - Tự thêm «Cùng chủ với TB …» khi một CCCD có nhiều TB.
+8. **Kiểm trước khi lưu** (script tự dừng nếu lệch):
+   - Số TB, họ tên, CCCD, diện tích, loại đất, nguồn gốc của từng dòng phải có trong chữ của PDF TBXN.
+   - DDK trùng md5 với đơn gốc.
+   - Số trang theo bookmark của file in = trang TBXN + trang đơn.
+   - Sau đó kiểm độc lập báo cáo với Excel nguồn (bản sao): khoá tờ/thửa/CCCD/họ tên/địa chỉ/loại đất; diện tích khác thì phải có ở cột «Khác Excel nguồn».
+9. **Script `D:\tmp\bl_tb2\bao_cao.py`:**
+   - Dùng hằng số của `tao_tb2.py`. Riêng `GHI_CHU_THUA`, `CHO_XAC_NHAN`, `QUY_TAC_DIEN` sửa cho mỗi đợt.
+   - Chỉ đọc nguồn và kiểm md5 nguồn không đổi.
+   - Đọc Excel từ bản sao, vì người dùng hay đang mở file.
+
+### 7.6 Đợt lớn nhiều thôn (làm lần đầu ở «Làm TBXN 2267 thửa», 03/12/2026)
+
+Nguyên văn người dùng:
+
+> áp dụng tương tự dùng các mẫu đã có để làm bắt đầu từ số 11685, đặt tên thư mục và các bước tạo các thư mục như nào cũng tương tự, xem có bao nhiêu thôn cũng tách ra, rồi đặt như bên thôn Muối nhé
+
+Người dùng chọn DDK: «Gộp GT+đơn, ký lại».
+
+Áp dụng khi Excel giao một đợt lớn (vd `DS_2267_Thua_ThieuThongBao.xlsx`, 2267 dòng), thư mục đơn và thư mục CCCD (GT) để riêng, nhiều thôn lẫn nhau. Khác 7.1–7.5:
+
+1. **Hồ sơ = 1 file đơn**, lấy từ cột «Nguồn số tờ, số thửa» (col 9, dạng `…: Dot<n>/<file>.pdf`), không theo dòng liền nhau cùng CCCD.
+2. **Chốt danh sách trước. Chỉ làm TB cho hồ sơ đủ; một dòng vướng là giữ cả hồ sơ** (`phan_loai.py` + `chot_ds.py`). Lý do giữ:
+   - Mức dòng:
+     - Excel «Cần kiểm tra» = CÓ.
+     - Thửa đã có TB cũ (`tb_cu.pkl`, quét các TB đã làm của xã).
+     - Thiếu họ tên; CCCD không đủ 12 số; thiếu diện tích.
+     - Loại đất ngoài LUC/LUK/BHK/NTS.
+     - Nguồn gốc không phải loại Nhà nước giao.
+     - Thôn không thuộc 7 thôn chuẩn; địa chỉ thửa khác thôn; không nhận ra thôn trong địa chỉ người.
+   - Mức hồ sơ:
+     - Một đơn nhiều chủ/CCCD; thửa ở nhiều thôn; địa chỉ người khác nhau giữa các dòng.
+     - Chưa đọc đơn (chỉ theo tên file).
+     - Trang giống hệt đơn của hồ sơ đang bị giữ (1 đơn = 1 TB).
+     - Cùng đơn có trong thư mục khác, vd `ĐƠN ĐĂNG KÝ MỚI CHƯA LÀM TBXN`.
+     - Thửa có trong Excel đợt khác. Bỏ qua sheet nháp và các file «Báo cáo nhập liệu».
+     - Chủ có thửa trong đợt chưa làm TBXN.
+     - Có thêm file đơn khác nội dung.
+   - Các hồ sơ giữ lại phải có **Excel lý do**: `Đợt <tên> - Hồ sơ chưa làm TBXN, lý do giữ lại (<n> hồ sơ, <m> thửa).xlsx`. Sheet: Theo ho so · Chi tiet thua · Tong hop ly do (nhóm lý do, số hồ sơ, số thửa, số hồ sơ chỉ vướng lý do đó) · Thong tin.
+3. **Tách theo thôn, đánh số:**
+   - Số TB liên tiếp từ số người dùng giao.
+   - Thôn xếp theo thứ tự xuất hiện đầu tiên trong Excel; trong mỗi thôn, hồ sơ theo thứ tự Excel.
+   - Mỗi thôn có một bộ riêng như thôn Muối:
+     ```
+     <G>\Thôn X <dd.mm>\TB <số>\<tên>.DDK.pdf + <tên>.TBXN.pdf     (ký số; TBXN bản có dấu)
+     <G>\Thôn X <dd.mm> - TB WORD\TB <số>\<tên>.TBXN.docx        (Word có chữ ký)
+     <G>\Thôn X <dd.mm> - TBXN kèm đơn (TB a-b).pdf              (in: TBXN có chữ ký + DDK, bookmark)
+     <G>\Thôn X <dd.mm> - Báo cáo nhập liệu (TB a-b).xlsx
+     ```
+   - Thêm một file chung `Đợt <tên> <dd.mm> - Báo cáo nhập liệu tổng hợp (TB <đầu>-<cuối>).xlsx`.
+   - Thư mục Word đặt tên ngắn `Thôn X <dd.mm> - TB WORD`, vì tên kiểu 7.1 làm đường dẫn dài 261 ký tự.
+   - Không làm thư mục `TB PDF - CÓ CHỮ KÝ VÀ DẤU`, vì thư mục ký số đã có bản này.
+   - Trùng tên thư mục của đợt khác (vd «Thôn Muối 03.12» đợt thôn Muối lần 3) thì vẫn đặt theo quy tắc nhưng phải báo người dùng.
+4. **DDK = GT rồi nguyên file đơn, gộp 1 PDF.** Thay mục 7.4.1 khi GT là file riêng.
+   - Chọn GT:
+     - Lấy các file ở cột «File CCCD» (col 41).
+     - Bỏ file trùng trang với đơn, vì đơn đã gồm trang CCCD.
+     - Nhiều GT khác nội dung (scan lại) thì lấy bản đầu và ghi chú.
+   - Đơn/GT nguồn đã ký số (dấu UBND xã ở trang 1). Gộp thì chữ ký cũ mất hiệu lực, nên dùng `doc.bake(annots=True, widgets=True)` để giữ hình dấu và bỏ ô chữ ký. **Người dùng ký số lại DDK.**
+   - Kiểm: mọi ảnh scan còn đủ (md5 luồng ảnh); hình trang render ở 40 dpi gần như không đổi so với gốc; không còn widget, `/ByteRange`, `/Sig`.
+   - File in gộp: TBXN có chữ ký → GT → đơn. Không xoay trang (đợt này không có `XOAY_IN`).
+5. **Nội dung điền:**
+   - Địa chỉ người và địa chỉ thửa chuẩn hoá thành `Thôn X, xã Bắc Lũng, tỉnh Bắc Ninh`, vì Excel ghi lộn xộn. Thôn Muối lần 3 ghi «thành phố» theo Excel, nên phải báo người dùng.
+   - Mọi nguồn gốc ghi «Công nhận QSD đất như giao đất không thu tiền sử dụng đất».
+   - TB chỉ ghi chủ chính. Excel có «Người cùng sử dụng» (col 31) thì đưa vào báo cáo và báo người dùng.
+6. **Mẫu 1 thửa:** hàng chấm sau «sử dụng riêng» ở bản dấu khác bản chữ ký (lệch ở mẫu gốc). Khi so chữ hai bản thì gộp mọi chuỗi `...` trước.
+7. **Excel báo cáo (thêm vào 7.5):**
+   - Các cột «(Excel)» giữ giá trị thô.
+   - Cột «Người cùng sử dụng (Excel)».
+   - Cột «Ghi chú Excel (riêng hồ sơ)»: col 37, bỏ các câu chung kiểu «đọc tay, cần kiểm tra lại».
+   - Cột «File GT gộp vào DDK».
+   - Cột **«Nên xem trước khi ký»** (tô vàng): đọc col 37 tìm ghi chú chạm nội dung TB (tờ/thửa viết đè, DT có dấu phẩy mơ hồ, CCCD đơn khác thẻ, tờ bản đồ cũ, …), viết lý do ngắn cho từng TB.
+8. **Script trong `D:\tmp\bl_2267\`** (thư mục tạm; dùng `tao_tb2.tao` và `conv.ps1` của `D:\tmp\bl_tb2`):
+
+   | Script | Việc |
+   |---|---|
+   | `phan_loai.py` | Nhóm theo file đơn, lý do mức dòng và mức hồ sơ |
+   | `chot_ds.py` | Thêm lý do A–E (trùng đơn, thư mục khác, Excel khác, chủ có thửa đợt chờ, file đơn khác nội dung), chọn GT → `chot.pkl`. Cần `fp_trang.pkl` (dấu vân trang), `trung_don.pkl`, `excel_khac.pkl` (`quet_excel_khac.py`), `tb_cu.pkl` |
+   | `tao_2267.py` | Đánh số theo thôn, điền Word chữ ký và dấu → `out\WORD`, `out\DAU`, `ke_hoach.pkl` |
+   | `kiem_2267.py` | Kiểm độc lập PDF với Excel; phải ra 0 lỗi |
+   | `dong_goi_2267.py` | DDK (GT + đơn, bake), file in theo thôn, chép sang thư mục đợt (không ghi đè, kiểm độ dài, kiểm md5) |
+   | `bao_cao_2267.py` | Báo cáo theo thôn + tổng hợp + Excel lý do giữ lại. Đối chiếu từng TB với chữ trong PDF, số trang với bookmark. Sửa `NEN_XEM`, `QUY_TAC`, `CHO_XAC_NHAN` cho từng đợt |
+
+   - Trình tự: `phan_loai` → `chot_ds` → `tao_2267` → `conv.ps1` (out\WORD, out\DAU) → `kiem_2267` → xem bằng mắt → `dong_goi_2267` (chạy nền) → xem bằng mắt DDK và file in → `bao_cao_2267`.
 
 ---
 
-## 8. Ảnh hưởng tới app VBDLIS Auto (chưa sửa)
+## 8. Ảnh hưởng tới app VBDLIS Auto (đã sửa ở np_lib v44, trừ tài khoản theo vai)
 
 **Cập nhật 01/12/2026:** app đã chạy thật A+B cho Bắc Lũng (2 hồ sơ, 13 thửa, thư mục `TB <số>/DDK.pdf + TBT <tờ>_<thửa>.pdf`, tài khoản `<tk-chuyen-vien>`, tới ◐ Đã chuyển LĐ). Vậy các dòng `config.py` (Phường/Xã, lãnh đạo), `scan_dir.py`, `validator.py` ở bảng dưới đã sửa ít nhất cho giai đoạn A+B. Giai đoạn C (1 + n mục Lưu kho, Bình gửi Thảo) **chưa chạy thật**. Cách lập dữ liệu và chạy app: skill `lap-excel-vbdlis-bac-lung` mục 8.
+
+**Cập nhật 03/12/2026 (np_lib v44):** app Bắc Lũng tách riêng ở `bac-lung/app_python/` trong repo này (bản Việt Yên giữ nguyên ở `viet-yen/app_python/`). Người dùng chốt: nghiệp vụ **giống Việt Yên**, chỉ khác bước tải file – Lưu kho đẩy Đơn đăng ký + **từng Thông báo thửa**. Giai đoạn C mới thử trên trang giả lập, **chưa chạy thật**. Cột «v44» ở bảng dưới ghi tình trạng từng chỗ.
+
+**Cập nhật 03/12/2026 (thư mục kiểu mới, mục 7.4):** app nhận thẳng thư mục ký số; kiểu cũ vẫn chạy như trước. Mới kiểm bằng unit test với thư mục dựng tạm, **chưa chạy thật** trên VBDLIS.
+
+- Chọn **thư mục đợt** ở hộp «2. Dữ liệu». App tìm `<Thôn> <dd.mm>\TB <số>\` (sâu tối đa 3 tầng) có `KH 2959.07498.<tờ>.<thửa>[-<tờ>.<thửa>…].DDK.pdf` + `.TBXN.pdf`.
+- Cùng số TB còn có `TB WORD - …\TB <số>` (.docx) và `TB PDF - …\TB <số>` (chỉ TBXN): app dùng thư mục đủ Đơn đăng ký + Thông báo nhất. Nhiều thư mục ngang nhau → P14.
+- Tên file phải ghi đúng bộ thửa của hồ sơ (so bỏ số 0 đầu). Tên ghi thửa ngoài hồ sơ → P05 (chặn).
+- Bản tách tên dài (mục 4.2): app nhận nhóm tối đa 12 file **cùng dung lượng**, các đoạn thửa không trùng nhau, gộp lại đủ bộ thửa, rồi chỉ đẩy 1 bản (bản có thửa đầu). Không khớp thì báo thiếu (P01), trừ khi có đủ `TBT` từng thửa để thay (P07).
+- Lưu kho mỗi hồ sơ 2 dòng: Đơn đăng ký rồi Thông báo gộp mọi thửa. Mô tả = Tên giấy tờ = tên file bỏ `.pdf` (và `_signed`), vd `KH 2959.07498.57.40-57.41.TBXN`. Có Thông báo gộp thì không dùng các file `TBT` lẻ (P04).
+- Tên quá 200 ký tự tính cả `.pdf` → P12. Số định danh khác `07498` → P13.
 
 Bắc Lũng chạy riêng bằng **app VBDLIS Auto** (`D:\Phường Việt Yên\10_VBDLIS_WINFORM_SELENIUM`). Tiện ích Chrome "VBDLIS Điền Nhanh" (`08_VBDLIS_DIEN_NHANH`) **chỉ để tham khảo, gợi ý nghiệp vụ**. Không dùng tiện ích để chạy hồ sơ Bắc Lũng và không sửa tiện ích cho Bắc Lũng (người dùng chốt 01/12/2026).
 
 App không có bước Lãnh đạo. Lãnh đạo tự ký trên VBDLIS và tự chuyển bước 4 cho Bình. Trong lúc đó app chỉ chờ: hồ sơ hiện "Đang chờ Lãnh đạo (◐)", mã W-CHOHOSO-LD.
 
-App hiện chỉ chạy đúng cho Việt Yên. Muốn chạy cho Bắc Lũng phải sửa:
+Các chỗ phải sửa để chạy Bắc Lũng (lập 01/12/2026, khi app còn chạy theo Việt Yên) và tình trạng ở v44:
 
-| Chỗ | Hiện tại (Việt Yên) | Cần cho Bắc Lũng |
-|---|---|---|
-| `config.py` | `phuong_xa`, `quy_trinh = "XA_KH2959"` cố định; `tai_khoan` chỉ 1 chuyên viên | Bộ thông số theo xã; tài khoản theo vai: Thảo (giai đoạn B và bước cuối), Bình (giai đoạn C); giai đoạn A (tiếp nhận) ⟨CẦN XÁC NHẬN: ai tiếp nhận⟩. Tài khoản lãnh đạo chỉ để chọn ở cửa sổ Chọn người cuối giai đoạn B |
-| `parsing.py`, `validator.py` | `PREFIX_SBN = "KH 2959.07777."`, `SBN_RE`, mã lỗi T04 | Mẫu số biên nhận lấy theo xã |
-| `scan_dir.py` | Chỉ nhận thư mục `TB <số>`; tên file phải có chữ `DDK` hoặc `TBXN`. File `TBT 72_163.pdf` **bị bỏ qua** (lỗi P06) | Nhận `TBT <tờ>_<thửa>.pdf`, nhiều TB trong một hồ sơ; nhận tên thư mục theo quy ước Bắc Lũng |
-| `validator.py`, hàm `_check_files` | Một hồ sơ có hơn 1 file cùng loại thì báo P07 ("app lấy file đầu") | Cho phép n file TB (n = số thửa) mà không báo P07; thay bằng kiểm số file TB bằng số thửa, không trùng tờ_thửa (mục 4.4) |
-| Giai đoạn C (Lưu kho hồ sơ quét) | 2 mục, Mô tả và Tên giấy tờ là tên loại | 1 + n mục, Mô tả và Tên giấy tờ theo tờ_thửa (mục 5) |
-| Chuyển bước sau Kết ISO | Cùng tài khoản chuyển "5. Trả kết quả" rồi Trả hồ sơ | Bình chuyển cho Thảo; Thảo làm bước cuối. Tách giai đoạn C thành C1 (Bình) và C2 (Thảo) |
+| Chỗ | Hiện tại (Việt Yên) | Cần cho Bắc Lũng | v44 (03/12/2026) |
+|---|---|---|---|
+| `config.py` | `phuong_xa`, `quy_trinh = "XA_KH2959"` cố định; `tai_khoan` chỉ 1 chuyên viên | Bộ thông số theo xã; tài khoản theo vai: Thảo (giai đoạn B và bước cuối), Bình (giai đoạn C); giai đoạn A (tiếp nhận) ⟨CẦN XÁC NHẬN: ai tiếp nhận⟩. Tài khoản lãnh đạo chỉ để chọn ở cửa sổ Chọn người cuối giai đoạn B | **Một phần.** Xã đã đúng: Phường/Xã `7498`, quy trình `BNI_XA_KH2959_DK_KCG`. Tài khoản **chưa** tách theo vai, vẫn như Việt Yên: `tai_khoan` (người đăng nhập), `tk_chuyen_vien` (nhận ở «2. Chuyên viên» và «5. Trả kết quả»), `tk_lanh_dao` (nhận ở «3. Lãnh đạo UBND xã») |
+| `parsing.py`, `validator.py` | `PREFIX_SBN = "KH 2959.07777."`, `SBN_RE`, mã lỗi T04 | Mẫu số biên nhận lấy theo xã | **Xong.** Số biên nhận 15 chữ số (`SBN_SO_RE`) do VBDLIS cấp lúc Lưu ở Tiếp nhận, nên Excel để trống được; sai định dạng → T04. Dạng `KH 2959.07777.…` vẫn nhận |
+| `scan_dir.py` | Chỉ nhận thư mục `TB <số>`; tên file phải có chữ `DDK` hoặc `TBXN`. File `TBT 72_163.pdf` **bị bỏ qua** (lỗi P06) | Nhận `TBT <tờ>_<thửa>.pdf`, nhiều TB trong một hồ sơ; nhận tên thư mục theo quy ước Bắc Lũng | **Xong.** Nhận `TBT <tờ>_<thửa>.pdf` và `CHUACOGIAY_…_<tờ>_<thửa>-TB[_signed].pdf`, tìm theo tờ/thửa khắp thư mục gốc (sâu tối đa 3 tầng); 1 hồ sơ nhận n Thông báo. Đơn đăng ký vẫn phải nằm trong thư mục `TB <số>`. Kiểu 03/12: nhận thư mục ký số `<Thôn> <dd.mm>\TB <số>\`; cùng số TB có nhiều thư mục thì dùng thư mục đủ file nhất, ngang nhau → P14 |
+| `validator.py`, hàm `_check_files` | Một hồ sơ có hơn 1 file cùng loại thì báo P07 ("app lấy file đầu") | Cho phép n file TB (n = số thửa) mà không báo P07; thay bằng kiểm số file TB bằng số thửa, không trùng tờ_thửa (mục 4.4) | **Gần xong.** Thiếu Thông báo của thửa nào → P01 (chặn); Thông báo không thuộc thửa của TB → P04; hơn 1 Đơn đăng ký đã ký → P07. Kiểu 03/12 (`_check_kh`): tên `KH …` ghi thửa ngoài hồ sơ → P05 (chặn); file `KH …` thừa, hoặc chưa dùng được mà app đẩy file khác thay → P07; tên quá 200 ký tự → P12; số định danh khác `07498` → P13. **Chưa** báo khi 2 file `TBT` trùng tờ_thửa: app lấy 1 file, ưu tiên bản ký số |
+| Giai đoạn C (Lưu kho hồ sơ quét) | 2 mục, Mô tả và Tên giấy tờ là tên loại | 1 + n mục, Mô tả và Tên giấy tờ theo tờ_thửa (mục 5) | **Xong, chưa chạy thật.** 1 + n dòng: Đơn đăng ký rồi `TBT <tờ>_<thửa>` theo thứ tự thửa; Tên giấy tờ = Mô tả; cột Loại lấy từ 2 ô ở tab Cài đặt. Kiểu 03/12: 2 dòng `KH ….DDK` rồi `KH ….TBXN` (tên file bỏ `.pdf`) |
+| Chuyển bước sau Kết ISO | Cùng tài khoản chuyển "5. Trả kết quả" rồi Trả hồ sơ | Bình chuyển cho Thảo; Thảo làm bước cuối. Tách giai đoạn C thành C1 (Bình) và C2 (Thảo) | **Không làm** (giữ như Việt Yên theo người dùng chốt): tài khoản đang đăng nhập chuyển «5. Trả kết quả» cho `tk_chuyen_vien`, rồi mở lại hồ sơ và Trả hồ sơ. Không tách C1/C2 |
 
-Sửa app là việc riêng, làm trong repo `10_VBDLIS_WINFORM_SELENIUM`, sau khi người dùng trả lời các mục ⟨CẦN XÁC NHẬN⟩.
+Mã app Bắc Lũng: `bac-lung/app_python/` trong repo này (hướng dẫn ở `README.md`, mô tả chức năng ở `CHUC_NANG.md` cùng thư mục). Muốn tách tài khoản theo vai (Thảo / Bình, C1 / C2) thì làm sau khi người dùng trả lời các mục ⟨CẦN XÁC NHẬN⟩ ở mục 9.
 
 ---
 
@@ -252,16 +498,50 @@ Sửa app là việc riêng, làm trong repo `10_VBDLIS_WINFORM_SELENIUM`, sau k
 4. "Lãnh đạo duyệt ISO": có thêm một lần duyệt sau khi Bình Kết ISO không?
 5. Khi Bình chuyển "5. Trả kết quả", trang có hiện cửa sổ Chọn người để chọn Thảo không? Nếu không, Bình gửi Thảo bằng cách nào?
 6. "Thảo làm nốt bước cuối lãnh đạo": Thảo Trả hồ sơ, hay Thảo chuyển hồ sơ lên lãnh đạo?
-7. Tên thư mục của mỗi hồ sơ trong thư mục đẩy lên.
+7. ~~Tên thư mục của mỗi hồ sơ~~ → đã chốt 03/12/2026: `TB <số TB>` (mục 2).
 8. Số tờ trong `TBT <tờ>_<thửa>` là 2 cấp hay 3 cấp; có Excel quy đổi không?
-9. Mỗi thửa một số TB riêng, hay dùng chung số?
-10. Tên đặt cho DDK khi Lưu kho hồ sơ quét (mục 5: cách a hay b), và dạng chữ chính xác cho TB.
-11. Excel đối chiếu, mẫu TB 1 thửa, người ký, cách ghi địa chỉ thửa (nếu phải làm TB mới).
+9. ~~Mỗi thửa một số TB riêng, hay dùng chung số?~~ → đã chốt 03/12/2026: mỗi hồ sơ một TB, nhiều thửa gộp chung (mục 7).
+10. Tên đặt cho DDK khi Lưu kho hồ sơ quét (mục 5: cách a hay b), và dạng chữ chính xác cho TB. (Kiểu 03/12 app đang dùng tên file `KH …` bỏ `.pdf` cho cả DDK lẫn TB, tức cách a; kiểu cũ dùng «Đơn đăng ký» và `TBT <tờ>_<thửa>`.)
+11. ~~Excel, mẫu TB, người ký~~ → đã có (mục 2). Còn chờ: địa chỉ thửa ghi «thành phố Bắc Ninh» (theo Excel) hay «tỉnh Bắc Ninh» (theo mẫu ví dụ)?
+12. ~~Tên `KH 2959.07498.<tờ>.<thửa>….TBXN.pdf` / `.DDK.pdf` (mục 2) thay hẳn `TBT <tờ>_<thửa>.pdf` và `DDK.pdf` trong thư mục đẩy lên (mục 4.2), hay chỉ dùng ở bước khác?~~ → 03/12/2026: app VBDLIS Auto nhận thẳng thư mục ký số `<Thôn> <dd.mm>\TB <số>\` (mục 7.4, mục 8) và vẫn nhận kiểu cũ. Còn chờ lần chạy thật đầu tiên: ô «Tên giấy tờ» trên trang có nhận đủ tên dài (gần 200 ký tự) không.
+13. File gốc có mã xã 07489 (8 file) và 07497 (1 file) thay vì 07498: đúng xã Bắc Lũng không?
+14. Giới hạn 200 ký tự của tên file `KH 2959.07498…` có tính đuôi `.pdf` không (mục 4.2)?
 
 ---
 
 ## 10. Nhật ký
 
+- **03/12/2026 (app nhận thư mục kiểu mới):** app VBDLIS Auto bản Bắc Lũng (`bac-lung/app_python/`) nhận thư mục ký số `<Thôn> <dd.mm>\TB <số>\` (`KH 2959.07498….DDK.pdf` + `.TBXN.pdf`) bên cạnh kiểu cũ. Lưu kho 2 dòng, Mô tả = Tên giấy tờ = tên file bỏ `.pdf`; bản tách tên dài chỉ đẩy 1 bản. Mã mới: P12 (tên > 200 ký tự), P13 (số định danh khác 07498), P14 (nhiều thư mục cùng số TB ngang nhau); P05 thêm trường hợp tên ghi thửa ngoài hồ sơ. Kiểm bằng unit test, chưa chạy thật (mục 8).
+- **03/12/2026 (đợt 2267 thửa):** làm TB cho `Làm TBXN 2267 thửa` theo mục 7.6.
+  - Excel 2267 dòng, 727 hồ sơ (file đơn). Làm 250 TB / 747 thửa, số 11685–11934, ngày 03/12, chia 7 thôn:
+    - Mai Thưởng 11685–11707 (23 TB / 34 thửa)
+    - Muối 11708–11733 (26 / 31)
+    - Hạ 11734–11769 (36 / 118)
+    - Yên Thịnh 11770–11802 (33 / 85)
+    - Bình Tân 11803–11876 (74 / 368)
+    - Nội Đông 11877–11918 (42 / 54)
+    - Trung Lan 11919–11934 (16 / 57)
+  - Giữ lại 477 hồ sơ / 1520 thửa, có Excel lý do.
+  - `kiem_2267` ra 0 lỗi. Đường dẫn dài nhất 254 ký tự.
+  - 18 TB ghi «Nên xem trước khi ký». DDK phải ký số lại.
+- **03/12/2026 (báo cáo nhập liệu):** người dùng chốt: làm xong đợt nào cũng phải có Excel báo cáo nhập liệu (mục 7.5). Đã lập `Thôn Muối 03.12 - Báo cáo nhập liệu (TB 11678-11684).xlsx`:
+  - 3 sheet: Chi tiet thua (19 dòng), Theo TB (7 dòng), Thong tin dot.
+  - Đã đối chiếu với PDF TBXN và Excel nguồn: 0 lệch. Chỉ thửa 123.396 khác Excel (262.2 → 262.6).
+  - Tổng diện tích TB 11678 là 2257,1, khớp tổng ghi trên đơn.
+- **03/12/2026 (đóng gói thôn Muối lần 3):** người dùng chốt quy tắc mục 7.4. DDK là nguyên file đơn, gộp cả GT, không tách. Đã làm:
+  - File in `Thôn Muối 03.12 - TBXN kèm đơn (TB 11678-11684).pdf`: 32 trang (9 trang TBXN + 23 trang đơn), 7 bookmark. Đã xoay trang 6, là danh sách thửa của đơn 123_168.
+  - Thư mục ký số `Thôn Muối 03.12\TB 11678…11684\`: 14 file. DDK trùng md5 với đơn gốc. Tên dài nhất 85 ký tự, đường dẫn dài nhất 203.
+  - Thư mục `TB PDF - CÓ CHỮ KÝ VÀ DẤU (TB 11678-11684)` có 7 file, cả 7 trùng md5 với TBXN trong thư mục ký số. Người dùng bảo xoá nên đã **chuyển vào Thùng rác** (khôi phục được). Thư mục đợt còn lại: Excel, thư mục đơn, `TB WORD - CÓ CHỮ KÝ (TB 11678-11684)`, thư mục ký số và file in gộp.
+- **03/12/2026 (quy tắc TB mới + TB thôn Muối lần 3 có số):**
+  - Người dùng chốt, áp dụng ngay: Bắc Lũng dùng chung mẫu 1 thửa và nhiều thửa như Việt Yên. Người nhiều thửa gộp chung một TB, không tách. Thư mục `TB <số>`. Word từ mẫu có chữ ký, PDF từ mẫu có chữ ký và dấu (mục 2, mục 7).
+  - Lập 2 mẫu nhiều thửa trong `Mẫu TBXN có chữ ký và dấu đỏ\` (mục 7.2).
+  - Làm lại đợt `Gửi chốt xã đơn thôn muối lần 3 (02-12)`: 19 thửa, 7 đơn, 7 TB, số **11678–11684**, ngày 03/12/2026.
+    - 11678 [người A] 8 thửa (đơn 123_168); 11679 [người B] 124.87; 11680 [người C] 128.124; 11681 [người D] 129.131 (LUK); 11682 [người E] 118.648; 11683 [người G] 123.731; 11684 [người A] 6 thửa (đơn 123_345).
+    - Đầu ra: `TB WORD - CÓ CHỮ KÝ (TB 11678-11684)` và `TB PDF - CÓ CHỮ KÝ VÀ DẤU (TB 11678-11684)`; `kiem_tb2.py` ra 0 lỗi, đã xem bằng mắt.
+  - Hai thư mục cũ tách từng thửa (`TB WORD - MẪU CÓ CHỮ KÝ`, `TB WORD - MẪU CÓ CHỮ KÝ VÀ DẤU (để xuất PDF)`, 19 file mỗi thư mục) bị thay. Người dùng bảo xoá, đã **chuyển vào Thùng rác** (khôi phục được), không xoá hẳn.
+- **03/12/2026 (giới hạn tên):** người dùng báo giới hạn tên file hiện tại là **200 ký tự** (mục 2, mục 4.2). DDK đợt 01-12-2026 đã chia lại theo mức này; TB 11148 (201 ký tự tính cả `.pdf`) người dùng chọn giữ 1 file.
+- **03/12/2026 (TB thôn Muối lần 3):** làm 19 TB (mỗi thửa 1 TB) cho `DANH SÁCH ĐÃ CHẠY HẾT BƯỚC 1\Gửi chốt xã đơn thôn muối lần 3 (02-12)` từ Excel `DAnh sach thon muoi lan 3.xlsx` (sheet «Thôn Muối», dòng 3–21). Chưa có số TB nên làm toàn bộ Word, để trống Số/ngày/tháng, chia 2 thư mục `TB WORD - MẪU CÓ CHỮ KÝ` và `TB WORD - MẪU CÓ CHỮ KÝ VÀ DẤU (để xuất PDF)`, tên `CHUACOGIAY_07498_<tờ>_<thửa>-TB.docx` (theo công thức cột Q). Script `C:\tmp\bl_tb\tao_tb.py` (chạy lại được khi có số TB; `--out` để thử ra thư mục khác; không ghi đè). Tự quyết, đã báo, chờ người dùng chốt: họ tên Excel viết HOA → ghi Hoa Đầu Chữ như TB đã ký; nguồn gốc Excel bị cụt «…không thu tiền » → ghi «…không thu tiền sử dụng đất» theo mẫu; địa chỉ giữ Excel «thành phố Bắc Ninh» (mẫu ví dụ ghi «tỉnh Bắc Ninh»). Đơn 123_168 dòng 8 (thửa 396 tờ 123) ghi 262,6 m², Excel 262.2 → người dùng chốt **262.6** (theo đơn); script sửa qua `SUA_DIEN_TICH`, Excel nguồn vẫn ghi 262.2 (không sửa file nguồn).
+- **03/12/2026:** người dùng chốt: DDK và TB sau khi làm đặt tên theo tờ_thửa "làm như Việt Yên nhưng khác số định danh", số định danh Bắc Lũng là **`KH 2959.07498`** (mục 2). Lập công cụ theo dõi công việc `00. QUAN LY CONG VIEC\theo_doi_cong_viec.py` + `CAP NHAT THEO DOI.bat` → `THEO DOI CONG VIEC BAC LUNG.xlsx` (4 nhóm Chưa làm / Đang làm / Đang làm dở / Đã hoàn thiện); công cụ chỉ đọc, không đổi tên, chuyển hay xoá file.
 - **01/12/2026 (chạy thật):** app VBDLIS Auto chạy A+B trên https://bgi.mplis.gov.vn (tài khoản `<tk-chuyen-vien>`, luồng L2) cho 2 hồ sơ đợt «Bắc Lũng (chưa làm)»: TB 9356 (12 thửa, SBN 7498120260xxxxx) và TB 9628 (1 thửa, SBN 7498120260xxxxx), cả hai ◐ Đã chuyển LĐ `<tk-lanh-dao>`. Biết thêm: ô Phường/Xã, quy trình, mẫu SBN, tài khoản lãnh đạo (mục 2); «Đã ký số» tự hiện ✓ khi PDF đã ký; thửa đã có trong CSDL thì chọn từ «Tra cứu thửa đất»; sau khi chuyển lãnh đạo hồ sơ rời khỏi «Xử lý công việc» của chuyên viên. Chờ lãnh đạo ký để chạy C.
 - **01/12/2026:** người dùng chốt: tiện ích Chrome Điền Nhanh chỉ để gợi ý nghiệp vụ; Bắc Lũng chạy riêng bằng app VBDLIS Auto (mục 8).
 - **01/12/2026:** lập file từ skill `ho-so-dat-dai-viet-yen` (bản 22/11/2026) và mô tả nghiệp vụ Bắc Lũng của người dùng (mục 3.1). Thêm thư mục mẫu 14 thửa (mục 4.1). Chưa làm hồ sơ Bắc Lũng nào.
@@ -275,7 +555,7 @@ Các phụ lục dưới đây chép nguyên văn từ `D:\Phường Việt Yên
 - Tiêu đề có `[VY]` giữ nguyên số mục của file Việt Yên.
 - Số mục và số phụ lục nhắc tới bên trong phần chép (ví dụ "mục 2.1", "Phụ lục B.6", "Phụ lục D") là **số của file Việt Yên**, không phải của file này.
 - Ví dụ có TDP Tĩnh Lai, Lý Nhân, Trung Xuân, số TB 1608–2629, quy đổi +155 hoặc +230, chuỗi `KH 2959.07777`, người ký là Phó Chủ tịch UBND phường Việt Yên, địa danh "Việt Yên, ngày…": **đều là của Việt Yên, không áp dụng cho Bắc Lũng.**
-- Trong script: `TO_MIN, TO_MAX = 150, 260` (dải tờ Tĩnh Lai) phải đổi theo dải tờ Bắc Lũng. `split_long.py` không cần cho Bắc Lũng. B.5 (sinh TBXN) sinh tên `KH 2959.07777…` và địa danh Việt Yên, phải sửa trước khi dùng. Đường dẫn `/home/claude/…`, `/mnt/user-data/…` là của sandbox claude.ai.
+- Trong script: `TO_MIN, TO_MAX = 150, 260` (dải tờ Tĩnh Lai) phải đổi theo dải tờ Bắc Lũng. `split_long.py` chia theo cặp TBXN+DDK của Việt Yên, không dùng nguyên cho Bắc Lũng; khi tên `KH 2959.07498…` dài quá 200 ký tự (mục 4.2) chỉ dùng hàm `chunks` của nó để chia chuỗi thửa. B.5 (sinh TBXN) sinh tên `KH 2959.07777…` và địa danh Việt Yên, phải sửa trước khi dùng. Đường dẫn `/home/claude/…`, `/mnt/user-data/…` là của sandbox claude.ai.
 - Chỗ nào trái mục 1–9 ở trên thì theo mục 1–9.
 
 ---

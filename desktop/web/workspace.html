@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hồ sơ VBDLIS</title>
+<meta name="session" content="__SESSION_KEY__">
+<link rel="stylesheet" href="/ios18.css">
+<link rel="stylesheet" href="/workspace.css">
+<link rel="stylesheet" href="/overview.css">
+<link rel="stylesheet" href="/simple.css">
+
+</head>
+<body class="ios-app simple empty">
+
+<svg style="display:none" aria-hidden="true">
+  <defs>
+    <symbol id="ic-camera" viewBox="0 0 16 16"><path d="M2 4.5h3L6.5 2h3l1.5 2.5h3v9H2z"/><circle cx="8" cy="9" r="2.5"/></symbol>
+    <symbol id="ic-window" viewBox="0 0 16 16"><path d="M8 3H2v11h11V8M7 9l7-7M9 2h5v5"/></symbol>
+    <symbol id="ic-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></symbol>
+    <symbol id="ic-person" viewBox="0 0 16 16"><circle cx="8" cy="5" r="3"/><path d="M2.5 14c0-5.5 11-5.5 11 0Z"/></symbol>
+    <symbol id="ic-folder" viewBox="0 0 16 16"><path d="M2 4h4l1.5 1.5H14v7.5H2z"/></symbol>
+    <symbol id="ic-play" viewBox="0 0 16 16"><path d="M4.5 3.5l8 4.5-8 4.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-pause" viewBox="0 0 16 16"><path d="M5 3.5v9M11 3.5v9" stroke-width="2.2"/></symbol>
+    <symbol id="ic-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v3h-3"/></symbol>
+    <symbol id="ic-table" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 6.5h12M6 6.5V13"/></symbol>
+    <symbol id="ic-layers" viewBox="0 0 16 16"><path d="M8 2L2 5.5 8 9l6-3.5zM2 8.5L8 12l6-3.5M2 11.5L8 15l6-3.5"/></symbol>
+    <symbol id="ic-shield" viewBox="0 0 16 16"><path d="M8 2l5 2v4c0 3.2-2.2 5.2-5 6-2.8-.8-5-2.8-5-6V4z"/><path d="M8 5.5v3.2M8 11v.4"/></symbol>
+    <symbol id="ic-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"/></symbol>
+    <symbol id="ic-export" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 6.5L8 9.5l3-3M3 12.5h10"/></symbol>
+    <symbol id="ic-panel" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M10 3v10"/></symbol>
+    <symbol id="ic-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="ic-chev-l" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8 10 12.5"/></symbol>
+    <symbol id="ic-chev-r" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+    <symbol id="ic-chev-u" viewBox="0 0 16 16"><path d="M3.5 10L8 5.5 12.5 10"/></symbol>
+    <symbol id="ic-chev-d" viewBox="0 0 16 16"><path d="M3.5 6L8 10.5 12.5 6"/></symbol>
+    <symbol id="ic-edit" viewBox="0 0 16 16"><path d="M11 2.5l2.5 2.5-7.5 7.5H3.5V10z"/></symbol>
+    <symbol id="ic-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="ic-minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+    <symbol id="ic-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="0.6"/><rect x="9" y="2" width="5" height="5" rx="0.6"/><rect x="2" y="9" width="5" height="5" rx="0.6"/><rect x="9" y="9" width="5" height="5" rx="0.6"/></symbol>
+    <symbol id="ic-overview" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 11V8M8 11V5M11 11V7"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <section id="quick" aria-label="Chuẩn bị hồ sơ">
+    <div class="quick-form">
+      <h1 id="quickTitle">Hồ sơ</h1>
+      <div class="quick-fields">
+        <button id="quickExcel" disabled>
+          <svg class="ic"><use href="#ic-file"/></svg>
+          <span><strong>Tệp Excel</strong><span id="quickFilename">Chọn tệp</span></span>
+          <svg class="ic next"><use href="#ic-chev-r"/></svg>
+        </button>
+        <div class="quick-pdf">
+          <svg class="ic"><use href="#ic-folder"/></svg>
+          <div>
+            <button id="quickFolder" title="Chọn thư mục PDF">Thư mục PDF</button>
+            <input id="quickDir" type="text" autocomplete="off" spellcheck="false" aria-label="Đường dẫn thư mục PDF" placeholder="Chọn hoặc dán đường dẫn">
+          </div>
+          <button id="quickApply" hidden>Áp dụng</button>
+          <button id="quickClear" hidden title="Bỏ Thư mục PDF" aria-label="Bỏ Thư mục PDF"><svg class="ic"><use href="#ic-x"/></svg></button>
+          <svg class="ic next"><use href="#ic-chev-r"/></svg>
+        </div>
+        <label id="leaderField" for="quickLeader">
+          <svg class="ic"><use href="#ic-person"/></svg>
+          <span><strong>Chuyển lãnh đạo</strong>
+            <input id="quickLeader" type="text" list="recentLeaders" placeholder="Nhập tài khoản nhận" autocomplete="off" spellcheck="false">
+            <datalist id="recentLeaders"></datalist>
+          </span>
+        </label>
+      </div>
+      <div id="quickActions"></div>
+    </div>
+  </section>
+  <header class="topbar">
+    <div class="page-heading">
+      <h1 id="heading">Hồ sơ</h1>
+      <span id="lblTopMode"></span>
+    </div>
+    <div class="top-group">
+      <button class="btn-sm" id="btnTopChrome" title="Quản lý luồng Chrome & đăng nhập">
+        <span class="status-dot" id="topChromeDot"></span>
+        <span id="topChromeText">Luồng Chrome</span>
+      </button>
+    </div>
+
+    <div class="top-spacer"></div>
+
+    <div class="top-group run-actions">
+      <div class="mode-switch" data-test-only role="group" aria-label="Chế độ chạy">
+        <button id="btnModeDry" class="active-dry" title="Dừng trước mọi nút không hoàn tác được">Chạy thử</button>
+        <button id="btnModeReal" title="Bấm thật các nút Lưu / Thực thi trên VBDLIS">Chạy thật</button>
+      </div>
+      <div id="runControls">
+      <button class="btn-primary" id="btnRun" disabled>
+        <svg class="ic"><use href="#ic-play"/></svg>
+        <span id="lblRun">Chạy</span>
+      </button>
+      <button id="btnPause" disabled title="Tạm dừng sau bước đang làm">
+        <svg class="ic"><use href="#ic-pause"/></svg>
+        <span>Tạm dừng</span>
+      </button>
+      <button id="btnStop" disabled title="Dừng an toàn">
+        <svg class="ic"><use href="#ic-stop"/></svg>
+        <span>Dừng</span>
+      </button>
+      </div>
+      <button id="btnExport" disabled title="Xuất file _ketqua.xlsx">
+        <svg class="ic"><use href="#ic-export"/></svg>
+        <span>Xuất kết quả</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="session-alert" id="sessionAlert" role="status" hidden>
+    <span></span>
+    <div class="top-group">
+      <button data-captcha-folder title="Mở thư mục Captcha trong File Explorer" hidden>Mở thư mục</button>
+      <button id="reviewLogin">Kiểm tra phiên</button>
+    </div>
+  </div>
+  <div class="body">
+    <nav class="rail" aria-label="Điều hướng chính">
+      <button class="rail-item active" data-view="hoso">
+        <span class="rail-left"><svg class="ic"><use href="#ic-table"/></svg>Hồ sơ</span>
+        <span class="rail-badge" id="navCntHoso">0</span>
+      </button>
+      <button class="rail-item" data-view="overview">
+        <span class="rail-left"><svg class="ic"><use href="#ic-overview"/></svg>Tổng quan TB</span>
+        <span class="rail-badge alert" id="navAttention" hidden></span>
+      </button>
+      <button class="rail-item" data-view="wall">
+        <span class="rail-left"><svg class="ic"><use href="#ic-grid"/></svg>Lưới Chrome</span>
+        <span class="rail-badge" id="navCntWall">0</span>
+      </button>
+      <button class="rail-item" data-view="luong">
+        <span class="rail-left"><svg class="ic"><use href="#ic-layers"/></svg>Luồng Chrome</span>
+        <span class="rail-badge" id="navCntLuong">0</span>
+      </button>
+      <button class="rail-item" data-view="kiemtra">
+        <span class="rail-left"><svg class="ic"><use href="#ic-shield"/></svg>Kiểm tra dữ liệu</span>
+        <span class="rail-badge alert" id="navCntErr" style="display:none;">0</span>
+      </button>
+      <button class="rail-item" data-view="caidat">
+        <span class="rail-left"><svg class="ic"><use href="#ic-gear"/></svg>Cài đặt</span>
+      </button>
+
+      <section class="file-group"><h2>Dữ liệu</h2>
+    <div class="sources">
+      <button class="file-pill" id="btnPickExcel" title="Chọn file Excel / CSV dữ liệu">
+        <svg class="ic"><use href="#ic-file"/></svg>
+        <span class="label" id="lblExcel">Chọn tệp Excel</span>
+      </button>
+      <button class="file-pill" id="btnPickDir" title="Chọn Thư mục PDF (chứa các thư mục TB)">
+        <svg class="ic"><use href="#ic-folder"/></svg>
+        <span class="label" id="lblDir">Thư mục PDF</span>
+      </button>
+      <button class="btn-sm btn-ghost" id="btnClearDir" title="Bỏ Thư mục PDF" style="display:none;"><svg class="ic"><use href="#ic-x"/></svg></button>
+      <button class="btn-sm" id="btnReload" title="Kiểm tra / Nạp lại dữ liệu">
+        <svg class="ic"><use href="#ic-refresh"/></svg>
+        <span>Kiểm tra lại</span>
+      </button>
+    </div>
+
+      </section>
+      <div class="rail-footer">
+        <div class="rail-kv"><span>Tài khoản</span><strong id="railAcc">-</strong></div>
+        <div class="rail-kv"><span>Công đoạn</span><strong id="railStages">A + B</strong></div>
+        <div class="rail-kv"><span>Lỗi liên tiếp</span><strong class="mono" id="railBreaker">0 / 5</strong></div>
+        <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+          <button class="rail-btn" id="btnOpenDataDir"><svg class="ic"><use href="#ic-folder"/></svg>Thư mục dữ liệu</button>
+          <button class="rail-btn" id="btnOpenShots"><svg class="ic"><use href="#ic-folder"/></svg>Ảnh lỗi</button>
+        </div>
+      </div>
+    </nav>
+
+    <main class="main">
+      <div class="banner" id="banner" role="status">
+        <span id="bannerText"></span>
+        <div class="top-group">
+          <button class="btn-sm" data-captcha-folder title="Mở thư mục Captcha trong File Explorer" hidden>Mở thư mục</button>
+          <button class="btn-sm" id="bannerAction"></button>
+        </div>
+      </div>
+      <!-- VIEW 1: HO SO -->
+      <section class="view active" id="view-hoso">
+        <section id="tbSummary" aria-label="Tình trạng tất cả TB" hidden>
+          <div class="summary-line">
+            <strong id="summaryCount"></strong>
+            <div id="distribution" aria-hidden="true"></div>
+            <span id="summaryDone"></span>
+          </div>
+          <div id="filters">
+            <div class="chips" id="chipBar" role="group" aria-label="Lọc theo trạng thái TB"></div>
+            <div id="quickSearch"></div>
+          </div>
+        </section>
+        <div class="workspace no-inspector" id="workspace">
+          <div class="grid-pane">
+            <div class="toolbar">
+              <div class="search-wrap">
+                <svg class="ic ic-search"><use href="#ic-search"/></svg>
+                <input type="text" id="txtSearch" placeholder="Tìm TB, biên nhận, tên chủ" aria-label="Tìm số TB, số biên nhận, tên chủ hoặc địa chỉ" autocomplete="off">
+                <button class="search-clear" id="btnClearSearch" title="Xóa tìm kiếm"><svg class="ic"><use href="#ic-x"/></svg></button>
+              </div>
+              <select id="filterWorker" aria-label="Lọc theo luồng"></select>
+              <button id="resetFilter" class="btn-sm btn-ghost" hidden></button>
+              <button id="clearChecks" class="btn-sm btn-ghost" hidden></button>
+              <div class="top-spacer"></div>
+              <button class="btn-sm" id="viewToggle"><svg class="ic"><use href="#ic-overview"/></svg><span>Tổng quan TB</span></button>
+              <button class="btn-sm" id="btnEditData" title="Thêm / sửa / xóa dòng dữ liệu"><svg class="ic"><use href="#ic-edit"/></svg>Sửa dữ liệu</button>
+              <button class="btn-sm" id="btnRetryK" disabled title="Chạy lại các TB lỗi kỹ thuật K-*">Lỗi K-* (0)</button>
+              <button class="btn-sm" id="btnFindSbn" title="Đọc danh sách Xử lý công việc để dò Số biên nhận">Dò SBN</button>
+              <button class="btn-sm" id="btnRunHere" title="Chạy lẻ đúng bước đang mở trên Chrome">Chạy màn hình mở</button>
+              <button class="btn-sm" id="btnToggleInspector" title="Ẩn/hiện khung Chi tiết TB"><svg class="ic"><use href="#ic-panel"/></svg>Chi tiết</button>
+            </div>
+
+            <section id="welcome" hidden>
+              <div class="folder-art" aria-hidden="true">
+                <div class="folder-back"></div>
+                <div class="paper"><div></div><div></div><div></div><div></div></div>
+                <div class="folder-front"></div>
+              </div>
+              <h2 id="welcomeTitle">Mở hồ sơ</h2>
+              <p>Chọn tệp Excel hoặc CSV để theo dõi từng TB.</p>
+              <div class="welcome-actions">
+                <button class="ios-btn ios-btn--filled" id="welcomePick"><svg class="ic"><use href="#ic-folder"/></svg>Chọn tệp dữ liệu</button>
+                <button data-test-only class="ios-btn ios-btn--tinted" id="welcomeSample">Tạo tệp mẫu</button>
+              </div>
+            </section>
+            <div id="tbMap" aria-label="Tất cả TB theo thứ tự tệp" hidden>
+              <div id="mapSpace"><div id="mapRows"></div></div>
+              <div id="mapEmpty" hidden>Không có TB khớp bộ lọc.</div>
+            </div>
+            <div class="vtable-wrap" id="tbTable">
+              <div class="vtable-head">
+                <div class="col-chk"><input type="checkbox" id="chkAll" title="Chọn tất cả dòng đang hiện"></div>
+                <div>Số TB</div>
+                <div>Số biên nhận</div>
+                <div>Tiến độ</div>
+                <div>Trạng thái</div>
+                <div>Bước hiện tại</div>
+                <div>Luồng</div>
+                <div>Vấn đề</div>
+                <div>Thời điểm</div>
+              </div>
+              <div class="vtable-scroll" id="vScroll">
+                <div class="vtable-spacer" id="vSpacer">
+                  <div class="vtable-rows" id="vRows"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside aria-label="Chi tiết hồ sơ" class="inspector" id="inspector">
+            <div class="ins-head">
+              <div class="ins-title">
+                <span id="insTitle">Chưa chọn TB</span>
+                <span class="pill pill-chua" id="insPill">-</span>
+              </div>
+              <div class="ins-nav">
+                <button class="btn-sm btn-ghost" id="btnPrevTb" title="TB trước"><svg class="ic"><use href="#ic-chev-l"/></svg></button>
+                <button class="btn-sm btn-ghost" id="btnNextTb" title="TB sau"><svg class="ic"><use href="#ic-chev-r"/></svg></button>
+                <button class="btn-sm btn-ghost" id="btnCloseIns" title="Đóng khung chi tiết"><svg class="ic"><use href="#ic-x"/></svg></button>
+              </div>
+            </div>
+
+            <div class="ins-body" id="insBody">
+              <div class="advanced-only">
+                <div class="ins-label" style="margin-bottom:5px;">Tiến độ 6 công đoạn</div>
+                <div class="step-track" id="insSteps"></div>
+              </div>
+              <div class="ins-card advanced-only">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span class="ins-label">Trạng thái TB</span>
+                  <button class="btn-sm btn-ghost" id="btnNextTodo">Tới TB chưa xong</button>
+                </div>
+                <select id="selTbStatus" disabled>
+                  <option value="chua">Chưa làm (từ Tiếp nhận)</option>
+                  <option value="tn">Đã tiếp nhận (còn Nhập đơn)</option>
+                  <option value="ld">Đã chuyển LĐ (còn 5 tác vụ)</option>
+                  <option value="xong">Xong (đã trả kết quả)</option>
+                  <option value="hoan">Tạm hoãn (bỏ qua khi chạy)</option>
+                  <option value="redo">Làm lại từ Tiếp nhận (xóa lịch sử)</option>
+                </select>
+                <div class="muted" style="font-size:11.5px;" id="insNextHint"></div>
+              </div>
+              <div class="subtabs" id="insSubtabs">
+                <button class="active" data-sub="info">Tổng quát</button>
+                <button data-sub="chu">Chủ (<span id="subCntChu">0</span>)</button>
+                <button data-sub="thua">Thửa (<span id="subCntThua">0</span>)</button>
+                <button data-sub="files">Giấy tờ (<span id="subCntFile">0</span>)</button>
+                <button class="advanced-only" data-sub="marks">Mốc</button>
+              </div>
+              <div id="insSubContent"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 1.5: GIAM SAT WALL (16-32 LUONG TREN 1 MAN HINH) -->
+      <section class="view" id="view-wall">
+        <div class="page">
+          <div class="page-head">
+            <div class="top-group">
+              <span class="muted" style="font-size:12px;" id="lblWallSummary"></span>
+            </div>
+            <div class="top-group">
+              <span class="muted" style="font-size:12px;">Số luồng:</span>
+              <select id="selWallWorkers" class="mono" title="Đổi nhanh số luồng">
+                <option value="4">4</option><option value="8">8</option><option value="12">12</option>
+                <option value="16">16</option><option value="20">20</option><option value="24">24</option><option value="32">32</option>
+              </select>
+              <span class="muted" style="font-size:12px;margin-left:4px;">Số cột:</span>
+              <select id="selWallCols" class="mono">
+                <option value="0">Tự động</option>
+                <option value="4">4 cột (16 ô)</option>
+                <option value="5">5 cột (20 ô)</option>
+                <option value="6">6 cột (24 ô)</option>
+                <option value="8">8 cột (32 ô)</option>
+              </select>
+              <div class="top-sep"></div>
+              <button class="btn-sm" id="btnWallPeek" title="Đọc trạng thái trên trang mà không chụp ảnh">Đọc trạng thái</button>
+              <button class="btn-sm" id="btnWallSnap" title="Chụp ảnh JPEG nén nhẹ từ các Chrome đang mở">Chụp tất cả</button>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;">
+                <input type="checkbox" id="chkWallAutoSnap"> Chụp mỗi 3 giây
+              </label>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;">
+                <input type="checkbox" id="chkWallShowImg"> Hiện ảnh
+              </label>
+            </div>
+          </div>
+
+          <div class="toolbar" style="padding:6px 12px;">
+            <button class="btn-sm" id="btnWallHideAll" title="Đưa toàn bộ Chrome thật ra ngoài màn hình cho nhẹ GPU, chỉ theo dõi trên lưới này">Ẩn Chrome</button>
+            <button class="btn-sm" id="btnWallShowIssue" title="Chỉ bật lên các cửa sổ Chrome đang lỗi / chờ CAPTCHA / chờ OTP">Hiện luồng cần xử lý</button>
+            <button class="btn-sm btn-primary" id="btnWallOpenAll">Mở Chrome</button>
+            <button class="btn-sm" id="btnWallCheckAll">Kiểm phiên</button>
+            <button class="btn-sm" id="btnWallArrange">Xếp cửa sổ</button>
+            <button class="btn-sm" id="btnWallToggleLogin">Đăng nhập hàng loạt...</button>
+            <span class="muted" style="margin-left:auto;font-size:11.5px;">Bấm đúp vào ô để hiện Chrome</span>
+          </div>
+
+          <div class="autologin-box" id="wallLoginBox" style="margin:8px 12px 0;">
+            <div style="font-weight:600;font-size:12px;">Đăng nhập các luồng đã chọn</div>
+            <div class="form-row">
+              <input type="text" id="walUser" placeholder="Tài khoản VBDLIS" style="width:165px;">
+              <input type="password" id="walPass" placeholder="Mật khẩu" style="width:150px;">
+              <label style="font-size:12px;"><input type="checkbox" id="walRem" checked> Lưu 24h</label>
+              <label style="font-size:12px;"><input type="checkbox" id="walSkip" checked> Bỏ qua đã ĐN</label>
+              <button class="btn-primary btn-sm" id="btnWalStep1">1. Điền mật khẩu</button>
+              <div class="top-sep"></div>
+              <input type="text" id="walOtp" placeholder="Mã OTP 6 số" maxlength="8" style="width:110px;text-align:center;" class="mono">
+              <button class="btn-sm" id="btnWalStep2">2. Gửi mã OTP</button>
+            </div>
+          </div>
+
+          <div class="wall-grid" id="wallGrid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: LUONG CHROME -->
+      <section class="view" id="view-luong">
+        <div class="page">
+          <div class="page-head">
+            <div class="top-group">
+              <span class="page-title">Quản lý luồng Chrome</span>
+              <span class="muted" style="font-size:12px;" id="lblWorkerSummary"></span>
+            </div>
+            <div class="top-group">
+              <span class="muted" style="font-size:12px;">Số luồng:</span>
+              <button class="btn-sm" aria-label="Bớt luồng" id="btnWMinus"><svg class="ic"><use href="#ic-minus"/></svg></button>
+              <input type="number" id="inpWorkers" min="1" max="32" value="2" style="width:52px;text-align:center;" class="mono">
+              <button class="btn-sm" aria-label="Thêm luồng" id="btnWPlus"><svg class="ic"><use href="#ic-plus"/></svg></button>
+              <span class="muted" style="font-size:12px;margin-left:6px;">Chỉ chạy luồng:</span>
+              <input type="text" id="inpChiLuong" placeholder="vd: 1-4" style="width:86px;" class="mono">
+              <div class="top-sep"></div>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;">
+                <input type="radio" name="loginMode" value="manual" checked> Thủ công
+              </label>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;">
+                <input type="radio" name="loginMode" value="auto"> Tự động (TK+MK+OTP)
+              </label>
+            </div>
+          </div>
+
+          <div class="page-body">
+            <div class="form-row">
+              <button class="btn-primary btn-sm" id="btnOpenAllChrome">Mở Chrome</button>
+              <button class="btn-sm" id="btnCheckAllChrome">Kiểm phiên tất cả</button>
+              <button class="btn-sm" id="btnArrangeGrid">Xếp lưới kín</button>
+              <button class="btn-sm" id="btnArrangeRight">Xếp 3/5 phải</button>
+              <button class="btn-sm" id="btnHideAllChrome">Ẩn tất cả</button>
+              <button class="btn-sm" id="btnShowAllChrome">Hiện tất cả</button>
+              <button class="btn-sm" id="btnCloseAllChrome">Đóng tất cả</button>
+              <button class="btn-sm" id="btnImportProfile">Dùng hồ sơ Chrome có sẵn...</button>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;margin-left:4px;">
+                <input type="checkbox" id="chkHud" checked> Hiện tiến độ trên Chrome
+              </label>
+              <div class="top-spacer"></div>
+              <button class="btn-sm" id="btnPickProfilesDir">Chọn thư mục chung</button>
+              <button class="btn-sm" id="btnOpenProfilesDir">Mở thư mục chung</button>
+            </div>
+
+            <div class="autologin-box" id="autoLoginBox">
+              <div style="font-weight:600;font-size:12.5px;">Tự động đăng nhập hàng loạt (mật khẩu và mã OTP chỉ nằm trong bộ nhớ, không lưu đĩa)</div>
+              <div class="form-row">
+                <input type="text" id="alUser" placeholder="Tài khoản VBDLIS" style="width:170px;">
+                <input type="password" id="alPass" placeholder="Mật khẩu" style="width:160px;">
+                <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="alRem" checked> Lưu 24h</label>
+                <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="alSkipOk" checked> Bỏ qua đã ĐN</label>
+                <button class="btn-primary btn-sm" id="btnAlStep1">1. Điền mật khẩu</button>
+                <div class="top-sep"></div>
+                <input type="text" id="alOtp" placeholder="Mã OTP 6 số" maxlength="8" style="width:110px;text-align:center;" class="mono">
+                <button class="btn-sm" id="btnAlStep2">2. Gửi mã OTP</button>
+              </div>
+            </div>
+
+            <div style="overflow:auto;flex:1;">
+              <table class="std-table">
+                <thead>
+                  <tr>
+                    <th style="width:58px;">Luồng</th>
+                    <th style="width:68px;">Cổng</th>
+                    <th style="width:105px;">Hồ sơ</th>
+                    <th style="width:125px;">Tài khoản</th>
+                    <th style="width:82px;">Cửa sổ</th>
+                    <th style="width:62px;">Tab</th>
+                    <th style="width:84px;">TB làm</th>
+                    <th>Trạng thái / Bước đang làm</th>
+                    <th style="width:66px;">Xong</th>
+                    <th style="width:56px;">Lỗi</th>
+                    <th style="width:225px;">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="workerTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: KIEM TRA DU LIEU -->
+      <section class="view" id="view-kiemtra">
+        <div class="page">
+          <div class="page-head">
+            <div class="top-group">
+              <span class="page-title">Kiểm tra dữ liệu đầu vào</span>
+              <div class="chips" id="issueChips"></div>
+            </div>
+            <div class="top-group">
+              <button class="btn-sm" id="btnExportIssues" disabled><svg class="ic"><use href="#ic-export"/></svg>Xuất TB lỗi</button>
+              <button class="btn-sm" id="btnNewData">Tạo file mới</button>
+              <button data-test-only class="btn-sm" id="btnMakeSample">Tạo file mẫu</button>
+            </div>
+          </div>
+          <div class="page-body">
+            <div class="kpi-row" id="issueKpis"></div>
+            <div id="issueScroll" style="overflow:auto;flex:1;">
+              <table class="std-table">
+                <thead>
+                  <tr>
+                    <th style="width:74px;">Mã</th>
+                    <th style="width:112px;">Mức độ</th>
+                    <th style="width:78px;">Số TB</th>
+                    <th style="width:120px;">Vị trí</th>
+                    <th>Nội dung chi tiết (bấm đúp để mở TB)</th>
+                  </tr>
+                </thead>
+                <tbody id="issueTbody"></tbody>
+              </table>
+            </div>
+            <div id="issuePager" hidden>
+              <button id="prevIssues" class="btn-sm">Trang trước</button>
+              <span id="issueRange"></span>
+              <button id="nextIssues" class="btn-sm">Trang sau</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: CAI DAT -->
+      <section class="view" id="view-caidat">
+        <div class="page">
+          <div class="page-head">
+            <span class="page-title">Cài đặt hệ thống</span>
+            <div class="top-group">
+              <span class="muted" style="font-size:12px;" id="lblSettingsSaved"></span>
+              <button class="btn-sm" id="btnForgetState">Quên tiến độ file hiện tại</button>
+              <button class="btn-primary btn-sm" id="btnSaveSettings">Lưu cài đặt</button>
+            </div>
+          </div>
+          <div class="page-body">
+            <div class="settings-grid">
+              <div class="field-group">
+                <h3><span id="areaSettings"></span></h3>
+                <div class="field"><label>Tài khoản đăng nhập</label><input type="text" id="cfg_tai_khoan"></div>
+                <div class="switch-options">
+                  <div class="switch-caption">
+                    <label for="switchPassword">Tự đổi tài khoản khi chuyển địa bàn</label>
+                    <span id="switchState"></span>
+                  </div>
+                  <div class="switch-input">
+                    <input type="password" id="switchPassword" autocomplete="new-password" placeholder="Mật khẩu của địa bàn này">
+                    <button class="btn-sm" type="button" id="forgetSwitch" hidden>Quên mật khẩu</button>
+                  </div>
+                  <label><input type="checkbox" id="rememberSwitch"> Ghi nhớ trên máy này bằng tài khoản Windows</label>
+                  <p>Nhập mật khẩu rồi bấm Lưu cài đặt. Chỉ phiên sai tài khoản mới cần đăng xuất. Nếu không chọn ghi nhớ, mật khẩu sẽ hết hiệu lực khi đóng ứng dụng.</p>
+                  <details>
+                    <summary>Trang đăng nhập riêng (SSO)</summary>
+                    <label for="switchSSO">Chỉ điền khi trang đăng nhập dùng tên miền khác VBDLIS.</label>
+                    <input type="url" id="switchSSO" autocomplete="off" placeholder="https://…" spellcheck="false">
+                  </details>
+                </div>
+                <div class="field"><label>Phường / Xã (mã/chữ)</label><input type="text" id="cfg_phuong_xa" class="mono"></div>
+                <div class="field"><label>Quy trình (mã/chữ)</label><input type="text" id="cfg_quy_trinh" class="mono"></div>
+                <div class="field"><label>Điều kiện cấp giấy (mã/chữ)</label>
+                  <select id="cfg_dieu_kien_cap_giay">
+                    <option value="3">3 - Chưa đủ điều kiện cấp giấy</option>
+                    <option value="1">1 - Đủ điều kiện cấp giấy</option>
+                    <option value="2">2 - Không đủ điều kiện cấp giấy</option>
+                    <option value="4">4 - Không có nhu cầu cấp giấy</option>
+                  </select>
+                </div>
+                <div class="field"><label>Chuyển tiếp CV (bước 2, 5)</label><input type="text" id="cfg_tk_chuyen_vien"></div>
+                <div class="field"><label>Chuyển tiếp Lãnh đạo</label><input type="text" id="cfg_tk_lanh_dao"></div>
+                <div class="field"><label>Nơi cấp mặc định</label><input type="text" id="cfg_noi_cap"></div>
+                <div class="field"><label>Đăng ký lần đầu</label><label><input type="checkbox" id="cfg_dang_ky_lan_dau"> Bật mặc định</label></div>
+                <div class="field"><label>Kết ISO</label><label><input type="checkbox" id="cfg_tu_ket_iso"> Tự động kết ISO</label></div>
+                <div class="field"><label>Tự Trả hồ sơ (bước 5)</label><label><input type="checkbox" id="cfg_tu_tra_ho_so"> Tự thực hiện sau Kết ISO</label></div>
+              </div>
+
+              <div class="field-group">
+                <h3>Thửa đất và hồ sơ quét</h3>
+                <div class="field" data-bl><label>Tên giấy tờ tiếp nhận</label><input type="text" id="cfg_ten_giay_to_tn"></div>
+                <div class="field"><label>Nông nghiệp - thời hạn</label><input type="text" id="cfg_thoi_han_nn"></div>
+                <div class="field"><label>Nguồn gốc đất nông nghiệp</label><input type="text" id="cfg_nguon_goc_nn" class="mono"></div>
+                <div class="field"><label>Đất ở (ONT) - thời hạn</label><input type="text" id="cfg_thoi_han_dat_o"></div>
+                <div class="field"><label>Đất ở (ONT) - nguồn gốc (mã 2)</label><input type="text" id="cfg_nguon_goc_dat_o" class="mono"></div>
+                <div class="field"><label>Loại HSQ - Đơn ĐK (DDK)</label><input type="text" id="cfg_loai_hsq_don"></div>
+                <div class="field" data-bl><label>Loại HSQ - Giấy tờ</label><input type="text" id="cfg_loai_hsq_giay_to"></div>
+                <div class="field"><label>Loại HSQ - Thông báo (TBXN)</label><input type="text" id="cfg_loai_hsq_thong_bao"></div>
+                <div class="field"><label>Nghỉ giữa thao tác (ms)</label><input type="number" id="cfg_tre_thao_tac_ms" min="0" max="10000" step="250" class="mono"></div>
+              </div>
+
+              <div class="field-group">
+                <h3>Chrome và hiệu năng</h3>
+                <div class="field"><label>Địa chỉ VBDLIS</label><input type="text" id="cfg_base_url" class="mono"></div>
+                <div class="field"><label>Thư mục Chrome chung</label><span class="mono muted" id="cfgProfilesDir" style="font-size:11.5px;word-break:break-all;" title="Đổi ở mục Luồng Chrome"></span></div>
+                <div class="field"><label>Chrome (trống = tự tìm)</label>
+                  <div class="field-inline">
+                    <input type="text" id="cfg_chrome_path">
+                    <button class="btn-sm" id="btnCfgPickChrome">Chọn...</button>
+                  </div>
+                </div>
+                <div class="field"><label>chromedriver (trống = tự tải)</label>
+                  <div class="field-inline">
+                    <input type="text" id="cfg_chromedriver_path">
+                    <button class="btn-sm" id="btnCfgPickDriver">Chọn...</button>
+                  </div>
+                </div>
+                <div class="field"><label>Cửa sổ Chrome gọn (--app)</label><label><input type="checkbox" id="cfg_chrome_app_mode"> Bỏ thanh tab & địa chỉ (xếp được 16–24 cửa sổ thật)</label></div>
+                <div class="field"><label>Tỷ lệ thu phóng Chrome</label>
+                  <select id="cfg_chrome_scale" class="mono">
+                    <option value="1">100% (mặc định)</option>
+                    <option value="0.75">75% (gọn, vừa 12–16 cửa sổ)</option>
+                    <option value="0.6">60% (siêu gọn, vừa 16–20 cửa sổ)</option>
+                    <option value="0.5">50% (tối đa, vừa 20–24 cửa sổ)</option>
+                  </select>
+                </div>
+                <div class="field"><label>Chế độ nhẹ</label><label><input type="checkbox" id="cfg_che_do_nhe"> Chặn ảnh/font, không chờ tải hết</label></div>
+                <div class="field"><label>Không tải (mẫu URL)</label><input type="text" id="cfg_nhe_chan" class="mono"></div>
+                <div class="field"><label>Ẩn khối (CSS selector)</label><input type="text" id="cfg_nhe_an" class="mono"></div>
+              </div>
+
+              <div class="field-group">
+                <h3>Giai đoạn và chế độ chạy</h3>
+                <div class="field"><label>Giai đoạn</label><div class="stages">
+                  <label><input type="checkbox" id="cfg_stage_a"> Tiếp nhận</label>
+                  <label><input type="checkbox" id="cfg_stage_b"> Nhập đơn</label>
+                  <label title="Tự bật khi đã chọn Thư mục PDF, tự tắt khi bỏ thư mục"><input type="checkbox" id="cfg_stage_c" disabled> Hoàn tất (tự bật khi đã chọn Thư mục PDF)</label>
+                </div></div>
+                <div class="field" data-test-only><label>Nguồn chạy</label>
+                  <div style="display:flex;gap:14px;">
+                    <label><input type="radio" name="cfgMode" value="demo"> Mô phỏng (không vào VBDLIS)</label>
+                    <label><input type="radio" name="cfgMode" value="real"> Thật (VBDLIS)</label>
+                  </div>
+                </div>
+                <div class="field" data-test-only><label>Chạy thử (an toàn)</label><label><input type="checkbox" id="cfg_dry_run"> Dừng trước mọi nút Lưu / Thực thi</label></div>
+                <div class="field"><label>Ẩn Chrome khi chạy</label><label><input type="checkbox" id="cfg_hide_chrome"> Đưa cửa sổ Chrome ra ngoài màn hình</label></div>
+                <div class="field" data-test-only><label>Tỉ lệ lỗi giả (%)</label><input type="number" id="cfg_demo_loi_pct" min="0" max="100" class="mono"></div>
+                <div class="field" data-test-only><label>Hệ số thời gian mô phỏng</label><input type="number" id="cfg_demo_toc_do" min="0.1" max="5" step="0.1" class="mono"></div>
+                <div class="field"><label>Thư mục dữ liệu app</label><span class="mono muted" id="cfgDataDir" style="font-size:11.5px;word-break:break-all;"></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- BOTTOM DRAWER -->
+  <footer class="drawer" id="drawer">
+    <div class="drawer-bar">
+      <div class="drawer-tabs">
+        <button id="btnDrawerToggle" title="Mở rộng / thu gọn ngăn nhật ký">
+          <svg class="ic" id="icDrawerArrow"><use href="#ic-chev-u"/></svg>
+        </button>
+        <button class="active" data-logtab="err" id="tabLogErr">Thông báo lỗi (0)</button>
+        <button data-logtab="all" id="tabLogAll">Nhật ký hoạt động (0)</button>
+      </div>
+      <div class="top-sep" style="height:16px;"></div>
+      <button class="num btn-ghost" id="statSummary" title="Xem tổng quan toàn bộ TB"></button>
+      <div class="top-spacer"></div>
+      <div class="top-group" style="font-size:12px;">
+        <span class="mono muted" id="lblProg">0 / 0</span>
+        <div class="progress-inline"><i id="progFill"></i></div>
+      </div>
+    </div>
+    <div class="drawer-panel" id="drawerPanel"></div>
+  </footer>
+</div>
+
+<div class="ctx-menu" id="ctxMenu"></div>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal" id="modalBox">
+    <div class="modal-head">
+      <span id="modalTitle">Xác nhận</span>
+      <button class="btn-sm btn-ghost" id="modalClose"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot">
+      <button id="modalCancel">Hủy</button>
+      <button class="btn-primary" id="modalOk">Xác nhận</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script src="/overview.js"></script>
+<script src="/workspace.js"></script>
+</body>
+</html>

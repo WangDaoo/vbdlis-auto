@@ -178,11 +178,13 @@ Trên dòng **Người nộp**, cột Giấy tờ ghi `Đơn đăng ký+GT`. C�
 
 **"Thửa đất đã tồn tại" không còn là lý do bỏ thửa** (từ np_lib 43, 01/12/2026). Thửa đã có trong CSDL bản đồ địa chính thì app tự vào «Tra cứu thửa đất» và chọn đúng thửa đó (mục 8.3). **Không** thêm `--bo-thua` cho các thửa này khi lập Excel mới. Khi app báo **không chọn được** thửa có sẵn thì app bỏ thửa đó và chạy tiếp; xử lý theo mục 8.4.
 
+**Mã app trong repo này (`bac-lung/app_python/`, np_lib v44, 03/12/2026) không có bước «Tra cứu thửa đất»** (bản JS v43 trong lịch sử repo cũng không có). Gặp «Thửa đất đã tồn tại» ở Nhập đơn thì app dừng TB đó (W-TONTAI-MOITHUA, TB `✗ Lỗi`) và **không lưu đơn thiếu thửa** (theo tiện ích 1.22.3); ở Tiếp nhận (thửa đầu) chỉ ghi chú W-THUA-TONTAI rồi làm tiếp. ⟨CẦN XÁC NHẬN: với v44, thửa biết trước là đã có trong CSDL thì lập Excel có `--bo-thua` hay để app dừng TB⟩
+
 ---
 
 ## 7. Kiểm trước khi đưa vào app
 
-1. Với `--app`, `bao-cao` phải có **⛔ 0**. Cảnh báo `⚠P09` (file `DDK`/`TBT` chưa phải bản ký số) và `⚠P10` (không có file GT) xuất hiện **1 lần mỗi hồ sơ là bình thường**; các lần chạy 16.11 trước cũng vậy.
+1. Với `--app`, `bao-cao` phải có **⛔ 0**. Cảnh báo `⚠P09` (file `DDK` chưa phải bản ký số) xuất hiện **1 lần mỗi hồ sơ là bình thường**. Từ np_lib v44 app không kiểm file Giấy tờ (không còn `⚠P10`) và file `TBT` chưa ký không tạo P09; các lần chạy 16.11 ở mục 9 dùng app cũ nên có thêm `⚠P10`.
 2. **Họ tên** lấy theo Excel/TB. Soát với thẻ CCCD trong đơn trước khi chạy: lần trước có 1/53 hồ sơ sai họ.
 3. **Ngày sinh để trống** (nguồn không có). Năm sinh và giới tính suy từ CCCD 12 số: số thứ 4 cho thế kỷ và giới tính, số 5–6 cho năm.
 4. **Chỉ có 1 chủ** (`Chủ 1`) mỗi hồ sơ, vì Excel nguồn mỗi dòng 1 người. Đơn có vợ chồng hoặc người sử dụng chung thì thêm dòng `Chủ 2` vào **bản sao** Excel trước khi chạy B.
@@ -202,25 +204,25 @@ Trên dòng **Người nộp**, cột Giấy tờ ghi `Đơn đăng ký+GT`. C�
 | Quy trình | `XA_KH2959` |
 | Số biên nhận | 15 chữ số, VBDLIS cấp lúc Lưu hồ sơ, ví dụ `7498120260xxxxx` |
 | Tài khoản lãnh đạo (Chuyển tiếp → «3. Lãnh đạo UBND xã») | `<tk-lanh-dao>` (tài khoản lãnh đạo xã, điền ở tab Cài đặt). Gõ sai 1 chữ → lỗi W-CHONNGUOI |
-| Tài khoản chuyên viên chạy A+B | lần thử dùng `<tk-chuyen-vien>` cho cả A và B (Chrome cổng 9223, luồng L2). Phân vai thật Thảo/Bình: skill `ho-so-dat-dai-bac-lung` mục 3 |
+| Tài khoản chuyên viên chạy A+B | lần thử dùng `<tk-chuyen-vien>` cho cả A và B (Chrome cổng 9223, luồng L2). Phân vai thật Thảo/Bình: skill `ho-so-dat-dai-bac-lung` mục 3. **v44:** như Việt Yên, 1 tài khoản đăng nhập chạy cả A, B, C; tab Cài đặt có 3 ô «Tài khoản đang dùng», «Chuyên viên nhận (bước 2 và 5. Trả kết quả)», «Lãnh đạo nhận (3. Lãnh đạo UBND xã)» |
 
 ### 8.2 Trình tự
 
 1. Nạp `du-lieu-…-Phan-<k>.xlsx` và thư mục `<ten> - Phan <k>` vào app; kiểm ⛔ 0.
 2. Người dùng tự đăng nhập Chrome của luồng (không nhập mật khẩu hộ).
 3. Chạy **A + B** liền nhau (chế độ chạy thật). Mỗi hồ sơ:
-   - A: Mở Tiếp nhận → Phường/Xã, Quy trình → Người nộp → Đính kèm giấy tờ → **⚠ Lưu hồ sơ** (VBDLIS cấp SBN, app ghi vào Excel, bản cũ của file ở `%LOCALAPPDATA%\VbdlisAuto\sao-luu\`) → Mở Xử lý hồ sơ → Chuyển tiếp → Chuyên viên → **⚠ Thực thi**.
-   - B: Tìm hồ sơ theo SBN → Nhập đơn (thông tin đơn, chủ, từng thửa) → Đối chiếu → **⚠ Lưu đơn – Hoàn tất** → Chuyển tiếp → Lãnh đạo (app tự tích «Đã xử lý» cho 2 tác vụ Nhập đăng ký và Giấy tờ đính kèm) → **⚠ Thực thi**.
+   - A: Mở Tiếp nhận → Phường/Xã, Quy trình → Thêm thửa đầu → Người nộp → **⚠ Lưu hồ sơ** (VBDLIS cấp SBN, app ghi vào Excel, bản cũ của file ở `%LOCALAPPDATA%\VbdlisAuto\sao-luu\`) → Mở Xử lý hồ sơ → Chuyển tiếp → Chuyên viên → **⚠ Thực thi**. Từ v44 không còn bước Đính kèm giấy tờ.
+   - B: Tìm hồ sơ theo SBN → Nhập đơn (kiểm Mã đơn, **⚠ Lấy Số thứ tự hồ sơ**, thông tin đơn, chủ, từng thửa) → Đối chiếu → **⚠ Lưu đơn – Hoàn tất** → Chuyển tiếp → Lãnh đạo (app tự tích «Đã xử lý» cho 2 tác vụ Nhập đăng ký và Giấy tờ đính kèm) → **⚠ Thực thi**.
    - Xong thì trạng thái **◐ Đã chuyển LĐ**. Hồ sơ rời khỏi «Xử lý công việc» của chuyên viên.
-4. **Chờ lãnh đạo ký và chuyển về**, rồi mới chạy **C** (5 tác vụ). C tìm hồ sơ theo SBN trong Excel.
+4. **Chờ lãnh đạo ký và chuyển về**, rồi mới chạy **C**: **⚠ Cập nhật dữ liệu pháp lý** → **⚠ Lưu kho hồ sơ quét** (Đơn đăng ký + từng Thông báo thửa) → **⚠ Kết ISO** → Chuyển tiếp «5. Trả kết quả» (app tích bù các ô «Đã xử lý» còn thiếu) → **⚠ Thực thi** → mở lại hồ sơ → **⚠ Trả hồ sơ**. C tìm hồ sơ theo SBN trong Excel và cần thư mục Thông báo (file Đơn đăng ký `DDK` + Thông báo từng thửa `TBT`).
 5. Sau đợt: thêm file `du-lieu-…` vừa chạy vào danh sách `--da-lam` (mục 1).
 
 File đang mở trong Excel lúc VBDLIS cấp số → app chỉ báo ⚠ «chưa ghi được Số biên nhận vào Excel». Đóng file rồi dùng **«Dò số biên nhận»** trong app để ghi lại. Chế độ demo cấp số giả và **không** ghi vào file.
 
 ### 8.3 App tự xử lý (không cần làm tay)
 
-- **«Đã ký số»** ở Đính kèm: PDF đã ký số thì trang tự hiện dấu ✓ thay cho ô tick; app chờ tới 15 s và chấp nhận.
-- **Thửa đã tồn tại trong CSDL**: app vào «Tra cứu thửa đất», tìm theo tờ/thửa và chọn thửa đó, chỉ khi khớp cả tờ, thửa, diện tích và MĐSD. Ví dụ TB 9628, thửa 15/456.
+- **Lưu kho hồ sơ quét** (giai đoạn C, từ v44): app thêm 1 dòng Đơn đăng ký + 1 dòng `TBT <tờ>_<thửa>` cho mỗi thửa rồi tải file tương ứng lên (ưu tiên bản ký số); dòng đã có tập tin thì bỏ qua. Bước «Đính kèm giấy tờ» cũ (có kiểm «Đã ký số») không dùng nữa.
+- **Thửa đã tồn tại trong CSDL**: app vào «Tra cứu thửa đất», tìm theo tờ/thửa và chọn thửa đó, chỉ khi khớp cả tờ, thửa, diện tích và MĐSD. Ví dụ TB 9628, thửa 15/456. (Mô tả theo lần chạy thật 01/12/2026; mã app trong repo này, kể cả v44, **không có bước này** – xem mục 6.)
 - **B hỏng sau khi «⚠ Lưu đơn – Hoàn tất» đã có xác nhận**: lần chạy sau app chỉ làm Tìm hồ sơ → Chuyển tiếp → Lãnh đạo → ⚠ Thực thi, **không Lưu đơn lần 2**.
 - Xong một giai đoạn thì lỗi của lần hỏng trước được xoá khỏi trạng thái.
 
@@ -230,8 +232,8 @@ File đang mở trong Excel lúc VBDLIS cấp số → app chỉ báo ⚠ «chư
 |---|---|---|
 | **⚠ Cần kiểm tra tay** – M-LUUHOSO, M-THUCTHI (kèm K-TIMEOUT, W-HOPLA…) | App đã bấm nút ⚠ (Lưu, Thực thi) nhưng chưa thấy trang xác nhận. TB bị khóa | **Không chạy lại.** Mở VBDLIS xem bước đó đã ăn chưa. Đã ăn → chuột phải TB, chọn «Đã kiểm — đánh dấu xong bước này». Chắc chắn chưa ăn → «Cho chạy lại từ đầu giai đoạn» |
 | W-KHONGTHAYHS ở «Tìm hồ sơ» | Không thấy SBN trong «Xử lý công việc» của tài khoản đang chạy | Hồ sơ chưa tới lượt hoặc đã chuyển đi (ví dụ đã sang lãnh đạo). Tra trên VBDLIS xem ai đang giữ; đừng chạy lại A |
-| W-CHONNGUOI | Cửa sổ Chọn người không có đúng 1 dòng tài khoản cần chọn | Kiểm ô «Lãnh đạo (3. Lãnh đạo UBND xã)» trong cài đặt app = `<tk-lanh-dao>`, rồi chạy lại B (app không Lưu đơn lần 2, mục 8.3) |
-| ⚠ W-TONTAI-MOITHUA «không chọn được thửa có sẵn – <lý do>» | Thửa đã có trong CSDL nhưng không khớp chắc (lệch diện tích/MĐSD, nhiều kết quả). App **bỏ thửa đó và chạy tiếp** hồ sơ, nên đơn trên VBDLIS **thiếu thửa này** | Thêm thửa đó tay vào đơn trên VBDLIS (đối chiếu với TB) trước khi lãnh đạo ký. Hồ sơ chưa qua A thì có thể lập lại với `--bo-thua <tờ>_<thửa>:"<lý do>"` vào `--out` mới |
+| W-CHONNGUOI | Cửa sổ Chọn người không có đúng 1 dòng tài khoản cần chọn | Kiểm ô «Lãnh đạo nhận (3. Lãnh đạo UBND xã)» ở tab Cài đặt của app = `<tk-lanh-dao>`, rồi chạy lại B (app không Lưu đơn lần 2, mục 8.3) |
+| ⚠ W-TONTAI-MOITHUA «không chọn được thửa có sẵn – <lý do>» | Thửa đã có trong CSDL nhưng không khớp chắc (lệch diện tích/MĐSD, nhiều kết quả). App **bỏ thửa đó và chạy tiếp** hồ sơ, nên đơn trên VBDLIS **thiếu thửa này**. **App v44:** gặp «Thửa đất đã tồn tại» thì dừng cả TB (`✗ Lỗi`), không lưu đơn thiếu thửa | Thêm thửa đó tay vào đơn trên VBDLIS (đối chiếu với TB) trước khi lãnh đạo ký. Hồ sơ chưa qua A thì có thể lập lại với `--bo-thua <tờ>_<thửa>:"<lý do>"` vào `--out` mới |
 
 ---
 

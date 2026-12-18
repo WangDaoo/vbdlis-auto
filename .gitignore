@@ -5,9 +5,12 @@ __pycache__/
 venv/
 
 # PyInstaller (exe đưa lên GitHub Release, không commit)
-app_python/build/
-app_python/dist/
+*/app_python/build/
+*/app_python/dist/
+/build/
+/dist/
 *.spec
+!/desktop/portable.spec
 
 # Dữ liệu chạy thật – không bao giờ đẩy lên
 *.xlsx
@@ -20,5 +23,6 @@ settings.json
 appsettings.json
 
 # Ngoại lệ: file mẫu DỮ LIỆU GIẢ (tạo bằng mau-excel/tao_mau.py) – được đẩy lên
-!mau-excel/*.xlsx
-!mau-excel/bac-lung_thu-muc-scan-MAU/**/*.pdf
+!viet-yen/mau-excel/*.xlsx
+!bac-lung/mau-excel/*.xlsx
+!bac-lung/mau-excel/bac-lung_thu-muc-scan-MAU/**/*.pdf

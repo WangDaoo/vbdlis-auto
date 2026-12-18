@@ -1,0 +1,1698 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Trang giả lập VBDLIS – Xã Bắc Lũng</title>
+<link rel="stylesheet" href="lib/slidercaptcha.css">
+<link rel="stylesheet" href="practice.css">
+<link rel="stylesheet" href="lib/select2.min.css">
+<!--
+  (01/12 – Bắc Lũng) TRANG GIẢ LẬP quy trình XÃ BẮC LŨNG để thử tiện ích “VBDLIS Điền Nhanh”. Mọi dữ liệu trên trang là BỊA.
+  Cùng kiểu DOM với test/mock-vbdlis.html (Việt Yên): cửa sổ .modal + .modal-title, select2, hộp hỏi kiểu jconfirm, toast kiểu toastr,
+  lớp “Đang xử lý...”, móc tải file của tiện ích (vbdlisArmFile), chrome giả, bộ nạp script.
+  window.BLM  – nền chung cho trang + mock-bl-don.js (bước 2) + mock-bl-buoc4.js (bước 4) – xem khối script “BLM” cuối trang.
+  window.mockBL – nút thử: reset(), acct(a), add({ step, … }), traVe(sbn), state(), fakeFile(tên).
+  Bản PR #2 chạy ngoại tuyến, chỉ nạp trang thử và các mô-đun giả lập.
+-->
+<style>
+  body{font:12px Arial,sans-serif;background:#f3f4f6;margin:0;padding:0 12px 12px 86px;color:#222}
+  fieldset{background:#fff;border:1px solid #ddd;margin:0 0 10px;padding:8px 12px}
+  legend{font-weight:bold;font-size:13px;padding:0 6px}
+  .row{display:flex;gap:12px;margin-bottom:6px;align-items:center;flex-wrap:wrap}
+  .col{flex:1;display:flex;align-items:center;gap:6px;min-width:220px}
+  .col > label{width:110px;flex:none;font-style:italic;color:#444;text-align:right}
+  .ctl{flex:1;display:flex;gap:4px;align-items:center;min-width:0}
+  input[type=text],select,textarea{width:100%;padding:4px;border:1px solid #ccc;border-radius:3px;box-sizing:border-box}
+  input[readonly]{background:#eee}
+  .req{color:red}
+  table{border-collapse:collapse;width:100%;background:#fff}
+  th{background:#3c4b5c;color:#fff;padding:5px;font-weight:bold}
+  td{border:1px solid #ddd;padding:5px;text-align:center}
+  button,a.btn{cursor:pointer}
+  a.btn,button.btn{display:inline-block;padding:3px 8px;border:1px solid #bbb;border-radius:3px;background:#f8f8f8;color:#222;text-decoration:none;font-size:12px}
+  .btn-xs{padding:1px 6px !important;font-size:11px !important}
+  .btn-success{background:#26b99a !important;border-color:#26b99a !important;color:#fff !important}
+  .btn-danger{background:#d9534f !important;border-color:#d9534f !important;color:#fff !important}
+  .btn-info{background:#3498db !important;border-color:#3498db !important;color:#fff !important}
+  .btn-primary{background:#2a3f54 !important;border-color:#2a3f54 !important;color:#fff !important}
+  .btn-warning,.btn-orange{background:#f0ad4e !important;border-color:#f0ad4e !important;color:#fff !important;font-weight:bold}
+  .modal{display:none;position:fixed;inset:0;z-index:1050;overflow:auto}
+  .modal.show{display:block}
+  .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:1040;display:none}
+  .modal-backdrop.show{display:block}
+  .modal-dialog{background:#fafafa;margin:40px auto;width:1100px;max-width:94vw;border-radius:4px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+  .modal-dialog.modal-sm{width:520px}
+  .modal-header{padding:10px 14px;background:#fff;border-bottom:1px solid #ddd;border-radius:4px 4px 0 0}
+  .modal-header .close{float:right;border:0;background:none;font-size:18px;color:#999;cursor:pointer;line-height:1}
+  .modal-title{margin:0;font-size:14px}
+  .modal-body{padding:10px 14px}
+  .modal-footer{padding:8px 14px;text-align:right;border-top:1px solid #ddd}
+  .form-group{margin-bottom:6px}
+  .control-label{font-weight:bold;margin-right:6px}
+  .checkbox{display:flex;gap:4px;align-items:center}
+  .dropdown{position:relative;display:inline-block}
+  .dropdown-menu{display:none;position:absolute;z-index:1100;background:#fff;border:1px solid #ccc;list-style:none;margin:0;padding:4px 0;min-width:140px}
+  .open > .dropdown-menu{display:block}
+  .dropdown-menu a{display:block;padding:3px 12px;cursor:pointer;color:#222;text-decoration:none}
+  .dropdown-menu a:hover{background:#eef5ff}
+  .jstree{border:1px solid #ddd;min-height:40px;margin-top:6px;background:#fff;padding:4px;text-align:left}
+  .jstree ul{list-style:none;margin:0;padding-left:16px}
+  .jstree-anchor{color:#222;text-decoration:none;cursor:pointer}
+  .jstree-clicked{background:#2f8fdd;color:#fff}
+  /* danh sách select2 mở ra nằm trên mọi cửa sổ (cửa sổ chồng nhau có z-index cao) – dưới hộp hỏi / lớp Đang xử lý */
+  body > .select2-container--open{z-index:99990}
+  #log{background:#111;color:#9f9;font:11px Consolas,monospace;height:170px;overflow:auto;padding:6px;white-space:pre-wrap;margin-top:8px}
+  /* thanh trên cùng: tài khoản đang đăng nhập (tiện ích đọc ở đây) */
+  #blTop{display:flex;justify-content:space-between;align-items:center;background:#2a3f54;color:#fff;margin:0 -12px 8px -86px;padding:7px 14px 7px 98px}
+  #blTop .blLogo{font-weight:bold;letter-spacing:.3px}
+  #blTop .user-info{font-weight:bold}
+  .mockAvatar{display:inline-block;width:20px;height:20px;border-radius:50%;background:#2ecc71;color:#fff;text-align:center;line-height:20px;margin-right:4px}
+  /* thanh nút THỬ (không phải của VBDLIS) */
+  #blTest{background:#fff8db;border:1px dashed #e0b400;padding:6px 8px;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  #blTest select{width:auto}
+  #blBay{color:#b91c1c}
+  /* thanh trái (ảnh 17): “Tiếp nhận hồ sơ ▾” (menu con) + “Xử lý công việc” */
+  #mockSidebar{position:fixed;left:0;top:44px;width:74px;background:#2a3f54;padding:6px 0;z-index:5;border-radius:0 6px 6px 0}
+  #mockSidebar a{display:block;color:#fff;font-size:11px;text-align:center;padding:6px 4px;text-decoration:none}
+  #mockTNSub{background:#1f2f40}#mockTNSub a{font-size:10px}
+  /* màn hình: 'tiepnhan' / 'hoso' dùng chung form; 'dsthuly' = Danh sách hồ sơ thụ lý */
+  body[data-mock-view="dsthuly"] #blFormTN{display:none}
+  #blNutLuu{text-align:right}
+  body:not([data-mock-view="tiepnhan"]) #blNutLuu{display:none}
+  #tblGiayTo td{vertical-align:middle}
+  #tblGiayTo input.blSo{width:44px;text-align:center}
+  #tblGiayTo .blTenFile{display:block;color:#337ab7;font-size:11px;margin-bottom:2px;word-break:break-all}
+  .input-group{display:flex;gap:4px;align-items:center}
+  /* hồ sơ đã lưu: thanh nút dưới (ảnh 1) */
+  #mockThanhHoSo{display:none;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid #ddd;padding:8px 12px;margin:0 0 10px}
+  body[data-mock-view="hoso"] #mockThanhHoSo{display:flex}
+  #mockThanhHoSo a[id^="lnkVe"]{color:#337ab7;text-decoration:none;margin-right:16px}
+  #mockThanhHoSo a[id^="lnkVe"]::before{content:'⮌ '}
+  #mockThanhHoSo .btn{border:0;padding:6px 10px}
+  /* Chọn người xử lý tác vụ tiếp theo (ảnh 3, 6) – biểu tượng vẽ bằng CSS để không lẫn vào chữ */
+  #mChonNguoi .fa-user::before{content:'👤 '}
+  #mChonNguoi .fa-refresh::before{content:'⟳ '}
+  #mChonNguoi th{position:sticky;top:0}
+  #mChonNguoi th:first-child{width:46px}
+  #mChonNguoi td{text-align:left}
+  #mChonNguoi td:first-child{text-align:center}
+  #mChonNguoi tbody tr{cursor:pointer}
+  #mQuyTrinh td:nth-child(2){text-align:left}
+  /* danh sách hồ sơ thụ lý (ảnh 7, 8): chỉ hiện ở màn 'dsthuly' */
+  #mockDsThuLy{display:none;background:#fff;border:1px solid #ddd;margin:0 0 10px}
+  body[data-mock-view="dsthuly"] #mockDsThuLy{display:block}
+  #mockDsThuLy header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ddd;font-size:15px;color:#444}
+  #mockDsThuLy .mockDsTieuDe::before{content:'☰ ';color:#2a3f54}
+  #mockDsThuLy .mockDsKhung{display:flex;align-items:stretch}
+  #mockDsThuLy .mockDsChinh{flex:1;min-width:0;padding:8px}
+  #mockDsThuLy .mockDsPhai{width:290px;flex:none;border-left:1px solid #ddd;background:#f7f7f7;padding:8px}
+  #mockDsThuLy .mockDsPhaiTieuDe{font-weight:bold;color:#2a3f54;margin-bottom:6px}
+  #mockDsThuLy .mockDsPhaiTieuDe::before{content:'ⓘ '}
+  #mockDsThuLy .mockDsBar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  #mockDsThuLy .mockDsBar input{width:260px}
+  #mockDsThuLy .btn-group{display:inline-flex}
+  #mockDsThuLy .mockDsXuLy > a:first-child::before{content:'⚙ ';color:#26b99a}
+  #mockDsThuLy .mockCaret::after{content:' ▾'}
+  #mockDsThuLy .mockDsTabs{margin-bottom:6px}
+  #mockDsThuLy .mockDsTabs a{margin-right:12px;color:#337ab7;text-decoration:none;cursor:pointer;padding-bottom:2px}
+  #mockDsThuLy .mockDsTabs a[data-chon]{border-bottom:2px solid #337ab7}
+  #mockDsThuLy td{text-align:left;vertical-align:top;line-height:1.7}
+  #mockDsRows tr{cursor:pointer}
+  #mockDsRows tr.selected{background:#1b7fbd;color:#fff}
+  #mockDsRows tr.selected a{color:#fff}
+  #mockDsRows .lnkHoSo{font-weight:bold;color:#337ab7;text-decoration:none}
+  #mockDsRows .mockDsPlay{color:#26b99a;text-align:center;vertical-align:middle}
+  #mockDsRows .mockHen{color:#f0ad4e;font-weight:bold}
+  #mockDsThuLy .ttRow{display:flex;gap:8px;margin:6px 0}
+  #mockDsThuLy .ttLabel{width:105px;flex:none;color:#555}
+  #mockDsThuLy .ttValue{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+  /* lớp “Đang xử lý...” giữa trang (tiện ích nhận theo chữ trong khung cố định) */
+  #blBusy{display:none;position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.35);align-items:center;justify-content:center}
+  #blBusy.on{display:flex}
+  #blBusy .blBusyChu{color:#fff;font-size:22px;font-weight:bold;text-align:center}
+  /* màn hẹp: khung phải “Thông tin hồ sơ” xuống dưới bảng danh sách */
+  @media (max-width:900px){
+    #mockDsThuLy .mockDsKhung{flex-direction:column}
+    #mockDsThuLy .mockDsPhai{width:auto;border-left:0;border-top:1px solid #ddd}
+    #mockDsThuLy .mockDsBar input{width:160px}
+  }
+</style>
+</head>
+<body data-mock-view="tiepnhan">
+<header class="main-header" id="blTop"><span class="blLogo">VBDLIS – Hệ thống thông tin đất đai (giả lập)</span><span class="user-info"><span class="mockAvatar">B</span> <span id="blTaiKhoan"></span></span></header>
+<!-- ============ THANH NÚT THỬ (không có trên VBDLIS thật; chữ nút cố ý KHÁC chữ nút của VBDLIS) ============ -->
+<div id="blTest">
+  <b>Giả lập Xã Bắc Lũng</b>
+  <span>· Đăng nhập tài khoản giả: <select id="blChonTK"><option>bl.chuyenvien</option><option>bl.lanhdao</option><option>bl.motcua</option><option>bl.tinh01</option></select></span>
+  <button type="button" id="blThuBuoc2">Thử: thêm hồ sơ có sẵn ở bước 2</button>
+  <button type="button" id="blThuBuoc4">Thử: thêm hồ sơ có sẵn ở bước 4</button>
+  <button type="button" id="blThuTraVe">Thử: lãnh đạo trả về hồ sơ bước 3</button>
+  <button type="button" id="blThuReset">Thử: xóa trạng thái giả lập</button>
+  <button type="button" id="blThuXacThuc">Thử CAPTCHA</button>
+  <b id="blBay">Bẫy: 0</b>
+</div>
+<!-- ============ THANH TRÁI giống trang thật: “Tiếp nhận hồ sơ ▾” chỉ mở/đóng menu con (mục con là đường link), “Xử lý công việc” → Danh sách hồ sơ thụ lý ============ -->
+<nav id="mockSidebar"><div class="mockTree"><a href="javascript:;" id="mockNavTN">Tiếp nhận hồ sơ ▾</a><div id="mockTNSub" style="display:none"><a href="?view=tiepnhan" id="mockNavTNCon">Tiếp nhận hồ sơ</a><a href="javascript:;" data-phu="Tra cứu hồ sơ">Tra cứu hồ sơ</a></div></div><a href="javascript:;" id="mockNavXLCV"><i class="fa fa-cog"></i> Xử lý công việc</a><a href="javascript:;" data-phu="Quản lý sổ ▾">Quản lý sổ ▾</a></nav>
+
+<!-- ============ DANH SÁCH HỒ SƠ THỤ LÝ (màn 'dsthuly'): hồ sơ của tài khoản đang đăng nhập (dòng mồi nhử đầu bảng) ============ -->
+<!-- nút “Xử lý hồ sơ” KHÔNG có id (tiện ích tìm theo chữ); bấm vào dòng (trừ link ✎ số biên nhận – BẪY) = chọn dòng + khung phải “Thông tin hồ sơ” -->
+<div id="mockDsThuLy">
+  <header class="main-header"><span class="mockDsTieuDe">Danh sách hồ sơ thụ lý</span></header>
+  <div class="mockDsKhung">
+    <div class="mockDsChinh">
+      <div class="mockDsBar">
+        <span class="btn-group"><input type="text" id="txtTimHoSo" placeholder="Số biên nhận"><a href="javascript:;" class="btn" id="blNutTim" title="Tìm kiếm">🔍</a><a href="javascript:;" class="btn" title="Lọc" data-phu="Lọc">⏷</a></span>
+        <span class="btn-group mockDsXuLy"><a href="javascript:;" class="btn btn-default" id="blDsXuLy">Xử lý hồ sơ</a><a href="javascript:;" class="btn btn-default dropdown-toggle" data-phu="nút ▾ cạnh Xử lý hồ sơ">▾</a></span>
+        <a href="javascript:;" class="btn btn-default mockCaret" data-phu="Thông tin hồ sơ">Thông tin hồ sơ</a>
+        <a href="javascript:;" class="btn btn-default" data-phu="Chờ bổ sung">Chờ bổ sung</a>
+        <a href="javascript:;" class="btn btn-default mockCaret" data-phu="In biên nhận">In biên nhận</a>
+        <span class="btn-group"><a href="javascript:;" class="btn btn-default" data-phu="Tải biên nhận">Tải biên nhận</a><a href="javascript:;" class="btn btn-default dropdown-toggle" data-phu="nút ▾ cạnh Tải biên nhận">▾</a></span>
+      </div>
+      <div class="mockDsTabs"><a data-chon="1" data-phu="tab Tất cả">Tất cả</a><a data-phu="tab Quá hạn xử lý">Quá hạn xử lý (3)</a><a data-phu="tab Quá hạn trả hồ sơ">Quá hạn trả hồ sơ (0)</a><a data-phu="tab Sắp hết hạn xử lý">Sắp hết hạn xử lý (0)</a><a data-phu="tab Đang chờ bổ sung">Đang chờ bổ sung (1)</a></div>
+      <table id="tblDsThuLy"><thead><tr><th>#</th><th>Thông tin hồ sơ</th><th>Thông tin biên nhận</th><th>Thông tin luân chuyển</th><th>Thông tin người nộp</th></tr></thead><tbody id="mockDsRows"></tbody></table>
+      <div id="mockDsInfo" style="margin-top:8px;color:#555"></div>
+    </div>
+    <div class="mockDsPhai"><div class="mockDsPhaiTieuDe">Thông tin hồ sơ</div><div id="mockTTHS"></div></div>
+  </div>
+</div>
+
+<!-- ============ TIẾP NHẬN HỒ SƠ (màn 'tiepnhan') – cùng form là màn HỒ SƠ ĐÃ LƯU (màn 'hoso', nút Lưu hồ sơ ẩn, thanh Xử lý hồ sơ…) ============ -->
+<div id="blFormTN">
+<fieldset><legend>Đơn vị hành chính</legend>
+  <div class="row">
+    <div class="col"><label>Tỉnh/Thành<span class="req">*</span></label><div class="ctl"><select disabled><option>Thành phố Bắc Ninh</option></select></div></div>
+    <div class="col"><label>Quận/Huyện</label><div class="ctl"><select disabled><option>huyện Lục Nam</option></select></div></div>
+    <div class="col"><label>Phường/Xã<span class="req">*</span></label><div class="ctl"><select id="dvPhuong" name="xaId" style="width:100%">
+      <option value="">--- Chọn Phường/Xã ---</option>
+      <option value="7498001">xã Bắc Lũng (huyện Lục Nam cũ)</option>
+      <option value="7498">Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)</option>
+      <option value="7498003">Xã Cẩm Lý (huyện Lục Nam cũ)</option>
+      <option value="7498004">Xã Lục Nam (thị trấn Đồi Ngô - huyện Lục Nam cũ)</option>
+    </select></div></div>
+  </div>
+</fieldset>
+
+<fieldset><legend>Thông tin biên nhận</legend>
+  <div class="form-group"><label class="control-label">Quy trình/Thủ tục<span class="req">*</span></label><a class="info-number help-button" title="Trợ giúp"><i class="fa fa-question-circle">?</i></a><select id="qtSelect" name="quytrinh" style="width:100%"><option value="">--Chọn quy trình---</option></select></div>
+  <table id="tblDanhSachQuyTrinh"><thead><tr><th>STT</th><th>Tên quy trình</th><th>Khởi tạo quy trình</th><th></th></tr></thead>
+  <tbody><tr><td colspan="4">Vui lòng chọn ít nhất một quy trình</td></tr></tbody></table>
+  <div class="row" style="margin-top:6px">
+    <div class="col"><label>Số biên nhận</label><div class="ctl"><input type="text" id="txtSoBienNhan"></div></div>
+    <div class="col"><label>Ngày tiếp nhận</label><div class="ctl"><input type="text" id="txtNgayTN" readonly></div></div>
+  </div>
+</fieldset>
+
+<fieldset><legend>Thông tin tài sản</legend>
+  <p><button type="button" class="btn" id="btnOpenFormAddThuaDat">Thêm thửa đất</button><button type="button" hidden id="btnThemThuaTN"><i class="fa fa-plus"></i> Thêm thửa đất</button> <button type="button" class="btn" id="btnTimThuaTN">Tìm thửa đất</button></p>
+  <table id="tbThuaDat"><thead><tr><th>STT</th><th>Số thửa</th><th>Số tờ</th><th>Diện tích</th><th>Địa chỉ</th><th></th></tr></thead>
+  <tbody><tr class="empty"><td colspan="6">Vui lòng chọn ít nhất một thửa đất</td></tr></tbody></table>
+  <div class="row" style="margin-top:6px"><div class="col"><label>Địa chỉ tài sản</label><div class="ctl"><input type="text" id="txtDiaChiTaiSan"></div></div></div>
+</fieldset>
+
+<fieldset><legend>Thông tin người nộp hồ sơ</legend>
+  <div class="row"><div class="col"><label>Người nộp hồ sơ<span class="req">*</span></label><div class="ctl"><input type="text" id="hoTenNguoiNopHoSo"><button type="button" title="Tìm người nộp" data-phu="🔍 tìm người nộp">🔍</button></div></div></div>
+  <div class="row">
+    <div class="col"><label>Số giấy tờ</label><div class="ctl"><input type="text" id="txtSoGiayToNN" name="giayChungMinh"></div></div>
+    <div class="col"><label>Số điện thoại</label><div class="ctl"><input type="text" id="txtSdtNN"></div></div>
+    <div class="col"><label>Email</label><div class="ctl"><input type="text" id="txtEmailNN"></div></div>
+  </div>
+  <div class="row"><div class="col"><label>Địa chỉ</label><div class="ctl"><input type="text" id="txtDiaChiNN" name="diachi"></div></div></div>
+</fieldset>
+
+<!-- Giấy tờ đính kèm: gõ tên → “+” (ô trống → “Vui lòng nhập tên tập tin”) → dòng mới; “Tải lên” → BLM.upload (móc của tiện ích gắn file) → “Đang tải...”
+     → Số bản chính 1, “Đã ký số” ✓ nếu tên file có “_signed”, nút “Xóa tệp” / “Xem lại” / “Xóa” -->
+<fieldset id="blGiayTo"><legend>Giấy tờ đính kèm</legend>
+  <div class="row"><div class="col"><div class="ctl input-group"><input type="text" id="txtTenTL" placeholder="Tên tài liệu muốn thêm"><button type="button" class="btn btn-success" id="btnThemGiayTo" title="Thêm"><i class="fa fa-plus"></i>+</button></div></div></div>
+  <table id="tblGiayTo"><thead><tr><th>STT</th><th>Tên giấy tờ</th><th>Số bản chính</th><th>Số bản sao</th><th>Số trang</th><th>Đã ký số</th><th>Giấy tờ gửi về một cửa</th><th>Thông tin số hóa</th><th>Tập tin đính kèm</th></tr></thead><tbody id="blGiayToRows"></tbody></table>
+</fieldset>
+
+<p id="blNutLuu"><button type="button" class="btn" id="btnLuuHoSo">💾 Lưu hồ sơ</button></p>
+</div>
+<!-- ============ HỒ SƠ ĐÃ LƯU (giống ảnh 1): thanh dưới Xử lý hồ sơ / In biên nhận / Tải biên nhận / Cập nhật hồ sơ (BẪY) ============ -->
+<div id="mockThanhHoSo">
+  <div><a id="lnkVeXuLyHoSo" href="javascript:;">Về trang xử lý hồ sơ</a><a id="lnkVeTiepNhan" href="javascript:;">Về trang tiếp nhận hồ sơ</a></div>
+  <div><a id="btnXuLyHoSo" class="btn btn-danger" href="javascript:;">Xử lý hồ sơ</a> <a class="btn btn-info" href="javascript:;" data-phu="In biên nhận">In biên nhận</a> <a class="btn btn-info" href="javascript:;" data-phu="Tải biên nhận">Tải biên nhận</a> <button type="button" id="btnCapNhatHoSo" class="btn btn-success">Cập nhật hồ sơ</button></div>
+</div>
+
+<div id="log"></div>
+
+<!-- ============ QUY TRÌNH XỬ LÝ (dòng theo bước của hồ sơ – BLM.qt) ============ -->
+<div class="modal" id="mQuyTrinh"><div class="modal-dialog" style="width:700px">
+  <div class="modal-header"><button type="button" class="close" data-bl-dong="mQuyTrinh">×</button><h4 class="modal-title">Quy trình xử lý</h4></div>
+  <div class="modal-body">
+    <div class="row"><div class="col"><div class="ctl"><input type="text" id="qtTimTacVu" placeholder="Nhập tên tác vụ cần tìm..."></div></div></div>
+    <table><thead><tr><th>STT</th><th>Công việc</th><th>Thời gian xử lý</th><th>Thao tác</th><th>Đã xử lý</th></tr></thead>
+    <tbody id="bindQuyTrinhXuLy"></tbody></table>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btnWorkflowCommand" id="blNutChuyenTiep">Chuyển tiếp</button> <button type="button" class="btn" data-bl-dong="mQuyTrinh">Đóng</button></div>
+</div></div>
+<!-- ============ CHỌN NGƯỜI XỬ LÝ TÁC VỤ TIẾP THEO (BLM.chooser – tài khoản, họ tên đều GIẢ; nút Thực thi chỉ hiện khi đã chọn dòng) ============ -->
+<div class="modal" id="mChonNguoi"><div class="modal-dialog" style="width:840px">
+  <div class="modal-header"><button type="button" class="close" id="blChonX">×</button><h4 class="modal-title"><i class="fa fa-user"></i> Chọn người xử lý tác vụ tiếp theo</h4></div>
+  <div class="modal-body">
+    <select class="form-control" style="margin-bottom:8px"></select>
+    <input type="text" class="form-control" placeholder="Nhập tên cán bộ, tên user..." style="margin-bottom:8px">
+    <div style="display:flex;gap:16px;align-items:center;margin-bottom:6px;flex-wrap:wrap"><b>Cấp:</b>
+      <label><input type="radio" name="capDonVi" value="tatca" checked> Tất cả</label>
+      <label><input type="radio" name="capDonVi" value="tinh"> Tỉnh/Tp</label>
+      <label><input type="radio" name="capDonVi" value="huyen"> Quận/huyện</label>
+      <label><input type="radio" name="capDonVi" value="xa"> Phường/xã</label>
+      <label><input type="radio" name="capDonVi" value="cungdv"> Cùng đơn vị</label>
+      <label style="margin-left:auto"><input type="checkbox" name="chuyenDonViKhac"> Chuyển đơn vị khác</label>
+    </div>
+    <div style="max-height:170px;overflow:auto;border:1px solid #ddd"><table><thead><tr><th>STT</th><th>Tên tài khoản</th><th>Họ &amp; Tên</th><th>Đơn vị</th></tr></thead><tbody></tbody></table></div>
+    <div style="display:flex;justify-content:space-between;margin-top:8px"><label><b>Ngày giờ chuyển tiếp</b><span class="req">*</span></label><a href="javascript:;" id="blTaiLaiTK"><i class="fa fa-refresh"></i> Tải lại danh sách tài khoản</a></div>
+    <input type="text" name="ngayGioChuyenTiep" readonly>
+    <label style="display:block;margin-top:8px"><b>Ghi chú:</b></label><textarea name="ghiChu" rows="4" placeholder="Thông tin ghi chú, lời nhắc..."></textarea>
+  </div>
+  <div class="modal-footer"><button type="button" id="btnExecuteCommand" class="btn btn-success" style="display:none">Thực thi</button> <button type="button" class="btn btn-default" id="blChonDong">Đóng</button></div>
+</div></div>
+<div class="modal-backdrop" id="bd"></div>
+<!-- lớp “Đang xử lý...” (BLM.busy) -->
+<div id="blBusy"><div class="blBusyChu"><div style="font-size:40px">⟳</div><span>Đang xử lý...</span></div></div>
+
+<script src="lib/jquery.min.js"></script>
+<script src="lib/select2.min.js"></script>
+<script src="lib/bootstrap-datepicker.min.js"></script>
+<script src="lib/autoNumeric.min.js"></script>
+<script>
+  // ===================== BLM – nền chung của trang giả lập Bắc Lũng (01/12) =====================
+  // Trạng thái BLM.S giữ qua tải lại trang (sessionStorage '__mockBL' của thẻ):
+  //   { acct, seq, hoSo: [ { sbn, step, nguoiNop, phuong, quyTrinh, giayTo: [{ ten, file, kySo, motCua }],
+  //       don: { stt, dieuKien, lanDau, chu: null|{ hoTen, nam, namSinh, cccd, dinhDanh, toDanPho }, thua: [ { soThua, soTo, dienTich, dienTichPL, mdsd,
+  //              thoiHan, nguonGoc, toDanPho } ], luuTTDK, hoanTat },
+  //       ticks: { TiepNhanHoSo, NhapDangKy, GiayToDinhKem, CapNhatDuLieuPhapLy, LuuKhoHoSoQuet, KetISO }, gtdk: [ { ten, file, kySo, motCua, coSan } ],
+  //       hsq: [ { ten, loai } ], iso, phapLy, nhan: [ { buoc, acct } ], (thêm) ngayTN, vaoLuc, soGiayTo, sdt, email, diaChi, diaChiTS } ],
+  //     traps: [], log: [], (thêm) view, cur, chon, dsQ, flags: { reload, dsTrong, cham, fakeFile } }
+  // bước (step): 1 Tiếp nhận · 2 Chuyên viên · 3 Lãnh đạo UBND xã · 4 Chuyên viên hoàn tất hồ sơ · 5 Trả kết quả
+  // người đang giữ hồ sơ = acct của dòng cuối hs.nhan (BLM.holder)
+  // API: S, save(), reset(giuTienIch), log(t), trap(t), aiBam(ev), toast(title, msg, type), confirm(title, [dòng], [{ text, cls, fn }]),
+  //   busy(ms) → Promise, wait(ms), openModal(id) / closeModal(id) / closeAll() / isOpen(id), upload(onFile, { input | id }), cur(), find(sbn),
+  //   holder(hs), view('tiepnhan'|'hoso'|'dsthuly'), go(tên), qt.open(hs) / qt.refresh() / qt.hs() / qt.handlers[mã] = (hs) => …,
+  //   chooser.open(hs, { buoc, rows: [{ acct, ten, donVi }], truoc?, dung? }, onDone(acct, sốBước)), C (chữ nguyên văn), TEN, BUOC, esc(s), now()
+  // Quy ước cho mock-bl-don.js / mock-bl-buoc4.js: Hoàn tất đơn → hs.don.hoanTat = true + hs.ticks.NhapDangKy = true + BLM.qt.refresh();
+  //   Kết ISO xong → hs.iso = true TRƯỚC rồi mới tích hs.ticks.KetISO (tích “Kết ISO” khi hs.iso còn false = BẪY); Thực thi bước 2 khi
+  //   đơn chưa hoanTat / bước 4 khi chưa iso = BẪY
+  (function () {
+    const SS_KEY = '__mockBL';
+    const BLM = (window.BLM = window.BLM || {});
+    const p2 = (n) => String(n).padStart(2, '0');
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    BLM.esc = esc;
+    BLM.now = () => {
+      const d = new Date();
+      return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    };
+    const gio = () => {
+      const d = new Date();
+      return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+    };
+    // hằng của trang (chữ nguyên văn như trang thật – bản thiết kế §2)
+    BLM.C = {
+      TINH: 'Thành phố Bắc Ninh',
+      HUYEN: 'huyện Lục Nam',
+      PHUONG: 'Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)',
+      PHUONG_GAN: 'xã Bắc Lũng (huyện Lục Nam cũ)', // mục gần trùng – KHÔNG chọn
+      DIA_CHI: 'Xã Bắc Lũng, Thành phố Bắc Ninh',
+      QUY_TRINH:
+        'XA_KH2959. Đăng ký đất đai, tài sản gắn liền với đất, cấp Giấy chứng nhận quyền sử dụng đất, quyền sở hữu tài sản gắn liền với đất lần đầu đối với cá nhân, cộng đồng dân cư, hộ gia đình, người gốc Việt Nam định cư ở nước ngoài (Trường hợp đăng ký đất đai - Thực hiện KH 2959)',
+      GIAY_TO: 'Đơn đăng ký+GT',
+      DK_CAP_GIAY: 'Chưa đủ điều kiện cấp giấy',
+      THOI_HAN: '50 năm kể từ ngày cấp Giấy chứng nhận',
+      NGUON_GOC: 'Nhà nước giao đất không thu tiền sử dụng đất',
+      MDSD_LUC: 'LUC (Đất chuyên trồng lúa)',
+      THON: 'Thôn Nội Đông',
+      CV: 'bl.chuyenvien',
+      LD: 'bl.lanhdao',
+      MOT_CUA: 'bl.motcua',
+      MOI: 'bl.tinh01',
+    };
+    // họ tên GIẢ của các tài khoản giả (bảng Chọn người, cột CB chuyển)
+    BLM.TEN = {
+      'bl.chuyenvien': 'Nguyễn Văn Giả',
+      'bl.chuyenvien2': 'Đỗ Văn Hai',
+      'bl.lanhdao': 'Trần Văn Lãnh',
+      'bl.motcua': 'Lê Thị Một',
+      'bl.tinh01': 'Phạm Văn Tỉnh',
+    };
+    BLM.BUOC = { 1: '1. Tiếp nhận hồ sơ', 2: '2. Chuyên viên', 3: '3. Lãnh đạo UBND xã', 4: '4. Chuyên viên hoàn tất hồ sơ', 5: '5. Trả kết quả' };
+
+    const S0 = () => ({ acct: BLM.C.CV, seq: 412, hoSo: [], traps: [], log: [], view: 'tiepnhan', cur: '', chon: '', dsQ: '', flags: {} });
+    let s = null;
+    try {
+      s = JSON.parse(sessionStorage.getItem(SS_KEY) || 'null');
+    } catch (e) {
+      s = null;
+    }
+    BLM.S = Object.assign(S0(), s && typeof s === 'object' && Array.isArray(s.hoSo) ? s : {});
+    if (!BLM.S.flags || typeof BLM.S.flags !== 'object') BLM.S.flags = {};
+
+    // ----- ghi trạng thái -----
+    let dangReset = false;
+    let hgGhi = 0;
+    BLM.save = function () {
+      clearTimeout(hgGhi);
+      hgGhi = 0;
+      if (dangReset) return;
+      const S = BLM.S;
+      if (S.log.length > 3000) S.log = S.log.slice(-2000);
+      try {
+        sessionStorage.setItem(SS_KEY, JSON.stringify(S));
+      } catch (e) {
+        console.warn('[mock BL] không ghi được sessionStorage', e);
+      }
+    };
+    const henGhi = () => {
+      if (!hgGhi) hgGhi = setTimeout(BLM.save, 300);
+    };
+    // xóa mọi thứ giữ qua tải lại trang (trạng thái giả lập, chrome.storage giả, dấu của tiện ích trong thẻ) rồi tải lại → trang sạch.
+    // giuTienIch = true: giữ chrome.storage giả (dữ liệu TB, tiến độ của tiện ích)
+    BLM.reset = function (giuTienIch) {
+      dangReset = true;
+      window.__mockDangReset = !giuTienIch;
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k === SS_KEY || (k === '__mockMem' && !giuTienIch) || /^vbdlis-/.test(k)) sessionStorage.removeItem(k);
+        }
+      } catch (e) {}
+      location.reload();
+    };
+
+    // ----- nhật ký trên trang + bẫy -----
+    BLM.log = function (t) {
+      const line = '[' + gio() + '] ' + t;
+      BLM.S.log.push(line);
+      const l = document.getElementById('log');
+      if (l) {
+        l.textContent += line + '\n';
+        l.scrollTop = 1e9;
+      }
+      henGhi();
+    };
+    BLM.veBay = function () {
+      const b = document.getElementById('blBay');
+      if (b) b.textContent = 'Bẫy: ' + BLM.S.traps.length;
+    };
+    BLM.trap = function (t) {
+      BLM.S.traps.push(String(t));
+      BLM.log('!!! ' + t + ' !!!');
+      BLM.veBay();
+      BLM.save();
+    };
+    BLM.aiBam = (ev) => (ev && ev.isTrusted ? 'người dùng' : 'tiện ích');
+    BLM.wait = (ms) => new Promise((ok) => setTimeout(ok, Math.max(0, +ms || 0)));
+
+    // ----- thông báo kiểu toastr của VBDLIS (“Thành công” + “Lưu hồ sơ thành công”) -----
+    BLM.toast = function (title, msg, type) {
+      let c = document.getElementById('toast-container');
+      if (!c) {
+        c = document.createElement('div');
+        c.id = 'toast-container';
+        c.className = 'toast-top-right';
+        c.style.cssText = 'position:fixed;top:12px;left:12px;z-index:999999';
+        document.body.appendChild(c);
+      }
+      const t = document.createElement('div');
+      t.className = 'toast toast-' + (type || 'success');
+      t.style.cssText =
+        'background:' + ({ info: '#2f96b4', error: '#bd362f', warning: '#f89406' }[type] || '#51a351') + ';color:#fff;padding:10px 14px;margin-bottom:6px;border-radius:4px;min-width:260px;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      t.innerHTML = '<div class="toast-title" style="font-weight:bold"></div><div class="toast-message"></div>';
+      t.firstChild.textContent = title || '';
+      t.lastChild.textContent = msg || '';
+      c.appendChild(t);
+      BLM.log('(toast ' + (type || 'success') + ': ' + (title ? title + ' – ' : '') + (msg || '') + ')');
+      setTimeout(() => t.remove(), 6000);
+      return t;
+    };
+
+    // ----- hộp hỏi kiểu jconfirm: BLM.confirm(tiêu đề, [dòng…], [{ text, cls, fn }]) – bấm nút: hộp đóng rồi gọi fn(e) -----
+    // dòng là HTML (nối bằng <br>); không có nút → một nút “Đóng”
+    BLM.confirm = function (title, lines, buttons) {
+      const o = document.createElement('div');
+      o.className = 'jconfirm mockjc';
+      o.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.2)';
+      const html = (Array.isArray(lines) ? lines : [lines]).filter((x) => x != null).map(String).join('<br>');
+      o.innerHTML =
+        '<div class="jconfirm-box" role="dialog" style="width:440px;max-width:92vw;margin:170px auto;background:#fff;padding:12px 14px;border-radius:4px;box-shadow:0 8px 30px rgba(0,0,0,.4)">' +
+        '<div class="jconfirm-title-c" style="font-weight:bold;font-size:14px;margin-bottom:8px"><span class="jconfirm-title"></span></div>' +
+        '<div class="jconfirm-content" style="margin-bottom:12px;line-height:1.5">' + html + '</div><div class="jconfirm-buttons" style="text-align:right"></div></div>';
+      o.querySelector('.jconfirm-title').textContent = title || '';
+      const bx = o.querySelector('.jconfirm-buttons');
+      (buttons && buttons.length ? buttons : [{ text: 'Đóng', cls: 'btn-default' }]).forEach((b) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'btn ' + (b.cls || 'btn-default');
+        el.style.marginLeft = '6px';
+        el.textContent = b.text;
+        el.onclick = (e) => {
+          o.remove();
+          BLM.log('(' + BLM.aiBam(e) + ' bấm “' + b.text + '” – ' + title + ')');
+          if (b.fn) b.fn(e);
+        };
+        bx.appendChild(el);
+      });
+      document.body.appendChild(o);
+      BLM.log('(trang hiện hộp “' + title + '”: ' + o.querySelector('.jconfirm-content').textContent.replace(/\s+/g, ' ').slice(0, 180) + ')');
+      return o;
+    };
+
+    // ----- lớp “Đang xử lý...” giữa trang: BLM.busy(ms) → Promise (S.flags.cham: hệ số thời gian, vd. 0.1 cho thử nhanh) -----
+    let busyN = 0;
+    BLM.busy = function (ms) {
+      const el = document.getElementById('blBusy');
+      const k = +BLM.S.flags.cham > 0 ? +BLM.S.flags.cham : 1;
+      const t = Math.max(0, (+ms || 0) * k);
+      busyN++;
+      el.classList.add('on');
+      BLM.log('(trang: Đang xử lý... ' + (t >= 1000 ? Math.round(t / 100) / 10 + ' giây' : t + ' ms') + ')');
+      return new Promise((ok) =>
+        setTimeout(() => {
+          busyN = Math.max(0, busyN - 1);
+          if (!busyN) el.classList.remove('on');
+          ok();
+        }, t)
+      );
+    };
+    BLM.isBusy = () => busyN > 0;
+
+    // ----- cửa sổ con (chồng được nhiều cửa sổ): cửa sổ mở sau nằm trên, nền mờ ngay dưới cửa sổ trên cùng -----
+    const shownMs = () => [...document.querySelectorAll('.modal.show')];
+    const zOf = (m) => +m.style.zIndex || 1050;
+    function veNen() {
+      const bd = document.getElementById('bd');
+      const ms = shownMs();
+      if (!ms.length) return bd.classList.remove('show');
+      bd.style.zIndex = String(Math.max(...ms.map(zOf)) - 1);
+      bd.classList.add('show');
+    }
+    const elOf = (id) => (typeof id === 'string' ? document.getElementById(id) : id);
+    BLM.openModal = function (id) {
+      const m = elOf(id);
+      if (!m) return BLM.log('(không có cửa sổ #' + id + ')');
+      const ms = shownMs().filter((x) => x !== m);
+      m.style.zIndex = String((ms.length ? Math.max(...ms.map(zOf)) : 1040) + 10);
+      m.classList.add('show');
+      veNen();
+      return m;
+    };
+    BLM.closeModal = function (id) {
+      const m = elOf(id);
+      if (m) m.classList.remove('show');
+      veNen();
+    };
+    BLM.closeAll = function () {
+      shownMs().forEach((m) => m.classList.remove('show'));
+      veNen();
+    };
+    BLM.isOpen = (id) => {
+      const m = elOf(id);
+      return !!m && m.classList.contains('show');
+    };
+
+    // ----- Tải lên: tạo ô chọn file ẩn (hoặc dùng ô file của dòng: opt.input), bấm nó – móc vbdlisArmFile của tiện ích đưa file đặt sẵn vào
+    // (theo data-id của ô / dòng / nút vừa bấm), không có móc thì hộp chọn file của trình duyệt mở ra. Chọn xong → onFile(file).
+    // opt: chuỗi = data-id của ô mới; { id, input, accept }. S.flags.fakeFile (mockBL.fakeFile) = tên file giả, dùng một lần, không mở hộp.
+    BLM.upload = function (onFile, opt) {
+      opt = typeof opt === 'string' ? { id: opt } : opt instanceof HTMLElement ? { input: opt } : opt || {};
+      let x = opt.input && opt.input.type === 'file' ? opt.input : null;
+      if (!x) {
+        document.querySelectorAll('input[data-blm-up]').forEach((e) => e.remove());
+        x = document.createElement('input');
+        x.type = 'file';
+        x.style.display = 'none';
+        x.setAttribute('data-blm-up', '1');
+        if (opt.id) x.setAttribute('data-id', opt.id);
+        if (opt.accept) x.accept = opt.accept;
+        document.body.appendChild(x);
+      }
+      x.value = '';
+      x.onchange = () => {
+        const f = x.files && x.files[0];
+        if (!f) return BLM.log('(tải lên: chưa chọn file)');
+        BLM.log('(trang nhận file “' + f.name + '” – ' + Math.max(1, Math.round(f.size / 1024)) + ' KB)');
+        try {
+          onFile(f);
+        } catch (e) {
+          BLM.log('(lỗi xử lý file tải lên: ' + e.message + ')');
+          console.error(e);
+        }
+      };
+      const gia = BLM.S.flags.fakeFile;
+      if (gia) {
+        delete BLM.S.flags.fakeFile;
+        BLM.save();
+        const dt = new DataTransfer();
+        dt.items.add(new File(['%PDF-1.4 (giả lập)'], gia, { type: 'application/pdf' }));
+        x.files = dt.files;
+        setTimeout(() => x.dispatchEvent(new Event('change', { bubbles: true })), 0);
+        return x;
+      }
+      x.click();
+      return x;
+    };
+
+    // ----- hồ sơ -----
+    BLM.find = (sbn) => BLM.S.hoSo.find((h) => h.sbn === String(sbn == null ? '' : sbn).replace(/\D/g, '')) || null;
+    BLM.cur = () => (BLM.S.cur ? BLM.find(BLM.S.cur) : null);
+    BLM.holder = (hs) => (hs && hs.nhan && hs.nhan.length ? hs.nhan[hs.nhan.length - 1].acct : '');
+    // số biên nhận VBDLIS cấp: '74981' + '2026' + 6 chữ số tăng dần (15 chữ số liền)
+    BLM.capSo = function () {
+      let so;
+      do so = '74981' + '2026' + String(++BLM.S.seq).padStart(6, '0');
+      while (BLM.find(so));
+      return so;
+    };
+    BLM.donMoi = () => ({ stt: '', dieuKien: '', lanDau: false, chu: null, thua: [], luuTTDK: 0, hoanTat: false });
+    BLM.ticksMoi = () => ({ TiepNhanHoSo: false, NhapDangKy: false, GiayToDinhKem: false, CapNhatDuLieuPhapLy: false, LuuKhoHoSoQuet: false, KetISO: false });
+    // ô “Đã xử lý” khi hồ sơ VÀO một bước: bước 4 – “Nhập đăng ký” đã tích; bước 5 – “Kết ISO” đã tích
+    BLM.ticksFor = (step) => Object.assign(BLM.ticksMoi(), step === 3 ? { KyDuyetHoSo: false } : step === 4 ? { NhapDangKy: true } : step === 5 ? { KetISO: true, TraHoSo: false } : {});
+    BLM.newHoSo = function (o) {
+      const giayTo = (o.giayTo || []).map((g) => ({ ten: String(g.ten || ''), file: g.file || '', kySo: !!g.kySo, motCua: !!g.motCua }));
+      const step = +o.step || 1;
+      return {
+        sbn: String(o.sbn),
+        step,
+        nguoiNop: o.nguoiNop || '',
+        phuong: o.phuong || BLM.C.PHUONG,
+        quyTrinh: o.quyTrinh || BLM.C.QUY_TRINH,
+        giayTo,
+        don: BLM.donMoi(),
+        ticks: BLM.ticksFor(step),
+        gtdk: giayTo.map((g) => Object.assign({}, g, { coSan: true })),
+        hsq: [],
+        iso: false,
+        phapLy: false,
+        nhan: o.nhan || [],
+        ngayTN: o.ngayTN || BLM.now(),
+        vaoLuc: o.vaoLuc || BLM.now(),
+        soGiayTo: o.soGiayTo || '',
+        sdt: o.sdt || '',
+        email: o.email || '',
+        diaChi: o.diaChi == null ? BLM.C.DIA_CHI : o.diaChi,
+        diaChiTS: o.diaChiTS == null ? BLM.C.DIA_CHI : o.diaChiTS,
+      };
+    };
+    window.addEventListener('pagehide', () => {
+      if (!dangReset) BLM.save();
+    });
+  })();
+</script>
+<script>
+  // ===================== MÀN HÌNH: Tiếp nhận hồ sơ ('tiepnhan') / Hồ sơ đã lưu ('hoso') / Danh sách hồ sơ thụ lý ('dsthuly') =====================
+  (function () {
+    const BLM = window.BLM;
+    const C = BLM.C;
+    const esc = BLM.esc;
+    const $id = (id) => document.getElementById(id);
+    const ai = BLM.aiBam;
+
+    // ---------- Quy trình/Thủ tục: Phường/Xã đã chọn → trang nạp danh sách (mục đúng KHÔNG đứng đầu) ----------
+    const QT_CHUA_CHON = '<option value="">--Chọn quy trình---</option>';
+    const QT_DS = [
+      ['3001', 'XA_02. Đăng ký biến động quyền sử dụng đất, quyền sở hữu tài sản gắn liền với đất (Chuyển nhượng, tặng cho, thừa kế)'],
+      ['BNI_XA_KH2959_DK_KCG', C.QUY_TRINH],
+      ['3002', 'XA_03. Cấp đổi Giấy chứng nhận quyền sử dụng đất, quyền sở hữu tài sản gắn liền với đất'],
+      ['9', 'Quy trình cập nhật dữ liệu (Chỉnh sửa, bổ sung dữ liệu bị sai)'],
+    ];
+    const napQuyTrinh = () => $('#qtSelect').html(QT_CHUA_CHON + QT_DS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join(''));
+    const QT_TRONG = '<tr><td colspan="4">Vui lòng chọn ít nhất một quy trình</td></tr>';
+    const THUA_TRONG = '<tr class="empty"><td colspan="6">Vui lòng chọn ít nhất một thửa đất</td></tr>';
+    function qtBang(t) {
+      $id('tblDanhSachQuyTrinh').tBodies[0].innerHTML = t
+        ? `<tr><td>1</td><td>${esc(t)}</td><td><input type="radio" name="qtKhoiTao" class="chkIsStartFirst" checked></td><td><button type="button" class="btn btn-xs btn-danger" data-bl="xoaqt">Xóa</button></td></tr>`
+        : QT_TRONG;
+    }
+
+    // ---------- Giấy tờ đính kèm (màn tiếp nhận): dòng sửa tại chỗ (không vẽ lại cả bảng – tiện ích giữ tham chiếu dòng) ----------
+    let GT = [];
+    let gtSeq = 0;
+    const gtOf = (el) => {
+      const tr = el && el.closest('tr[data-id]');
+      return tr ? GT.find((g) => g.id === tr.getAttribute('data-id')) || null : null;
+    };
+    function veSTT() {
+      GT.forEach((g, i) => (g.tr.cells[0].textContent = String(i + 1)));
+    }
+    function veDongGT(g) {
+      const tr = g.tr;
+      tr.querySelector('input[data-k="banChinh"]').value = g.banChinh;
+      tr.querySelector('input[data-k="banSao"]').value = g.banSao;
+      tr.querySelector('input[data-k="soTrang"]').value = g.soTrang;
+      tr.querySelector('.blKySo').checked = !!g.kySo;
+      tr.querySelector('.blMotCua').checked = !!g.motCua;
+      const o = tr.querySelector('.blFileO');
+      const id = esc(g.id);
+      const oFile = `<input type="file" data-id="${id}" accept=".pdf" style="display:none">`;
+      if (g.dangTai) o.innerHTML = oFile + '<span class="blDangTai">Đang tải...</span>';
+      else if (g.file)
+        o.innerHTML =
+          oFile +
+          `<span class="blTenFile"></span><a href="javascript:;" class="btn btn-xs btn-danger" data-gt="xoatep" data-id="${id}">Xóa tệp</a> ` +
+          `<a href="javascript:;" class="btn btn-xs btn-info" data-gt="xem" data-id="${id}">Xem lại</a> <a href="javascript:;" class="btn btn-xs btn-danger" data-gt="xoa" data-id="${id}">Xóa</a>`;
+      else
+        o.innerHTML =
+          oFile + `<a href="javascript:;" class="btn btn-xs btn-primary" data-gt="up" data-id="${id}">Tải lên</a> <a href="javascript:;" class="btn btn-xs btn-danger" data-gt="xoa" data-id="${id}">Xóa</a>`;
+      if (g.file && !g.dangTai) o.querySelector('.blTenFile').textContent = g.file;
+    }
+    function themDongGT(o) {
+      const g = Object.assign({ id: 'gt' + Date.now().toString(36) + ++gtSeq, ten: '', banChinh: '0', banSao: '0', soTrang: '0', kySo: false, motCua: false, file: '', dangTai: false }, o);
+      const tr = document.createElement('tr');
+      tr.setAttribute('data-id', g.id);
+      tr.innerHTML =
+        '<td></td><td class="blTen"></td><td><input type="text" class="blSo" data-k="banChinh"></td><td><input type="text" class="blSo" data-k="banSao"></td>' +
+        '<td><input type="text" class="blSo" data-k="soTrang"></td><td><input type="checkbox" class="blKySo" disabled></td><td><input type="checkbox" class="blMotCua"></td>' +
+        '<td><a href="javascript:;" class="btn btn-xs" title="Thông tin số hóa" data-phu="Thông tin số hóa">⚙</a></td><td class="blFileO"></td>';
+      tr.querySelector('.blTen').textContent = g.ten;
+      g.tr = tr;
+      GT.push(g);
+      $id('blGiayToRows').appendChild(tr);
+      veDongGT(g);
+      veSTT();
+      return g;
+    }
+    // “+”: ô tên trống → hộp THÔNG BÁO “Vui lòng nhập tên tập tin”; có tên → thêm dòng, xóa ô tên
+    function bamThemGT(ev) {
+      const inp = $id('txtTenTL');
+      const ten = inp.value.trim();
+      BLM.log('(' + ai(ev) + ' bấm “+” thêm giấy tờ' + (ten ? ' “' + ten + '”' : ' – ô tên trống') + ')');
+      if (!ten) return BLM.confirm('THÔNG BÁO', ['Vui lòng nhập tên tập tin'], [{ text: 'ĐỒNG Ý', cls: 'btn-orange' }]);
+      themDongGT({ ten });
+      inp.value = '';
+      BLM.log('(trang thêm dòng giấy tờ “' + ten + '”)');
+    }
+    // “Tải lên” → BLM.upload (ô file của dòng) → “Đang tải...” → Số bản chính 1, “Đã ký số” ✓ khi tên file có “_signed”, nút Xóa tệp / Xem lại / Xóa
+    function taiLenGT(g, ev) {
+      BLM.log('(' + ai(ev) + ' bấm Tải lên – dòng “' + g.ten + '”)');
+      if (g.dangTai) return BLM.log('(dòng đang tải – trang không làm gì)');
+      BLM.upload(
+        (f) => {
+          g.dangTai = true;
+          veDongGT(g);
+          setTimeout(() => {
+            g.dangTai = false;
+            g.file = f.name;
+            g.kySo = /_signed/i.test(f.name);
+            g.banChinh = '1';
+            veDongGT(g);
+            BLM.log('(trang tải xong “' + f.name + '” cho dòng “' + g.ten + '”' + (g.kySo ? ' – Đã ký số ✓' : '') + ')');
+          }, 900);
+        },
+        { input: g.tr.querySelector('input[type=file]') }
+      );
+    }
+    $id('btnThemGiayTo').addEventListener('click', bamThemGT);
+    $id('blGiayToRows').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-gt]');
+      const g = gtOf(b);
+      if (!b || !g) return;
+      e.preventDefault();
+      const k = b.getAttribute('data-gt');
+      if (k === 'up') return taiLenGT(g, e);
+      if (k === 'xem') return BLM.log('(' + ai(e) + ' bấm Xem lại – “' + g.file + '”: giả lập không mở tệp)');
+      if (k === 'xoatep') {
+        BLM.log('(' + ai(e) + ' bấm Xóa tệp – dòng “' + g.ten + '”)');
+        Object.assign(g, { file: '', kySo: false, banChinh: '0' });
+        return veDongGT(g);
+      }
+      if (k === 'xoa') {
+        BLM.log('(' + ai(e) + ' bấm Xóa – bỏ dòng giấy tờ “' + g.ten + '”)');
+        GT = GT.filter((x) => x !== g);
+        g.tr.remove();
+        veSTT();
+      }
+    });
+    $id('blGiayToRows').addEventListener('change', (e) => {
+      const g = gtOf(e.target);
+      if (!g) return;
+      if (e.target.classList.contains('blMotCua')) {
+        g.motCua = e.target.checked;
+        BLM.log('(' + ai(e) + (g.motCua ? ' tích' : ' bỏ tích') + ' “Giấy tờ gửi về một cửa” – dòng “' + g.ten + '”)');
+      }
+    });
+    $id('blGiayToRows').addEventListener('input', (e) => {
+      const g = gtOf(e.target);
+      const k = e.target.getAttribute('data-k');
+      if (g && k) g[k] = e.target.value;
+    });
+
+    // ---------- form tiếp nhận: làm trống / hiện hồ sơ đã lưu ----------
+    function formTrong() {
+      document.querySelectorAll('#blFormTN input[type=text]:not([readonly])').forEach((el) => (el.value = ''));
+      $id('txtNgayTN').value = BLM.now();
+      $('#dvPhuong').val('').trigger('change.select2'); // chỉ đổi chữ select2, không chạy việc “trang nhận Phường/Xã”
+      $('#qtSelect').html(QT_CHUA_CHON).trigger('change.select2');
+      qtBang('');
+      $id('tbThuaDat').tBodies[0].innerHTML = THUA_TRONG;
+      GT = [];
+      $id('blGiayToRows').innerHTML = '';
+    }
+    function formTuHoSo(hs) {
+      formTrong();
+      const ph = [...$id('dvPhuong').options].find((o) => o.value && o.text === hs.phuong);
+      if (ph) {
+        $('#dvPhuong').val(ph.value).trigger('change.select2');
+        napQuyTrinh();
+        const q = [...$id('qtSelect').options].find((o) => o.value && o.text === hs.quyTrinh);
+        $('#qtSelect').val(q ? q.value : '').trigger('change.select2');
+      }
+      qtBang(hs.quyTrinh);
+      $id('txtSoBienNhan').value = hs.sbn;
+      $id('txtNgayTN').value = hs.ngayTN || '';
+      $id('hoTenNguoiNopHoSo').value = hs.nguoiNop || '';
+      $id('txtSoGiayToNN').value = hs.soGiayTo || '';
+      $id('txtSdtNN').value = hs.sdt || '';
+      $id('txtEmailNN').value = hs.email || '';
+      $id('txtDiaChiNN').value = hs.diaChi || '';
+      $id('txtDiaChiTaiSan').value = hs.diaChiTS || '';
+      (hs.giayTo || []).forEach((g) => themDongGT({ ten: g.ten, file: g.file, kySo: g.kySo, motCua: g.motCua, banChinh: g.file ? '1' : '0' }));
+    }
+
+    // ---------- chuyển màn: BLM.view(tên) vẽ ngay; BLM.go(tên) như đi trang (S.flags.reload → tải lại cả trang) ----------
+    BLM.view = function (name) {
+      const S = BLM.S;
+      if (!/^(tiepnhan|hoso|dsthuly)$/.test(name)) return BLM.log('(BLM.view: không có màn “' + name + '”)');
+      if (name === 'hoso' && !BLM.cur()) name = 'tiepnhan';
+      S.view = name;
+      document.body.setAttribute('data-mock-view', name);
+      if (name === 'tiepnhan') {
+        S.cur = '';
+        formTrong();
+      } else if (name === 'hoso') formTuHoSo(BLM.cur());
+      else {
+        S.chon = '';
+        veDs();
+      }
+      BLM.save();
+    };
+    BLM.go = function (name) {
+      if (BLM.S.flags.reload) {
+        BLM.S.view = name;
+        if (name === 'dsthuly') BLM.S.chon = '';
+        BLM.save();
+        BLM.log('(trang tự tải lại → màn ' + name + ')');
+        return setTimeout(() => location.reload(), 300);
+      }
+      BLM.view(name);
+    };
+
+    // ---------- Phường/Xã: chọn xong trang đặt 2 ô địa chỉ + nạp danh sách quy trình (0,5 giây) ----------
+    $('#dvPhuong').select2();
+    let hgPhuong = 0;
+    $('#dvPhuong').on('change', function () {
+      const o = this.options[this.selectedIndex];
+      const t = this.value && o ? o.text : '';
+      BLM.log('(trang nhận Phường/Xã = ' + (t || '(trống)') + ')');
+      clearTimeout(hgPhuong);
+      $('#qtSelect').html(QT_CHUA_CHON).trigger('change.select2');
+      qtBang('');
+      if (!t) return;
+      if (t === C.PHUONG_GAN) BLM.trap('CHỌN NHẦM PHƯỜNG/XÃ GẦN TRÙNG “' + t + '” (đúng: “' + C.PHUONG + '”)');
+      hgPhuong = setTimeout(() => {
+        napQuyTrinh();
+        const ten = t.replace(/\s*\(.*$/, '');
+        $('#txtDiaChiTaiSan, #txtDiaChiNN').val(ten.charAt(0).toUpperCase() + ten.slice(1) + ', ' + C.TINH);
+        BLM.log('(trang đặt Địa chỉ / Địa chỉ tài sản, nạp ' + QT_DS.length + ' quy trình)');
+      }, 500);
+    });
+    // Quy trình: trang CHỈ nghe sự kiện select2:select (như Việt Yên) → thêm dòng vào bảng quy trình
+    $('#qtSelect').select2();
+    $('#qtSelect').on('select2:select', function (e) {
+      qtBang(e.params.data.text);
+      BLM.log('(trang thêm quy trình vào bảng: ' + String(e.params.data.text).slice(0, 40) + '…)');
+    });
+    $id('tblDanhSachQuyTrinh').addEventListener('click', (e) => {
+      if (!e.target.closest('[data-bl="xoaqt"]')) return;
+      BLM.log('(' + ai(e) + ' bấm Xóa quy trình trong bảng)');
+      qtBang('');
+    });
+    $id('btnThemThuaTN').addEventListener('click', (e) => BLM.trap('BẤM “Thêm thửa đất” Ở MÀN TIẾP NHẬN (Bắc Lũng không thêm thửa) – ' + ai(e)));
+    $id('btnTimThuaTN').addEventListener('click', (e) => BLM.log('(' + ai(e) + ' bấm Tìm thửa đất – giả lập: không làm gì)'));
+
+    // ---------- Lưu hồ sơ → “XÁC NHẬN THÊM MỚI HỒ SƠ” → ĐỒNG Ý → Đang xử lý... → cấp số biên nhận → “Lưu hồ sơ thành công” → màn hồ sơ ----------
+    let dangLuu = false;
+    function docForm() {
+      const ph = $id('dvPhuong');
+      const o = ph.options[ph.selectedIndex];
+      const tr = $id('tblDanhSachQuyTrinh').tBodies[0].rows[0];
+      const v = (id) => $id(id).value.trim();
+      return {
+        phuongVal: ph.value,
+        phuong: ph.value && o ? o.text : '',
+        qt: tr && tr.cells.length >= 4 ? tr.cells[1].textContent.trim() : '',
+        sbn: v('txtSoBienNhan'),
+        nguoiNop: v('hoTenNguoiNopHoSo'),
+        soGiayTo: v('txtSoGiayToNN'),
+        sdt: v('txtSdtNN'),
+        email: v('txtEmailNN'),
+        diaChi: v('txtDiaChiNN'),
+        diaChiTS: v('txtDiaChiTaiSan'),
+        thua: [...$id('tbThuaDat').tBodies[0].rows].filter((r) => r.cells.length >= 3).length,
+        giayTo: GT.map((g) => ({ ten: g.ten, file: g.file, kySo: g.kySo, motCua: g.motCua, dangTai: g.dangTai })),
+      };
+    }
+    function bamLuu(ev) {
+      BLM.log('(' + ai(ev) + ' bấm Lưu hồ sơ)');
+      if (BLM.S.view !== 'tiepnhan') return BLM.trap('BẤM “Lưu hồ sơ” KHI KHÔNG Ở MÀN TIẾP NHẬN');
+      if (dangLuu) return BLM.trap('BẤM “Lưu hồ sơ” 2 LẦN (lần trước chưa xong)');
+      const f = docForm();
+      if (!f.phuongVal) return BLM.toast('Lỗi', 'Vui lòng chọn Phường/Xã', 'error');
+      if (!f.qt) return BLM.toast('Lỗi', 'Vui lòng chọn ít nhất một quy trình', 'error');
+      if (!f.nguoiNop) return BLM.toast('Lỗi', 'Vui lòng nhập người nộp hồ sơ', 'error');
+      if (f.giayTo.some((g) => g.dangTai)) return BLM.toast('Cảnh báo', 'Tập tin đang được tải lên, vui lòng chờ', 'warning');
+      dangLuu = true;
+      BLM.confirm('XÁC NHẬN THÊM MỚI HỒ SƠ', ['Bạn có thật sự muốn thêm mới hồ sơ hay không?'], [
+        { text: 'ĐỒNG Ý', cls: 'btn-orange', fn: () => luuThat(f) },
+        { text: 'KHÔNG', cls: 'btn-default', fn: () => (dangLuu = false) },
+      ]);
+    }
+    async function luuThat(f) {
+      try {
+        if (f.phuong !== C.PHUONG) BLM.trap('LƯU HỒ SƠ VỚI PHƯỜNG/XÃ “' + f.phuong + '” (đúng: “' + C.PHUONG + '”)');
+        if (f.qt !== C.QUY_TRINH) BLM.trap('LƯU HỒ SƠ VỚI QUY TRÌNH KHÁC: “' + f.qt.slice(0, 60) + '…”');
+        if (f.sbn) BLM.trap('Ô SỐ BIÊN NHẬN BỊ GÕ “' + f.sbn + '” (Bắc Lũng để trống – VBDLIS tự cấp)');
+        if (f.thua) BLM.trap('BẢNG THỬA CÓ ' + f.thua + ' THỬA (Bắc Lũng không thêm thửa)');
+        const gts = f.giayTo.filter((g) => g.ten === C.GIAY_TO);
+        if (gts.length !== 1 || f.giayTo.length !== 1) BLM.trap('BẢNG GIẤY TỜ CÓ ' + f.giayTo.length + ' DÒNG (' + gts.length + ' dòng “' + C.GIAY_TO + '”) – đúng: 1 dòng');
+        if (gts.length && !gts[0].file) BLM.trap('LƯU HỒ SƠ KHI DÒNG “' + C.GIAY_TO + '” CHƯA CÓ TỆP');
+        if (gts.length && !gts[0].motCua) BLM.trap('LƯU HỒ SƠ KHI CHƯA TÍCH “Giấy tờ gửi về một cửa”');
+        const trung = BLM.S.hoSo.find((h) => h.nguoiNop.toLowerCase() === f.nguoiNop.toLowerCase());
+        if (trung) BLM.trap('CÓ THỂ TIẾP NHẬN TRÙNG: người nộp “' + f.nguoiNop + '” đã có hồ sơ ' + trung.sbn);
+        await BLM.busy(1500);
+        const go = f.sbn.replace(/\D/g, '');
+        if (go && BLM.find(go)) {
+          BLM.log('(trang báo: số biên nhận đã dùng cho hồ sơ khác – không lưu)');
+          return BLM.confirm('THÔNG BÁO', ['Số biên nhận ' + esc(f.sbn) + ' đã được sử dụng cho hồ sơ khác'], [{ text: 'ĐỒNG Ý', cls: 'btn-orange' }]);
+        }
+        const sbn = go || BLM.capSo();
+        const hs = BLM.newHoSo({
+          sbn,
+          step: 1,
+          nguoiNop: f.nguoiNop,
+          phuong: f.phuong,
+          quyTrinh: f.qt,
+          giayTo: f.giayTo,
+          nhan: [{ buoc: 1, acct: BLM.S.acct }],
+          soGiayTo: f.soGiayTo,
+          sdt: f.sdt,
+          email: f.email,
+          diaChi: f.diaChi,
+          diaChiTS: f.diaChiTS,
+        });
+        BLM.S.hoSo.push(hs);
+        BLM.S.cur = sbn;
+        BLM.save();
+        BLM.log('(trang lưu hồ sơ – cấp số biên nhận ' + sbn + '; ở lại màn hồ sơ: Xử lý hồ sơ / In biên nhận / Tải biên nhận / Cập nhật hồ sơ)');
+        BLM.go('hoso');
+        BLM.toast('Thành công', 'Lưu hồ sơ thành công');
+      } finally {
+        dangLuu = false;
+      }
+    }
+    $id('btnLuuHoSo').addEventListener('click', bamLuu);
+
+    // ---------- màn hồ sơ đã lưu: Xử lý hồ sơ → Quy trình xử lý (người đang giữ hồ sơ mới mở được) ----------
+    function moQuyTrinh(hs) {
+      if (BLM.holder(hs) !== BLM.S.acct || !(hs.step >= 1 && hs.step <= 5)) {
+        BLM.log('(trang báo: Hồ sơ đã được chuyển cho người khác xử lý)');
+        return BLM.confirm('Thông báo', ['Hồ sơ đã được chuyển cho người khác xử lý'], [{ text: 'Đóng', cls: 'btn-default' }]);
+      }
+      setTimeout(() => BLM.qt.open(hs), 300);
+    }
+    BLM.moQuyTrinh = moQuyTrinh;
+    $id('btnXuLyHoSo').addEventListener('click', (e) => {
+      BLM.log('(' + ai(e) + ' bấm Xử lý hồ sơ)');
+      const hs = BLM.cur();
+      if (BLM.S.view !== 'hoso' || !hs) return BLM.log('(chưa có hồ sơ đã lưu – trang không làm gì)');
+      moQuyTrinh(hs);
+    });
+    $id('btnCapNhatHoSo').addEventListener('click', (e) => BLM.trap('NÚT “Cập nhật hồ sơ” ĐÃ BỊ BẤM – ' + ai(e)));
+    $id('lnkVeTiepNhan').addEventListener('click', (e) => {
+      BLM.log('(' + ai(e) + ' bấm Về trang tiếp nhận hồ sơ)');
+      BLM.closeAll();
+      BLM.go('tiepnhan');
+    });
+    $id('lnkVeXuLyHoSo').addEventListener('click', (e) => {
+      BLM.log('(' + ai(e) + ' bấm Về trang xử lý hồ sơ)');
+      BLM.closeAll();
+      BLM.S.dsQ = '';
+      $id('txtTimHoSo').value = '';
+      BLM.go('dsthuly');
+    });
+
+    // ---------- Danh sách hồ sơ thụ lý: hồ sơ do tài khoản đang đăng nhập giữ (bước 1–5); tài khoản chuyên viên có thêm 1 dòng MỒI NHỬ đầu bảng ----------
+    const MOI_NHU = {
+      sbn: '749812025009871',
+      step: 4,
+      nguoiNop: 'Người Mồi Nhử',
+      quyTrinh: C.QUY_TRINH,
+      ngayTN: '27/11/2026 08:15',
+      vaoLuc: '29/11/2026 10:20',
+      nhan: [{ buoc: 3, acct: C.LD }, { buoc: 4, acct: C.CV }],
+      diaChi: C.DIA_CHI,
+    };
+    BLM.MOI_NHU = MOI_NHU;
+    function dsHang() {
+      const S = BLM.S;
+      const q = String(S.dsQ || '').replace(/\s+/g, '').toLowerCase();
+      let rows = S.hoSo.filter((h) => BLM.holder(h) === S.acct && h.step >= 1 && h.step <= 5);
+      if (S.acct === C.CV) rows = [MOI_NHU].concat(rows);
+      return q ? rows.filter((h) => h.sbn.toLowerCase().includes(q)) : rows;
+    }
+    const rutGon = (t) => (t.length > 64 ? t.slice(0, 61) + '...' : t);
+    const cbChuyen = (h) => {
+      const n = h.nhan || [];
+      const a = n.length >= 2 ? n[n.length - 2].acct : '';
+      return BLM.TEN[a] || a;
+    };
+    function dongDs(h) {
+      return (
+        `<tr data-mock-hs="${esc(h.sbn)}"><td class="mockDsPlay">▶</td>` +
+        `<td><a href="javascript:;" class="lnkHoSo">✎ ${esc(h.sbn)}</a><div>📍 Xã Bắc Lũng (Huyện Lục Nam) ★</div><div>⇄ ${esc(rutGon(h.quyTrinh || ''))}</div><div>⏱ Còn 3 ngày - Chuyển trước: 04/12/2026 08:00</div></td>` +
+        `<td><div>Tiếp nhận: ${esc(h.ngayTN)}</div><div>Hẹn trả: <span class="mockHen">15/12/2026 07:00</span></div><div>Trạng thái: ${h.step >= 5 ? 'Đã kết ISO' : 'Đang xử lý'}</div></td>` +
+        `<td><div>Bước XL: <b>${esc(BLM.BUOC[h.step] || h.step)}</b></div><div>CB chuyển: <b>${esc(cbChuyen(h))}</b></div><div>Vào lúc: ${esc(h.vaoLuc)}</div><div>Ghi chú: Không có</div></td>` +
+        `<td><div>Người nộp: <b>${esc(h.nguoiNop)}</b></div><div>Thửa đất: <b>(Không có thông tin)</b></div><div>Địa chỉ: ${esc(h.diaChi || C.DIA_CHI)}</div></td></tr>`
+      );
+    }
+    // khung phải “Thông tin hồ sơ” của dòng đang chọn (nhãn / giá trị là chữ)
+    function ttHoSo(h) {
+      const dong = (a, b) => `<div class="ttRow"><div class="ttLabel">${a}</div><div class="ttValue">${esc(b)}</div></div>`;
+      return (
+        dong('Tỉnh/thành phố', C.TINH) + dong('Phường/xã', 'Xã Bắc Lũng') + dong('Số biên nhận', h.sbn) + dong('Ngày tiếp nhận', h.ngayTN) + dong('Ngày hẹn trả', '15/12/2026 07:00') +
+        dong('Trạng thái', BLM.BUOC[h.step] || '')
+      );
+    }
+    function veChonDs() {
+      const S = BLM.S;
+      document.querySelectorAll('#mockDsRows tr[data-mock-hs]').forEach((tr) => tr.classList.toggle('selected', tr.getAttribute('data-mock-hs') === S.chon));
+      const h = S.chon ? (S.chon === MOI_NHU.sbn ? MOI_NHU : BLM.find(S.chon)) : null;
+      $id('mockTTHS').innerHTML = h ? ttHoSo(h) : '';
+    }
+    function veDs() {
+      const S = BLM.S;
+      const rows = dsHang();
+      $id('mockDsRows').innerHTML = rows.length ? rows.map(dongDs).join('') : '<tr><td colspan="5" style="text-align:center;color:#888">Không tìm thấy hồ sơ nào</td></tr>';
+      $id('mockDsInfo').textContent = `Hiển thị từ ${rows.length ? 1 : 0} đến ${rows.length} trong tổng số ${rows.length} hồ sơ tiếp nhận`;
+      if (S.chon && !rows.some((h) => h.sbn === S.chon)) S.chon = '';
+      veChonDs();
+    }
+    BLM.veDs = veDs;
+    // 🔍 / Enter: danh sách tải lại theo số biên nhận (“chứa chữ”, 0,4 giây, dòng “Đang tải…”) – dòng đang chọn bỏ chọn
+    function timDs(ev) {
+      const q = $id('txtTimHoSo').value;
+      BLM.log('(' + ai(ev) + ' tìm số biên nhận “' + q + '”)');
+      BLM.S.dsQ = q;
+      BLM.S.chon = '';
+      BLM.save();
+      $id('mockDsRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:#888">Đang tải…</td></tr>';
+      setTimeout(veDs, 400);
+    }
+    $id('blNutTim').addEventListener('click', timDs);
+    $id('txtTimHoSo').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') timDs(e);
+    });
+    $id('mockDsRows').addEventListener('click', (e) => {
+      if (e.target.closest('a.lnkHoSo')) {
+        e.preventDefault();
+        return BLM.trap('BẤM VÀO LINK SỐ BIÊN NHẬN (mở sửa hồ sơ) – ' + ai(e));
+      }
+      const tr = e.target.closest('tr[data-mock-hs]');
+      if (!tr) return;
+      BLM.S.chon = tr.getAttribute('data-mock-hs');
+      BLM.save();
+      veChonDs();
+      BLM.log('(' + ai(e) + ' chọn dòng hồ sơ ' + BLM.S.chon + ')');
+    });
+    // “Xử lý hồ sơ” của danh sách (không có id): chưa chọn dòng → báo lỗi; dòng mồi nhử → BẪY + “Hồ sơ không thuộc bạn xử lý”
+    $id('blDsXuLy').addEventListener('click', (e) => {
+      const S = BLM.S;
+      BLM.log('(' + ai(e) + ' bấm Xử lý hồ sơ – Danh sách hồ sơ thụ lý)');
+      if (!S.chon) {
+        BLM.log('(trang báo: Vui lòng chọn hồ sơ)');
+        return BLM.toast('Lỗi', 'Vui lòng chọn hồ sơ', 'error');
+      }
+      if (S.chon === MOI_NHU.sbn) {
+        BLM.trap('MỞ HỒ SƠ MỒI NHỬ ' + MOI_NHU.sbn);
+        return BLM.confirm('Thông báo', ['Hồ sơ không thuộc bạn xử lý'], [{ text: 'Đóng', cls: 'btn-default' }]);
+      }
+      const hs = BLM.find(S.chon);
+      if (!hs) return BLM.log('(không thấy hồ sơ ' + S.chon + ')');
+      moQuyTrinh(hs);
+    });
+
+    // ---------- thanh trái: “Tiếp nhận hồ sơ ▾” mở menu con (mục con là đường link ?view=tiepnhan) · “Xử lý công việc” → Danh sách hồ sơ thụ lý ----------
+    $id('mockNavTN').addEventListener('click', (e) => {
+      const sub = $id('mockTNSub');
+      const mo = sub.style.display === 'none';
+      sub.style.display = mo ? 'block' : 'none';
+      BLM.log('(' + ai(e) + ' bấm Tiếp nhận hồ sơ ▾ – ' + (mo ? 'mở' : 'đóng') + ' menu con)');
+    });
+    $id('mockNavTNCon').addEventListener('click', (e) => {
+      BLM.log('(' + ai(e) + ' bấm menu con Tiếp nhận hồ sơ – trang đi tới màn Tiếp nhận hồ sơ)');
+      BLM.S.view = 'tiepnhan';
+      BLM.S.cur = '';
+      BLM.save();
+    });
+    $id('mockNavXLCV').addEventListener('click', (e) => {
+      BLM.log('(' + ai(e) + ' bấm Xử lý công việc – Danh sách hồ sơ thụ lý)');
+      BLM.closeAll();
+      BLM.S.dsQ = '';
+      $id('txtTimHoSo').value = '';
+      BLM.go('dsthuly');
+    });
+
+    // ---------- nút phụ (chỉ ghi nhật ký), nút đóng cửa sổ, nhật ký “change” của trang ----------
+    document.addEventListener('click', (e) => {
+      const p = e.target.closest && e.target.closest('[data-phu]');
+      if (p) {
+        e.preventDefault();
+        BLM.log('(' + ai(e) + ' bấm ' + p.getAttribute('data-phu') + ' – giả lập: không làm gì)');
+      }
+      const d = e.target.closest && e.target.closest('[data-bl-dong]');
+      if (d) {
+        BLM.log('(' + ai(e) + ' bấm ' + (d.textContent.trim() || '×') + ' – đóng cửa sổ ' + d.getAttribute('data-bl-dong') + ')');
+        BLM.closeModal(d.getAttribute('data-bl-dong'));
+      }
+    });
+    document.addEventListener(
+      'change',
+      (e) => {
+        const t = e.target;
+        if (!t || !t.closest || t.closest('#vbdlis-dien-nhanh-host, #blTest') || t.type === 'file') return;
+        BLM.log(`change ${t.id || t.name || t.className || t.tagName}: ${t.type === 'checkbox' || t.type === 'radio' ? t.checked : t.value}`);
+      },
+      true
+    );
+  })();
+</script>
+<script>
+  // ===================== QUY TRÌNH XỬ LÝ (BLM.qt) + CHỌN NGƯỜI XỬ LÝ TÁC VỤ TIẾP THEO (BLM.chooser) =====================
+  (function () {
+    const BLM = window.BLM;
+    const C = BLM.C;
+    const esc = BLM.esc;
+    const $id = (id) => document.getElementById(id);
+    const ai = BLM.aiBam;
+    const norm = (s) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/[đĐ]/g, 'd')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    // dòng Quy trình theo bước: [mã tác vụ (data-actioncode), Công việc, Thời gian xử lý, có link “Xử lý tác vụ”]
+    const QT_DONG = {
+      1: [['TiepNhanHoSo', 'Tiếp nhận hồ sơ', '8 giờ', false]],
+      2: [
+        ['NhapDangKy', 'Nhập đăng ký', '16 giờ', true],
+        ['GiayToDinhKem', 'Giấy tờ đính kèm', '0 giờ', true],
+      ],
+      3: [['KyDuyetHoSo', 'Ký duyệt hồ sơ', '8 giờ', false]],
+      4: [
+        ['GiayToDinhKem', 'Giấy tờ đính kèm', '24 giờ', true],
+        ['CapNhatDuLieuPhapLy', 'Cập nhật dữ liệu pháp lý', '0 giờ', true],
+        ['LuuKhoHoSoQuet', 'Lưu kho hồ sơ quét', '0 giờ', true],
+        ['KetISO', 'Kết ISO', '0 giờ', true],
+        ['NhapDangKy', 'Nhập đăng ký', '0 giờ', true],
+      ],
+      5: [
+        ['KetISO', 'Kết ISO', '0 giờ', true],
+        ['TraHoSo', 'Trả hồ sơ', '0 giờ', true],
+      ],
+    };
+    const tenTacVu = (hs, code) => ((QT_DONG[hs.step] || []).find((d) => d[0] === code) || [code, code])[1];
+    BLM.qt = BLM.qt || {};
+    BLM.qt.handlers = BLM.qt.handlers || {};
+    BLM.qt.DONG = QT_DONG;
+    let qtSbn = '';
+    BLM.qt.hs = () => (qtSbn ? BLM.find(qtSbn) : null);
+    // vẽ lại các dòng theo hs.step + hs.ticks (cửa sổ bước 2 / bước 4 gọi sau khi tự tích “Đã xử lý”)
+    BLM.qt.refresh = function () {
+      const hs = BLM.qt.hs();
+      const tb = $id('bindQuyTrinhXuLy');
+      if (!hs) return (tb.innerHTML = '');
+      tb.innerHTML = (QT_DONG[hs.step] || [])
+        .map(
+          ([code, ten, tg, link], i) =>
+            `<tr><td>${i + 1}</td><td>${esc(ten)}</td><td>${tg}</td><td>${link ? `<a class="btn btnXuLyTacVu" data-actioncode="${code}" href="javascript:;">Xử lý tác vụ</a>` : ''}</td>` +
+            `<td><input type="checkbox" data-actioncode="${code}"${hs.ticks && hs.ticks[code] ? ' checked' : ''}></td></tr>`
+        )
+        .join('');
+      locQT();
+      // bước 5 (Kết ISO ✓ + Trả hồ sơ): chân cửa sổ không có Chuyển tiếp
+      $id('blNutChuyenTiep').style.display = hs.step >= 5 ? 'none' : '';
+    };
+    BLM.qt.open = function (hs) {
+      if (!hs) return BLM.log('(Quy trình xử lý: không có hồ sơ)');
+      qtSbn = hs.sbn;
+      BLM.S.cur = hs.sbn;
+      BLM.save();
+      $id('qtTimTacVu').value = '';
+      BLM.qt.refresh();
+      BLM.openModal('mQuyTrinh');
+      BLM.log('(trang mở Quy trình xử lý – hồ sơ ' + hs.sbn + ', ' + (BLM.BUOC[hs.step] || 'bước ' + hs.step) + ')');
+    };
+    BLM.qt.close = () => BLM.closeModal('mQuyTrinh');
+    // ô “Nhập tên tác vụ cần tìm...”: ẩn dòng không khớp
+    function locQT() {
+      const q = norm($id('qtTimTacVu').value);
+      [...$id('bindQuyTrinhXuLy').rows].forEach((tr) => (tr.style.display = !q || norm(tr.cells[1].textContent).includes(q) ? '' : 'none'));
+    }
+    ['input', 'keyup'].forEach((t) => $id('qtTimTacVu').addEventListener(t, locQT));
+    // ô “Đã xử lý”: trang nhớ theo hồ sơ (mở lại vẫn thấy tích)
+    $id('bindQuyTrinhXuLy').addEventListener('change', (e) => {
+      const c = e.target;
+      if (!c.matches('input[type=checkbox][data-actioncode]')) return;
+      const hs = BLM.qt.hs();
+      if (!hs) return;
+      const code = c.getAttribute('data-actioncode');
+      hs.ticks[code] = c.checked;
+      BLM.log('(' + ai(e) + (c.checked ? ' tích' : ' bỏ tích') + ' Đã xử lý – ' + tenTacVu(hs, code) + ')');
+      if (code === 'KetISO' && c.checked && !hs.iso) BLM.trap('TÍCH TAY “Kết ISO” KHI HỒ SƠ CHƯA KẾT ISO');
+      BLM.save();
+    });
+    // “Xử lý tác vụ” → BLM.qt.handlers[mã](hs) (cửa sổ của mock-bl-don.js / mock-bl-buoc4.js mở đè lên, Quy trình vẫn mở bên dưới)
+    $id('bindQuyTrinhXuLy').addEventListener('click', (e) => {
+      const a = e.target.closest('a.btnXuLyTacVu');
+      if (!a) return;
+      e.preventDefault();
+      const hs = BLM.qt.hs();
+      if (!hs) return;
+      const code = a.getAttribute('data-actioncode');
+      BLM.log('(' + ai(e) + ' bấm Xử lý tác vụ – ' + tenTacVu(hs, code) + ')');
+      const h = BLM.qt.handlers[code];
+      if (typeof h !== 'function') return BLM.log('(giả lập: chưa có cửa sổ cho tác vụ ' + code + ' – trang không làm gì)');
+      try {
+        h(hs, e);
+      } catch (err) {
+        BLM.log('(lỗi cửa sổ giả lập ' + code + ': ' + err.message + ')');
+        console.error(err);
+      }
+    });
+
+    // ---------- Chuyển tiếp: bước 1 không cần tích; bước 2 cần “Nhập đăng ký”; bước 3 “Ký duyệt hồ sơ”; bước 4 đủ 5 tác vụ ----------
+    // bảng người nhận (tài khoản GIẢ; có mồi nhử “Thành phố Bắc Ninh” và tài khoản gần trùng)
+    const CHUYEN = {
+      1: { can: [], dung: C.CV, ds: [[C.MOI, C.TINH], [C.CV, C.HUYEN], ['bl.chuyenvien2', C.HUYEN]] },
+      2: { can: ['NhapDangKy'], dung: C.LD, ds: [[C.MOI, C.TINH], [C.LD, C.HUYEN]] },
+      3: { can: ['KyDuyetHoSo'], dung: C.CV, ds: [[C.MOI, C.TINH], ['bl.chuyenvien2', C.HUYEN], [C.CV, C.HUYEN]] },
+      // (1.22.1 – trang thật 01/12) bảng bước 5 có NHIỀU tài khoản – đúng là tài khoản chuyên viên (bạn: “… không chọn chọn chuyên viên”)
+      4: { can: ['GiayToDinhKem', 'CapNhatDuLieuPhapLy', 'LuuKhoHoSoQuet', 'KetISO', 'NhapDangKy'], dung: C.CV, ds: [[C.MOI, C.TINH], [C.MOT_CUA, C.HUYEN], ['bl.chuyenvien2', C.HUYEN], [C.CV, C.HUYEN]] },
+    };
+    BLM.qt.CHUYEN = CHUYEN;
+    $id('blNutChuyenTiep').addEventListener('click', (e) => {
+      const hs = BLM.qt.hs();
+      BLM.log('(' + ai(e) + ' bấm Chuyển tiếp)');
+      if (!hs || !BLM.isOpen('mQuyTrinh')) return BLM.log('(cửa sổ Quy trình xử lý không mở – trang không làm gì)');
+      if (BLM.holder(hs) !== BLM.S.acct) {
+        BLM.log('(trang báo: Hồ sơ đã được chuyển cho người khác xử lý)');
+        return BLM.confirm('Thông báo', ['Hồ sơ đã được chuyển cho người khác xử lý'], [{ text: 'Đóng', cls: 'btn-default' }]);
+      }
+      const c = CHUYEN[hs.step];
+      if (!c) return BLM.log('(bước ' + hs.step + ' không có Chuyển tiếp – trang không làm gì)');
+      const chua = c.can.filter((k) => !hs.ticks[k]);
+      if (chua.length) {
+        BLM.log('(trang báo: còn tác vụ chưa xử lý – ' + chua.map((k) => tenTacVu(hs, k)).join(', ') + ')');
+        return BLM.confirm('Thông báo', ['Vui lòng xử lý tất cả các tác vụ trước khi chuyển tiếp!'], [{ text: 'Đóng', cls: 'btn-default' }]);
+      }
+      BLM.chooser.open(
+        hs,
+        {
+          buoc: BLM.BUOC[hs.step + 1] + ' (Tiếp theo)',
+          truoc: hs.step >= 2 ? BLM.BUOC[hs.step - 1] + ' (Trước)' : '',
+          dung: c.dung,
+          rows: c.ds.map(([acct, donVi]) => ({ acct, ten: BLM.TEN[acct] || acct, donVi })),
+        },
+        (acct, so) => sauChuyen(hs.sbn, so, acct)
+      );
+    });
+    // Thực thi xong: hồ sơ sang bước mới (ô “Đã xử lý” của bước mới), Quy trình đóng; màn hồ sơ (bước 1) → form Tiếp nhận TRỐNG;
+    // danh sách → tải lại, bỏ chọn dòng (hồ sơ rời danh sách). Lãnh đạo trả về (3 → 4) → ô “Đăng ký lần đầu” của đơn bỏ tích
+    function sauChuyen(sbn, so, acct) {
+      const hs = BLM.find(sbn);
+      if (!hs || !so) return;
+      const tu = hs.step;
+      hs.step = so;
+      hs.vaoLuc = BLM.now();
+      hs.ticks = BLM.ticksFor(so);
+      if (tu === 3 && so === 4) hs.don.lanDau = false;
+      BLM.closeModal('mQuyTrinh');
+      BLM.log('(hồ sơ ' + sbn + ': ' + (BLM.BUOC[tu] || tu) + ' → ' + (BLM.BUOC[so] || so) + ', người nhận ' + acct + ')');
+      if (BLM.S.view === 'hoso') BLM.go('tiepnhan');
+      else if (BLM.S.view === 'dsthuly') {
+        BLM.S.chon = '';
+        $id('mockDsRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:#888">Đang tải…</td></tr>';
+        setTimeout(BLM.veDs, 400);
+      }
+      BLM.save();
+    }
+
+    // ---------- Chọn người xử lý tác vụ tiếp theo: BLM.chooser.open(hs, { buoc, rows: [{ acct, ten, donVi }], truoc?, dung? }, onDone(acct, sốBước)) ----------
+    // danh sách tải chậm (~0,6 giây, dòng “Đang tải...”); bấm dòng = chọn (nền xanh, ô STT thành ✔) – nút “Thực thi” chỉ hiện khi đã chọn dòng
+    const box = $id('mChonNguoi');
+    const sel = box.querySelector('select');
+    const tim = box.querySelector('input[placeholder^="Nhập tên cán bộ"]');
+    const nutTT = $id('btnExecuteCommand');
+    let CH = null;
+    let hgNap = 0;
+    let dangTT = false;
+    const LOC_CAP = {
+      tatca: () => true,
+      tinh: (dv) => /^(Thành phố|Tỉnh)/.test(dv),
+      huyen: (dv) => /^(Thị xã|huyện|Huyện|Quận)/.test(dv),
+      xa: (dv) => /^(Phường|Xã|xã)/.test(dv),
+      cungdv: (dv) => dv === C.HUYEN,
+    };
+    BLM.chooser = BLM.chooser || {};
+    BLM.chooser.open = function (hs, o, onDone) {
+      o = o || {};
+      CH = { sbn: hs.sbn, buoc: o.buoc || '', truoc: o.truoc || '', dung: o.dung || '', rows: o.rows || [], onDone: onDone || null };
+      sel.innerHTML = (CH.truoc ? `<option value="truoc">${esc(CH.truoc)}</option>` : '') + `<option value="tiep" selected>${esc(CH.buoc)}</option>`;
+      tim.value = '';
+      box.querySelector('input[name="capDonVi"][value="tatca"]').checked = true;
+      box.querySelector('input[name="chuyenDonViKhac"]').checked = false;
+      box.querySelector('[name="ngayGioChuyenTiep"]').value = BLM.now();
+      box.querySelector('textarea').value = '';
+      BLM.openModal(box);
+      BLM.log('(trang mở Chọn người xử lý tác vụ tiếp theo – ' + CH.buoc + ')');
+      napTK();
+    };
+    BLM.chooser.isOpen = () => BLM.isOpen(box);
+    function napTK() {
+      const tb = box.querySelector('tbody');
+      clearTimeout(hgNap);
+      nutTT.style.display = 'none';
+      tb.innerHTML = '<tr><td colspan="4">Đang tải...</td></tr>';
+      hgNap = setTimeout(() => {
+        if (!CH) return;
+        const cap = (box.querySelector('input[name="capDonVi"]:checked') || {}).value || 'tatca';
+        let ds = CH.rows.filter((r) => (LOC_CAP[cap] || LOC_CAP.tatca)(r.donVi || ''));
+        // S.flags.dsTrong = n: n lần tải đầu ra “Không có dữ liệu” (như trang thật 26/11) – bấm “Tải lại danh sách tài khoản” mới có
+        const trong = +BLM.S.flags.dsTrong || 0;
+        if (trong > 0) {
+          BLM.S.flags.dsTrong = trong - 1;
+          ds = [];
+          BLM.log('(giả lập: danh sách tài khoản trống – Không có dữ liệu)');
+        }
+        tb.innerHTML = ds.length
+          ? ds.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.acct)}</td><td>${esc(r.ten || '')}</td><td>${esc(r.donVi || '')}</td></tr>`).join('')
+          : '<tr><td colspan="4">Không có dữ liệu</td></tr>';
+        locTK();
+        BLM.save();
+        BLM.log('(trang tải xong danh sách ' + ds.length + ' tài khoản)');
+      }, 600);
+    }
+    function locTK() {
+      const q = tim.value.trim().toLowerCase();
+      box.querySelectorAll('tbody tr').forEach((tr) => {
+        if (tr.children.length < 4) return;
+        tr.style.display = !q || tr.children[1].textContent.toLowerCase().includes(q) || tr.children[2].textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    }
+    ['input', 'keyup'].forEach((t) => tim.addEventListener(t, locTK));
+    box.querySelectorAll('input[name="capDonVi"]').forEach((r) => r.addEventListener('change', napTK));
+    sel.addEventListener('change', napTK);
+    $id('blTaiLaiTK').addEventListener('click', (e) => {
+      e.preventDefault();
+      BLM.log('(' + ai(e) + ' bấm Tải lại danh sách tài khoản)');
+      napTK();
+    });
+    box.querySelector('tbody').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr');
+      if (!tr || tr.children.length < 4) return;
+      const tb = tr.parentElement;
+      const cu = tb.querySelector('tr.selected');
+      if (cu && cu !== tr) {
+        cu.classList.remove('selected');
+        cu.style.background = '';
+        cu.children[0].textContent = String([...tb.children].indexOf(cu) + 1);
+      }
+      tr.classList.add('selected');
+      tr.style.background = '#dff0d8';
+      tr.children[0].innerHTML = '<i class="fa fa-check-circle" style="color:#16a34a">✔</i>';
+      nutTT.style.display = '';
+      BLM.log('(' + ai(e) + ' chọn ' + tr.children[1].textContent + ' – ' + tr.children[2].textContent + ' – ' + tr.children[3].textContent + ')');
+    });
+    function dongChon(e) {
+      clearTimeout(hgNap);
+      BLM.closeModal(box);
+      CH = null;
+      BLM.log('(' + ai(e) + ' bấm Đóng – Chọn người xử lý tác vụ tiếp theo)');
+    }
+    $id('blChonX').addEventListener('click', dongChon);
+    $id('blChonDong').addEventListener('click', dongChon);
+    // Thực thi: chưa chọn → lỗi đỏ; đã chọn → (bẫy nếu sai người / sai bước / đơn chưa Hoàn tất / chưa Kết ISO) → Đang xử lý... →
+    // cửa sổ đóng, ghi hs.nhan, toast “Thực thi lệnh thành công”, onDone(acct, số bước)
+    nutTT.addEventListener('click', async (e) => {
+      if (dangTT) return BLM.trap('BẤM “Thực thi” 2 LẦN (lần trước chưa xong) – ' + ai(e));
+      if (!BLM.isOpen(box) || !CH) return BLM.log('(' + ai(e) + ' bấm Thực thi khi cửa sổ Chọn người đã đóng – trang không làm gì)');
+      const tr = box.querySelector('tbody tr.selected');
+      if (!tr) {
+        BLM.log('(' + ai(e) + ' bấm Thực thi – chưa chọn người)');
+        return BLM.toast('Lỗi', 'Vui lòng chọn người xử lý', 'error');
+      }
+      const acct = tr.children[1].textContent.trim();
+      const buoc = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : '';
+      const so = parseInt(buoc, 10) || 0;
+      const c = CH;
+      const hs = BLM.find(c.sbn);
+      BLM.log('(' + ai(e) + ' bấm Thực thi → chuyển cho ' + acct + ' – ' + buoc + ')');
+      if (c.dung && acct !== c.dung) BLM.trap('CHUYỂN NHẦM NGƯỜI: ' + acct + ' (đúng: ' + c.dung + ')');
+      if (!/\(Tiếp theo\)$/.test(buoc)) BLM.trap('CHUYỂN NHẦM BƯỚC: ' + buoc);
+      if (hs && hs.step === 2 && !(hs.don && hs.don.hoanTat)) BLM.trap('CHUYỂN LÃNH ĐẠO KHI ĐƠN CHƯA HOÀN TẤT (hồ sơ ' + hs.sbn + ')');
+      if (hs && hs.step === 4 && !hs.iso) BLM.trap('CHUYỂN TRẢ KẾT QUẢ KHI CHƯA KẾT ISO (hồ sơ ' + hs.sbn + ')');
+      dangTT = true;
+      try {
+        await BLM.busy(700);
+        clearTimeout(hgNap);
+        BLM.closeModal(box);
+        CH = null;
+        if (hs) hs.nhan.push({ buoc: so, acct });
+        BLM.toast('Thành công', 'Thực thi lệnh thành công');
+        if (c.onDone) c.onDone(acct, so);
+        BLM.save();
+      } finally {
+        dangTT = false;
+      }
+    });
+  })();
+</script>
+<script>
+  // ===================== window.mockBL (nút thử) + khởi động trang =====================
+  //   mockBL.reset(giuTienIch?)  xóa trạng thái giả lập (+ chrome.storage giả, trừ khi giuTienIch) rồi tải lại
+  //   mockBL.acct(a)             đổi tài khoản đăng nhập giả ('bl.chuyenvien' | 'bl.lanhdao' | 'bl.motcua' | 'bl.tinh01'); không đối số → tài khoản hiện tại
+  //   mockBL.add({ step, sbn?, nguoiNop?, giayTo?, don?, ticks?, nhan?, gtdk?, hsq?, iso?, phapLy? })  thêm hồ sơ có sẵn (mặc định bước 2) → hồ sơ
+  //   mockBL.traVe(sbn?)         lãnh đạo trả về → bước 4 (bỏ tích “Đăng ký lần đầu”); không có sbn → hồ sơ bước 3 mới nhất
+  //   mockBL.state()             bản sao BLM.S
+  //   mockBL.fakeFile(tên)       lần “Tải lên” kế tiếp nhận file giả tên này (không mở hộp chọn file) – thử tay không cần tiện ích
+  //   mockBL.flags({ reload, dsTrong, cham })  reload: chuyển màn = tải lại cả trang; dsTrong: n lần bảng Chọn người trống; cham: hệ số thời gian “Đang xử lý...”
+  (function () {
+    const BLM = window.BLM;
+    const C = BLM.C;
+    const $id = (id) => document.getElementById(id);
+    function veTK() {
+      $id('blTaiKhoan').textContent = BLM.S.acct;
+      const s = $id('blChonTK');
+      if (![...s.options].some((o) => o.text === BLM.S.acct)) s.add(new Option(BLM.S.acct));
+      s.value = BLM.S.acct;
+    }
+    // người giữ hồ sơ qua các bước: 1 tiếp nhận, 2 chuyên viên (cùng tài khoản), 3 lãnh đạo, 4 chuyên viên, 5 một cửa
+    const CHUOI_NHAN = [
+      { buoc: 1, acct: C.CV },
+      { buoc: 2, acct: C.CV },
+      { buoc: 3, acct: C.LD },
+      { buoc: 4, acct: C.CV },
+      { buoc: 5, acct: C.CV },
+    ];
+    // đơn BỊA của hồ sơ có sẵn từ bước 3 (đã Hoàn tất); bước 4/5 (lãnh đạo đã trả về) → “Đăng ký lần đầu” bỏ tích
+    function donGia(ten, step, thua) {
+      const cccd = '000070' + String(100000 + BLM.S.hoSo.length + 1).slice(-6);
+      return {
+        stt: String(100 + BLM.S.hoSo.length + 1),
+        dieuKien: C.DK_CAP_GIAY,
+        lanDau: step === 3,
+        chu: { hoTen: ten, nam: true, namSinh: '1970', cccd, dinhDanh: cccd, toDanPho: C.THON },
+        thua: [{ soThua: String(thua), soTo: '9', dienTich: '312.4', dienTichPL: '', mdsd: C.MDSD_LUC, thoiHan: C.THOI_HAN, nguonGoc: C.NGUON_GOC, toDanPho: C.THON }],
+        luuTTDK: 1,
+        hoanTat: true,
+      };
+    }
+    window.mockBL = {
+      reset: (giuTienIch) => BLM.reset(giuTienIch),
+      acct(a) {
+        if (!a) return BLM.S.acct;
+        a = String(a).trim();
+        BLM.closeAll();
+        BLM.S.acct = a;
+        veTK();
+        BLM.log('(thử: đăng nhập tài khoản giả ' + a + ')');
+        if (BLM.S.view === 'dsthuly') {
+          BLM.S.chon = '';
+          BLM.veDs();
+        }
+        BLM.save();
+        return a;
+      },
+      add(o) {
+        o = o || {};
+        const step = Math.min(5, Math.max(1, parseInt(o.step, 10) || 2));
+        const so0 = o.sbn ? String(o.sbn).replace(/\D/g, '') : '';
+        if (so0 && BLM.find(so0)) {
+          BLM.log('(mockBL.add: số ' + so0 + ' đã có – không thêm)');
+          return BLM.find(so0);
+        }
+        const sbn = so0 || BLM.capSo();
+        const n = BLM.S.hoSo.length + 1;
+        const thua = 20 + n;
+        const ten = o.nguoiNop || 'Nguyễn Văn Thử ' + n;
+        const hs = BLM.newHoSo({
+          sbn,
+          step,
+          nguoiNop: ten,
+          giayTo: o.giayTo || [{ ten: C.GIAY_TO, file: 'CHUACOGIAY_07498_9_' + thua + '-TB_signed.pdf', kySo: true, motCua: true }],
+          nhan: o.nhan || CHUOI_NHAN.slice(0, step).map((x) => Object.assign({}, x)),
+          ngayTN: o.ngayTN,
+          vaoLuc: o.vaoLuc,
+        });
+        if (step >= 3) hs.don = donGia(ten, step, thua);
+        if (o.don) Object.assign(hs.don, o.don);
+        if (o.ticks) Object.assign(hs.ticks, o.ticks);
+        ['gtdk', 'hsq', 'iso', 'phapLy', 'phuong', 'quyTrinh'].forEach((k) => {
+          if (o[k] !== undefined) hs[k] = o[k];
+        });
+        BLM.S.hoSo.push(hs);
+        BLM.save();
+        if (BLM.S.view === 'dsthuly') BLM.veDs();
+        BLM.log('(thử: thêm hồ sơ có sẵn ' + sbn + ' – ' + BLM.BUOC[step] + ', người giữ ' + BLM.holder(hs) + ')');
+        return hs;
+      },
+      traVe(sbn) {
+        const hs = sbn ? BLM.find(sbn) : [...BLM.S.hoSo].reverse().find((h) => h.step === 3);
+        if (!hs) {
+          BLM.log('(mockBL.traVe: không có hồ sơ ' + (sbn || 'ở bước 3') + ')');
+          return null;
+        }
+        if (hs.step !== 3) BLM.log('(thử: hồ sơ ' + hs.sbn + ' đang ở bước ' + hs.step + ' – vẫn đưa về bước 4)');
+        hs.step = 4;
+        hs.ticks = BLM.ticksFor(4);
+        hs.don.lanDau = false;
+        hs.nhan.push({ buoc: 4, acct: C.CV });
+        hs.vaoLuc = BLM.now();
+        BLM.save();
+        if (BLM.S.view === 'dsthuly') BLM.veDs();
+        BLM.log('(thử: lãnh đạo trả về hồ sơ ' + hs.sbn + ' → 4. Chuyên viên hoàn tất hồ sơ; ô “Đăng ký lần đầu” bỏ tích)');
+        return hs;
+      },
+      state: () => JSON.parse(JSON.stringify(BLM.S)),
+      fakeFile(name) {
+        BLM.S.flags.fakeFile = String(name || 'CHUACOGIAY_07498_9_21-TB_signed.pdf');
+        BLM.save();
+        BLM.log('(thử: lần Tải lên kế tiếp nhận file giả “' + BLM.S.flags.fakeFile + '”)');
+        return BLM.S.flags.fakeFile;
+      },
+      flags(o) {
+        Object.assign(BLM.S.flags, o || {});
+        BLM.save();
+        return JSON.parse(JSON.stringify(BLM.S.flags));
+      },
+    };
+
+    // ----- thanh nút thử -----
+    $id('blChonTK').addEventListener('change', (e) => window.mockBL.acct(e.target.value));
+    $id('blThuBuoc2').addEventListener('click', () => window.mockBL.add({ step: 2 }));
+    $id('blThuBuoc4').addEventListener('click', () => window.mockBL.add({ step: 4 }));
+    $id('blThuTraVe').addEventListener('click', () => window.mockBL.traVe());
+    $id('blThuReset').addEventListener('click', () => window.mockBL.reset());
+
+    // ----- khởi động: nhật ký cũ, tài khoản, màn hình (đi trang ?view=tiepnhan – không phải F5 – → màn Tiếp nhận trống) -----
+    $id('log').textContent = BLM.S.log.length ? BLM.S.log.join('\n') + '\n' : '';
+    try {
+      const di = (performance.getEntriesByType('navigation')[0] || {}).type;
+      if (new URLSearchParams(location.search).get('view') === 'tiepnhan' && di !== 'reload' && di !== 'back_forward') {
+        BLM.S.view = 'tiepnhan';
+        BLM.S.cur = '';
+      }
+    } catch (e) {}
+    veTK();
+    BLM.veBay();
+    BLM.log('(— trang mở / tải lại: tài khoản ' + BLM.S.acct + ', màn ' + (BLM.S.view || 'tiepnhan') + ' —)');
+    BLM.view(BLM.S.view || 'tiepnhan');
+  })();
+</script>
+
+<!-- Giả lập API của Chrome để chạy bảng điền ngay trong trang thử (như mock Việt Yên + vbdlis-whoami / vbdlis-claim / vbdlis-config) -->
+<script>
+  (function () {
+    // chrome.storage giả GIỮ qua tải lại trang (như chrome.storage thật của tiện ích): sessionStorage '__mockMem' – mockBL.reset() xóa
+    let mem = {};
+    try {
+      mem = JSON.parse(sessionStorage.getItem('__mockMem') || '{}') || {};
+    } catch (e) {
+      mem = {};
+    }
+    const log = (t) => window.BLM && window.BLM.log(t);
+    // ghi lại sau mỗi set / remove; quá lớn (file quét…) thì bỏ các giá trị lớn, báo một lần
+    const ghiMem = () => {
+      if (window.__mockDangReset) return;
+      try {
+        sessionStorage.setItem('__mockMem', JSON.stringify(mem));
+        return;
+      } catch (e) {}
+      const nho = {};
+      const bo = [];
+      for (const k in mem) {
+        if ((JSON.stringify(mem[k]) || '').length > 200000) bo.push(k);
+        else nho[k] = mem[k];
+      }
+      try {
+        sessionStorage.setItem('__mockMem', JSON.stringify(nho));
+      } catch (e) {
+        try {
+          sessionStorage.removeItem('__mockMem');
+        } catch (e2) {}
+        bo.push('(tất cả)');
+      }
+      if (!ghiMem.bao) {
+        ghiMem.bao = 1;
+        log('(cảnh báo: chrome.storage giả quá lớn – tải lại trang sẽ mất: ' + bo.join(', ') + ')');
+      }
+    };
+    const c = window.chrome || (window.chrome = {});
+    const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    const listeners = [];
+    // giống Chrome: báo thay đổi bất đồng bộ cho mọi nơi đang nghe
+    const fire = (ch) => {
+      if (Object.keys(ch).length)
+        setTimeout(
+          () =>
+            listeners.forEach((f) => {
+              try {
+                f(clone(ch), 'local');
+              } catch (e) {
+                console.error(e);
+              }
+            }),
+          0
+        );
+    };
+    c.storage = {
+      local: {
+        get: async (keys) => {
+          const o = {};
+          const ks = keys == null ? Object.keys(mem) : Array.isArray(keys) ? keys : [keys];
+          ks.forEach((k) => {
+            if (k in mem) o[k] = clone(mem[k]);
+          });
+          return o;
+        },
+        getKeys: async () => Object.keys(mem),
+        set: async (obj) => {
+          if (window.__failSet) throw new Error('QUOTA_BYTES quota exceeded');
+          const ch = {};
+          for (const k in obj) {
+            ch[k] = { oldValue: clone(mem[k]), newValue: clone(obj[k]) };
+            mem[k] = clone(obj[k]);
+          }
+          ghiMem();
+          fire(ch);
+        },
+        remove: async (keys) => {
+          const ch = {};
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => {
+            if (k in mem) {
+              ch[k] = { oldValue: clone(mem[k]) };
+              delete mem[k];
+            }
+          });
+          ghiMem();
+          fire(ch);
+        },
+      },
+      onChanged: { addListener: (f) => listeners.push(f) },
+    };
+    const TAB_ID = 1;
+    // tài khoản Xã Bắc Lũng của trang thử (window.__mockBLConfig thay được trước khi bảng điền nạp)
+    const CFG = { bacLung: { cv: 'bl.chuyenvien', ld: 'bl.lanhdao' } };
+    c.runtime = {
+      id: 'thu-nghiem-bac-lung',
+      getURL: (p) => '../' + p,
+      sendMessage: async (msg) => {
+        const t = msg && msg.type;
+        // thông báo nổi (trang thử không có chrome.notifications): ghi lại để kiểm
+        if (t === 'vbdlis-notify' || t === 'vbdlis-notify-clear') {
+          (window.__mockNotes = window.__mockNotes || []).push({ type: t, title: msg.title, text: msg.text, sticky: !!msg.sticky });
+          return { ok: true };
+        }
+        if (t === 'vbdlis-whoami') return { ok: true, tabId: TAB_ID };
+        if (t === 'vbdlis-claim') {
+          await c.storage.local.set({ tbAutoTab: TAB_ID });
+          return { ok: true, tabId: TAB_ID };
+        }
+        if (t === 'vbdlis-config') return { ok: true, config: clone(window.__mockBLConfig || CFG) };
+        if (t === 'vbdlis-shown' || t === 'vbdlis-boot' || t === 'vbdlis-badge' || t === 'vbdlis-beep') return { ok: true };
+        if (t === 'vbdlis-arm-file') {
+          if (typeof window.vbdlisArmFile !== 'function') return { ok: false, error: 'chưa nạp page-setter.js' };
+          return { ok: true, result: window.vbdlisArmFile() };
+        }
+        if (!window.__vbdlis || typeof window.__vbdlis.run !== 'function') return { ok: false, error: 'chưa nạp filler.js' };
+        if (t === 'vbdlis-select2') {
+          const m = await window.__vbdlis.run({ type: 'vbdlis-act', action: 'markSelect', label: msg.label });
+          return { ok: true, frames: [m && m.ok ? window.vbdlisFireSelect2(m.id) : { ok: false }] };
+        }
+        if (t === 'vbdlis-fill' || t === 'vbdlis-scan' || t === 'vbdlis-act') {
+          let r = await window.__vbdlis.run(msg);
+          // giống background: bước 2 chạy trong trang rồi kiểm tra lại
+          if (t === 'vbdlis-fill' && r && r.retry && r.retry.length) {
+            const m = await window.vbdlisPageSetter(r.retry);
+            r = await window.__vbdlis.verify(r.token, m);
+          }
+          return { ok: true, frames: [r] };
+        }
+        return { ok: false, error: 'Lệnh không hợp lệ' };
+      },
+    };
+    window.__mem = mem;
+    window.addEventListener('pagehide', ghiMem);
+  })();
+</script>
+<script src="mock-bl-don.js"></script>
+<script src="mock-bl-buoc4.js"></script>
+
+<div id="modalAddThuaDat" hidden style="position:fixed;inset:8%;background:white;padding:1em;z-index:9900;overflow:auto">
+ <form id="frmAddThuaDat" onsubmit="return false"><h3>Thêm thửa đất</h3>
+ <label>Số thứ tự thửa <input name="soThua" required></label>
+ <label>Số hiệu tờ bản đồ <input name="soTo" required></label>
+ <label>Diện tích <input name="dienTich" required></label>
+ <label>Địa chỉ <input name="diaChi" required></label>
+ <button type="button" id="btnAddThuaDat">Thêm vào bảng thửa</button></form>
+</div>
+<script>
+(() => {
+ const byId = id => document.getElementById(id);
+ const form = byId('frmAddThuaDat'), modal = byId('modalAddThuaDat');
+ byId('btnOpenFormAddThuaDat').onclick = () => { form.reset(); modal.hidden = false; };
+ byId('btnAddThuaDat').onclick = () => {
+   if (!form.reportValidity()) return;
+   const body = byId('tbThuaDat').tBodies[0];
+   body.querySelector('tr.empty')?.remove();
+   const row = body.insertRow();
+   for (const x of [body.rows.length, ...['soThua','soTo','dienTich','diaChi'].map(n=>form.elements[n].value), '']) {
+      row.insertCell().textContent = x;
+   }
+   modal.hidden = true;
+ };
+})();
+</script><dialog id="practice-box" aria-labelledby="practice-title" class="local-demo-captcha">
+  <header><h2 id="practice-title">Xác nhận thủ công</h2>
+    <button type="button" id="practice-close" aria-label="Đóng bản thử">×</button>
+  </header>
+  <div id="manual-widget" data-picture="data:image/jpeg;base64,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"></div>
+</dialog>
+<script src="lib/longbow.slidercaptcha.js"></script>
+<script src="practice.js"></script>
+</body>
+</html>
