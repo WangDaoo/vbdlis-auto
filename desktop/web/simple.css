@@ -16,7 +16,7 @@ body:not(.testing) [data-test-only] { display:none!important; }
   box-shadow:0 1px 4px #00000007; border:1px solid var(--border); border-radius:15px;
 }
 #quick .quick-fields button { border:0; background:none; }
-#quickFolder, #quickApply { padding:0; }
+#quickFolder, #quickApply, #quickClear { padding:0; }
 .quick-fields > :is(button,div,label) {
   flex:1; min-width:0; position:relative; display:flex; align-items:center;
   gap:13px; font-size:14px; line-height:1.4; cursor:pointer;
@@ -42,9 +42,12 @@ body:not(.testing) [data-test-only] { display:none!important; }
 #quick input::placeholder, .empty #quickFilename { color:var(--muted); opacity:1; }
 #quickFolder::after { content:""; position:absolute; inset:0; }
 .quick-pdf .next { pointer-events:none; }
-#quickDir, #quickApply { position:relative; }
+#quickDir, #quickApply, #quickClear { position:relative; }
 #quickApply { color:var(--accent); font-size:13px; }
-#quickApply:not([hidden]) + .next { display:none; }
+#quickClear { display:flex; color:var(--muted); border-radius:6px; }
+#quickClear .ic { width:16px; height:16px; color:inherit; }
+#quick #quickClear:hover:not(:disabled) { color:var(--danger); background:var(--surface-hover); }
+.quick-pdf :is(#quickApply,#quickClear):not([hidden]) ~ .next { display:none; }
 #quickActions #btnRun { border-radius:12px; min-width:130px; min-height:48px; font-size:15px; justify-content:center; }
 #quickActions #btnRun.btn-primary { background:#076edb; border-color:transparent; }
 #quickActions #btnRun.btn-primary:hover:not(:disabled) { background:#0058c9; }

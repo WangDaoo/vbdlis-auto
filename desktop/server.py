@@ -430,7 +430,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": True})
             if action.startswith(("/api/chrome/", "/api/wall/", "/api/sbn/", "/api/run-here/")):
                 server.workspace.check_access(tab)
-                if any(not 1 <= int(n) <= tab.settings.workers for n in [body.get("n", 1), *body.get("ns", [])]):
+                try:
+                    first = body.get("n")
+                    ns = [int(n) for n in [1 if first is None else first, *(body.get("ns") or [])]]
+                except (TypeError, ValueError):
+                    raise ValueError("Luồng không hợp lệ") from None
+                if any(not 1 <= n <= tab.settings.workers for n in ns):
                     raise ValueError("Luồng không hợp lệ")
                 if action in ("/api/chrome/autologin", "/api/chrome/autologin-otp",
                               "/api/chrome/reset-profile", "/api/chrome/import-profile"):
@@ -443,8 +448,12 @@ class Handler(BaseHTTPRequestHandler):
             dispatch(self, tab, action, body)
         except (ConnectionError, BrokenPipeError):
             pass
+        except KeyError as exc:
+            # str(KeyError) chỉ là «'tb'», người dùng không hiểu được.
+            name = exc.args[0] if exc.args else ""
+            self.json({"ok": False, "error": f"Thiếu hoặc sai dữ liệu «{name}» trong yêu cầu."}, 400)
         except Exception as exc:
-            self.json({"ok": False, "error": str(exc)}, 400)
+            self.json({"ok": False, "error": str(exc) or type(exc).__name__}, 400)
 
     def stream(self, tab):
         self.send_response(200)

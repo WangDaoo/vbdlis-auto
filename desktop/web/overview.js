@@ -106,18 +106,20 @@ class TbOverview {
     document.getElementById('mapEmpty').textContent = 'Không có TB khớp bộ lọc.';
     document.getElementById('summaryCount').textContent = c.all.toLocaleString('vi') + ' TB';
     const pct = Math.floor(100 * c.xong / c.all);
-    document.getElementById('summaryDone').textContent = c.xong + ' / ' + c.all + ' hoàn tất · ' + pct + '%';
+    // Chạy thử không tính là hoàn tất; ghi kèm để khỏi tưởng lượt vừa rồi không làm gì.
+    document.getElementById('summaryDone').textContent = c.xong + ' / ' + c.all + ' hoàn tất · ' + pct + '%' +
+      (c.thu ? ' · ' + c.thu + ' đã chạy thử' : '');
     const single = Object.keys(TB_PHASES).find(key => c[key] === c.all);
     this.filters.hidden = s.simple && !!single && s.filter === 'all';
     if (s.simple) {
-      const [done, total] = s.meta.prog;
+      const [done, total] = Array.isArray(s.meta.prog) ? s.meta.prog : [0, 0];
       let status = single ? TB_PHASES[single][0] : c.xong + ' TB hoàn tất';
       if (s.meta.running && total) {
         status = (s.meta.paused ? 'Tạm dừng' : 'Đã xử lý') + ' ' + done + '/' + total + ' · ' + Math.floor(100 * done / total) + '%';
       } else if (single === 'chua' && s.settings.scan_dir) {
         status = 'Tìm thấy ' + s.meta.scan_matched + '/' + c.all + ' thư mục TB';
       } else if (single === 'thu') {
-        status = 'Đã chạy thử · Chưa lưu';
+        status = 'Đã chạy thử · Chưa lưu lên VBDLIS';
       } else if (total) {
         status = (s.settings.mode === 'demo' ? 'Mô phỏng' : 'Đã xử lý') + ' ' + done + '/' + total + ' TB';
       }
@@ -194,7 +196,12 @@ class TbOverview {
         captcha:width / cols >= 94 ? 'Chờ xác thực' : 'Xác thực',
         excel:'Lỗi tệp', kiemtay:'Kiểm tra'}[h.phase] || TB_PHASES[h.phase][1]) :
         (h.worker ? h.worker + ' · ' : '') + TB_PHASES[h.phase][1];
-      const detail = ['TB ' + h.tb, h.status_label, h.worker, h.step, h.problem].filter(Boolean).join(' · ');
+      // Chấm cam ở góc = có cảnh báo (không chặn chạy); rê chuột để đọc.
+      const warn = h.phase !== 'excel' && h.issues?.find(i => i.level === 'WARN');
+      // h.problem thường đã chứa chính câu cảnh báo đó (vd «P09 - …») – không ghi lặp.
+      const warnText = warn && !String(h.problem || '').includes(warn.message) && 'Cảnh báo: ' + warn.message;
+      const detail = ['TB ' + h.tb, h.status_label, h.worker, h.step, h.problem, warnText]
+        .filter(Boolean).join(' · ');
       if (btn.dataset.tb !== h.tb) {
         btn.dataset.tb = h.tb;
         btn.firstElementChild.textContent = h.tb;
@@ -207,6 +214,7 @@ class TbOverview {
       }
       btn.classList.toggle('selected', s.inspectorOpen && s.selectedTb === h.tb);
       btn.classList.toggle('checked', s.checked.has(h.tb));
+      btn.classList.toggle('has-warn', !!warn);
     }
     while (this.rows.childElementCount > j) this.rows.lastElementChild.remove();
   }

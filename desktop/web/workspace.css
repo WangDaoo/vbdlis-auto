@@ -12,7 +12,7 @@
   --font-ui:-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono",Consolas,monospace;
   --row-h:41px; --rail-w:215px; --inspector-w:350px; --radius:8px;
-  --table-layout:36px 68px 144px 106px 123px 145px 56px minmax(156px,1fr) 88px;
+  --table-layout:36px 68px 144px 106px 123px 145px 56px minmax(142px,1fr) 102px;
 }
 [hidden] { display:none!important; }
 * { box-sizing: border-box; }
@@ -141,9 +141,7 @@ h1 { font-size:22px; font-weight:650; line-height:1.25; letter-spacing:-.65px; m
 .chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 #chipBar { padding:10px 12px; border-bottom:1px solid var(--border); gap:6px; }
 .chip { padding: 4px 8px; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-2); }
-.chip .cnt { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .chip.active { background: #086cda; border-color: #086cda; color: #fff; }
-.chip.active .cnt { color: #cbd5e1; }
 
 .banner {
   display: none; align-items: center; justify-content: space-between; gap: 10px;
@@ -388,7 +386,7 @@ h1 { font-size:22px; font-weight:650; line-height:1.25; letter-spacing:-.65px; m
 .page-body > * { flex-shrink:0; }
 .ins-body > * { flex-shrink:0; }
 @media(min-width:1181px) and (max-width:1515px) {
-  .workspace:not(.no-inspector) .vtable-wrap { --table-layout:32px 58px 110px 102px 100px minmax(95px,1fr) 54px minmax(86px,1fr) 77px; }
+  .workspace:not(.no-inspector) .vtable-wrap { --table-layout:32px 58px 110px 102px 100px minmax(85px,1fr) 54px minmax(77px,1fr) 96px; }
   .workspace:not(.no-inspector) :is(.vtable-head, .vtable-scroll) { min-width:735px; }
   .workspace:not(.no-inspector) :is(.vtable-head, .vrow) > div { padding:0 5px; }
 }
@@ -415,7 +413,8 @@ h1 { font-size:22px; font-weight:650; line-height:1.25; letter-spacing:-.65px; m
   :root { --rail-w:196px; --inspector-w:315px; }
   .rail { padding:12px 7px; } .topbar { padding:12px 16px; gap:8px; }
   #lblTopMode { display:none; } .run-actions { flex-wrap:wrap; }
-  .drawer-bar { gap:4px; } .progress-inline { width:84px; }
+  .drawer-bar { gap:4px; flex-wrap:nowrap; overflow:hidden; } .progress-inline { width:84px; }
+  #statSummary { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .workspace { position:relative; grid-template-columns:minmax(0,1fr); }
   .workspace:not(.no-inspector) .inspector { position:absolute; inset:0 0 0 auto; width:min(100%,370px); z-index:6; box-shadow:-6px 0 25px #0001; }
 }

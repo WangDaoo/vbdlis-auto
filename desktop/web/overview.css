@@ -49,6 +49,7 @@
 .tb-tile span { color:var(--phase); font-size:11px; font-weight:500; }
 .tb-tile:is([data-phase=chua],[data-phase=hoan]) span { color:var(--muted); }
 .tb-tile:is(:hover:not(:disabled),.selected) { background:var(--tint); border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+.tb-tile.has-warn::before { content:""; position:absolute; top:4px; left:4px; width:6px; height:6px; border-radius:50%; background:var(--warn); pointer-events:none; }
 .tb-tile.checked::after { position:absolute; inset:0 0 auto auto; content:""; border:6px solid transparent; border-right-color:var(--accent); border-top-color:var(--accent); }
 #view-hoso .toolbar { padding:9px 14px; }
 #view-hoso .toolbar > button { min-height:30px; }

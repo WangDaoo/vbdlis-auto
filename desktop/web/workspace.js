@@ -39,7 +39,7 @@
     fileIssues: [],
     settings: {},
     workers: [],
-    meta: { running: false, paused: false, stopping: false, prog: [0, 0], breaker: 0, captcha: [], can_run: false, why: '', excel_path: '', scan_dir: '', scan_hint: '', data_dir: '', profiles_root: '', logfile: '' },
+    meta: { area: '', running: false, paused: false, stopping: false, prog: [0, 0], breaker: 0, captcha: [], can_run: false, why: '', why_code: '', excel_path: '', excel_name: '', scan_dir: '', scan_hint: '', data_dir: '', profiles_root: '', logfile: '' },
     logs: [],
     errLogs: [],
     dirty: false
@@ -53,6 +53,7 @@
   const quickDir = document.getElementById('quickDir');
   const quickLeader = document.getElementById('quickLeader');
   const quickApply = document.getElementById('quickApply');
+  const quickClear = document.getElementById('quickClear');
   const runControls = document.getElementById('runControls');
   const searchBox = document.querySelector('#view-hoso .search-wrap');
   const resetFilter = document.getElementById('resetFilter');
@@ -82,7 +83,7 @@
   }
 
   function syncQuick(s) {
-    document.getElementById('quickTitle').textContent = 'Hồ sơ ' + S.meta.area;
+    document.getElementById('quickTitle').textContent = ('Hồ sơ ' + (S.meta.area || '')).trim();
     document.getElementById('quickFilename').textContent = S.meta.excel_name || 'Chọn tệp';
     document.getElementById('quickExcel').title = S.meta.excel_path || 'Chọn tệp Excel';
     document.getElementById('leaderField').hidden = !s.stage_b || !('tk_lanh_dao' in s);
@@ -94,6 +95,7 @@
     }
     quickDir.title = s.scan_dir ? S.meta.scan_hint : 'Dán đường dẫn hoặc bấm Thư mục PDF để chọn';
     quickApply.hidden = quickDir.value.trim() === (s.scan_dir || '');
+    quickClear.hidden = !s.scan_dir || !quickApply.hidden || S.meta.running;
   }
 
   async function applyDirectory() {
@@ -117,13 +119,20 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function toast(msg, kind = 'info') {
+  // «18/12/2026 14:32:05» → «18/12 14:32» cho cột hẹp; giờ đủ nằm ở title.
+  function shortTime(s) {
+    return String(s || '').replace(/^(\d\d\/\d\d)\/\d{4} (\d\d:\d\d):\d\d$/, '$1 $2');
+  }
+
+  // Lỗi giữ lâu hơn để kịp đọc; ms = 0 thì giữ tới khi gọi d.remove().
+  function toast(msg, kind = 'info', ms = kind === 'err' ? 8000 : 3800) {
     const wrap = document.getElementById('toastWrap');
     const d = document.createElement('div');
     d.className = 'toast-item t-' + kind;
     d.textContent = msg;
     wrap.appendChild(d);
-    setTimeout(() => d.remove(), 3800);
+    if (ms) setTimeout(() => d.remove(), ms);
+    return d;
   }
 
   async function api(path, body = null) {
@@ -133,7 +142,13 @@
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
     }
-    const r = await fetch(prefix + path, opts);
+    let r;
+    try { r = await fetch(prefix + path, opts); }
+    catch (err) {
+      const msg = 'Không kết nối được với VBDLIS trên máy. Nếu cửa sổ đã đóng, hãy mở lại VBDLIS.';
+      toast(msg, 'err');
+      throw new Error(msg);
+    }
     const data = await r.json().catch(() => ({ ok: false, error: 'Phản hồi không hợp lệ' }));
     if (!r.ok || data.ok === false) {
       const msg = data.error || ('Lỗi HTTP ' + r.status);
@@ -308,16 +323,17 @@
       const meta = BUCKET_META[b] || BUCKET_META.chua;
       const rowCls = (h.tb === S.selectedTb ? ' selected' : '') + (b === 'loi' ? ' row-err' : b === 'kiemtay' ? ' row-manual' : b === 'dang' ? ' row-run' : '');
       const chk = S.checked.has(h.tb) ? 'checked' : '';
+      const step = h.step || (h.blocked && b === 'loi' ? 'Kiểm tra dữ liệu' : '-');
       html += `<div class="vrow${rowCls}" data-tb="${esc(h.tb)}">
         <div class="col-chk"><input type="checkbox" class="row-chk" data-tb="${esc(h.tb)}" ${chk}></div>
         <div class="mono" style="font-weight:600;">${esc(h.tb)}</div>
         <div class="mono muted">${esc(h.sbn || '-')}</div>
         <div>${segHTML(h)}</div>
         <div><span class="pill ${meta.pill}">${meta.dot ? `<span class="status-dot ${meta.dot}"></span>` : ''}${esc(h.status_label)}</span></div>
-        <div class="muted">${esc(h.step || (h.blocked && b === 'loi' ? 'Kiểm tra dữ liệu' : '-'))}</div>
+        <div class="muted" title="${esc(step)}">${esc(step)}</div>
         <div class="mono muted">${esc(h.worker || '-')}</div>
-        <div style="color:${b === 'loi' ? 'var(--danger)' : b === 'kiemtay' ? 'var(--manual)' : 'var(--ink-2)'};">${esc(h.problem || '')}</div>
-        <div class="mono muted">${esc(h.finished_at || '')}</div>
+        <div style="color:${b === 'loi' ? 'var(--danger)' : b === 'kiemtay' ? 'var(--manual)' : 'var(--ink-2)'};" title="${esc(h.problem || '')}">${esc(h.problem || '')}</div>
+        <div class="mono muted" title="${esc(h.finished_at || '')}">${esc(shortTime(h.finished_at))}</div>
       </div>`;
     }
     elVRows.innerHTML = html;
@@ -454,6 +470,9 @@
       document.getElementById('alUser').value = S.settings.tai_khoan;
     }
     document.getElementById('chkHud').checked = Boolean(S.settings.extra && S.settings.extra.hud !== false);
+    for (const id of ['btnPickProfilesDir', 'btnOpenProfilesDir']) {
+      document.getElementById(id).title = 'Thư mục chung hiện tại: ' + (S.meta.profiles_root || '(chưa có)');
+    }
 
     document.getElementById('workerTbody').innerHTML = S.workers.map(w => {
       const bad = w.run_state === 'lỗi' || ['err', 'login', 'tabs', 'reauth', 'unconfigured', 'switch_failed'].includes(w.sess_state);
@@ -541,6 +560,7 @@
     const txt = document.getElementById('bannerText');
     const btn = document.getElementById('bannerAction');
     el.className = 'banner';
+    btn.hidden = false;
     const waiting = waitingForCaptcha();
     el.querySelector('[data-captcha-folder]').hidden = !waiting;
     if (waiting) {
@@ -561,23 +581,34 @@
     if (!isDataView()) return;
     if (S.meta.running && S.meta.paused) {
       el.classList.add('show', 'warn');
-      txt.textContent = 'Đã tạm dừng - các luồng dừng lại sau bước đang làm.';
-      btn.textContent = 'Chạy tiếp';
-      btn.onclick = () => api('/api/pause', {});
+      txt.textContent = 'Đã tạm dừng - các luồng dừng lại sau bước đang làm. Bấm Chạy tiếp để làm tiếp.';
+      // Nút Chạy tiếp đã có ngay ở thanh điều khiển, không lặp lại trên băng thông báo.
+      btn.hidden = true;
+      return;
+    }
+    const pickDir = () => document.getElementById('btnPickDir').click();
+    // Thư mục PDF có nhưng không có thư mục TB nào trùng số TB trong Excel: thường là chọn nhầm cấp thư mục.
+    // Xét trước lỗi «sửa Excel», vì khi đó mọi TB đều báo thiếu file dù Excel không sai.
+    if (!S.meta.running && S.meta.excel_path && S.settings.scan_dir && S.meta.scan_matched === 0 && c.all
+        && S.meta.why_code !== 'scan_dir_missing') {
+      el.classList.add('show', S.meta.can_run ? 'warn' : 'danger');
+      txt.textContent = 'Thư mục PDF không có thư mục TB nào khớp với tệp Excel. Hãy chọn lại thư mục (thư mục chứa các thư mục «TB <số>»).';
+      btn.textContent = 'Chọn thư mục';
+      btn.onclick = pickDir;
       return;
     }
     if (!S.meta.running && S.meta.excel_path && !S.meta.can_run && S.meta.why) {
       el.classList.add('show', 'danger');
       txt.textContent = S.meta.why;
-      if (S.meta.why.includes('thư mục TB')) {
-        txt.textContent = 'Không tìm thấy thư mục PDF. Hãy chọn lại thư mục.';
+      if (S.meta.why_code === 'scan_dir_missing') {
+        txt.textContent = 'Không tìm thấy Thư mục PDF đã chọn. Hãy chọn lại thư mục.';
         btn.textContent = 'Chọn thư mục';
-        btn.onclick = () => document.getElementById('btnPickDir').click();
+        btn.onclick = pickDir;
         return;
       }
       if (S.simple && c.blocked && !S.fileIssues.some(i => i.level === 'BLOCK')) {
-        txt.textContent = 'Chưa có TB đủ dữ liệu. Chọn từng TB để xem phần cần sửa.';
-        btn.textContent = 'Kiểm tra lại';
+        txt.textContent = 'Chưa có TB đủ dữ liệu. Chọn từng TB để xem phần cần sửa, sửa tệp Excel rồi bấm Nạp lại tệp.';
+        btn.textContent = 'Nạp lại tệp';
         btn.onclick = () => document.getElementById('btnReload').click();
         return;
       }
@@ -610,8 +641,9 @@
     document.getElementById('tabLogAll').textContent = 'Nhật ký hoạt động (' + S.logs.length + ')';
     const summary = document.getElementById('statSummary');
     summary.disabled = !c.all;
+    // Chạy thử không tính là hoàn tất – ghi riêng để khỏi tưởng lượt vừa rồi không làm gì.
     summary.textContent = c.all ? c.all + ' TB · ' + c.dang + ' đang chạy · ' + c.xong + ' hoàn tất · ' +
-      c.attention + ' cần xem' : 'Chưa nạp TB';
+      (c.thu ? c.thu + ' đã chạy thử · ' : '') + c.attention + ' cần xem' : 'Chưa nạp TB';
     const [done, total] = S.meta.prog || [0, 0];
     const pct = total ? Math.floor(100 * done / total) : Math.floor(100 * c.xong / Math.max(1, c.all));
     document.getElementById('lblProg').textContent = total ?
@@ -639,8 +671,8 @@
     const empty = !S.meta.excel_path;
     document.body.classList.toggle('empty', empty);
     document.getElementById('welcome').hidden = !empty;
-    document.getElementById('welcomeTitle').textContent = 'Mở hồ sơ ' + S.meta.area;
-    document.getElementById('areaSettings').textContent = 'Nghiệp vụ ' + S.meta.area;
+    document.getElementById('welcomeTitle').textContent = ('Mở hồ sơ ' + (S.meta.area || '')).trim();
+    document.getElementById('areaSettings').textContent = ('Nghiệp vụ ' + (S.meta.area || '')).trim();
     document.getElementById('lblTopMode').textContent = s.mode === 'real' ? 'VBDLIS' : 'Mô phỏng';
     document.getElementById('btnRetryK').hidden = !c.kErr;
     document.getElementById('btnPause').hidden = !running;
@@ -683,8 +715,8 @@
     parent.postMessage({ type: 'status', running, waiting: waitingForCaptcha() }, location.origin);
     document.getElementById('lblExcel').textContent = S.meta.excel_name || 'Chọn tệp Excel';
     document.getElementById('btnPickExcel').title = S.meta.excel_path || 'Chọn file Excel / CSV dữ liệu';
-    document.getElementById('lblDir').textContent = s.scan_dir ? S.meta.scan_hint : 'Thư mục hồ sơ';
-    document.getElementById('btnPickDir').title = s.scan_dir || 'Chọn thư mục TB chứa file ký số';
+    document.getElementById('lblDir').textContent = s.scan_dir ? S.meta.scan_hint : 'Thư mục PDF';
+    document.getElementById('btnPickDir').title = s.scan_dir || 'Chọn Thư mục PDF (chứa các thư mục TB)';
     document.getElementById('btnClearDir').style.display = s.scan_dir && !running ? '' : 'none';
 
     document.getElementById('navCntHoso').textContent = c.all;
@@ -698,14 +730,12 @@
     document.getElementById('btnModeDry').disabled = running;
     document.getElementById('btnModeReal').disabled = running;
     document.querySelector('.mode-switch').hidden = s.mode !== 'real';
-    document.getElementById('chkHideChrome').checked = Boolean(s.hide_chrome);
-    document.getElementById('chkHideChrome').disabled = running;
-    document.getElementById('chkHideChrome').closest('label').hidden = s.mode !== 'real';
     document.getElementById('btnRunHere').hidden = vietYen || s.mode !== 'real';
     document.getElementById('btnFindSbn').hidden = vietYen || s.mode !== 'real';
 
     const btnRun = document.getElementById('btnRun');
-    btnRun.className = (S.simple || isDry || s.mode !== 'real') ? 'btn-primary' : 'btn-danger';
+    // Bản dùng hằng ngày luôn chạy thật và có hộp xác nhận đỏ; chỉ bản thử nghiệm mới tô đỏ nút khi chạy thật.
+    btnRun.className = ((S.simple && !S.meta.test_mode) || isDry || s.mode !== 'real') ? 'btn-primary' : 'btn-danger';
     const selN = S.checked.size;
     document.getElementById('lblRun').textContent = (s.mode === 'demo' ? 'Mô phỏng' : isDry ? 'Chạy thử' : 'Chạy thật') + (selN ? ` (${selN})` : '');
     btnRun.hidden = S.simple && !!running;
@@ -716,14 +746,17 @@
       if (!S.meta.test_mode) document.getElementById('lblRun').textContent = 'Chạy';
       if (s.mode === 'demo') document.getElementById('lblRun').textContent = 'Chạy mô phỏng';
       if (busy || moving.length) document.getElementById('lblRun').textContent = 'Đang chuẩn bị…';
-      for (const id of ['quickExcel', 'quickFolder', 'quickDir', 'quickApply', 'quickLeader']) {
+      for (const id of ['quickExcel', 'quickFolder', 'quickDir', 'quickApply', 'quickClear', 'quickLeader']) {
         document.getElementById(id).disabled = running || busy || !S.meta.area;
       }
       searchBox.hidden = c.all < 12 && !S.search;
     } else searchBox.hidden = false;
 
     document.getElementById('btnPause').disabled = !running || S.meta.stopping;
-    document.getElementById('btnPause').lastElementChild.textContent = S.meta.paused ? 'Chạy tiếp' : 'Tạm dừng';
+    const btnPause = document.getElementById('btnPause');
+    btnPause.lastElementChild.textContent = S.meta.paused ? 'Chạy tiếp' : 'Tạm dừng';
+    btnPause.title = S.meta.paused ? 'Chạy tiếp từ bước đang dừng' : 'Tạm dừng sau bước đang làm';
+    btnPause.querySelector('use').setAttribute('href', S.meta.paused ? '#ic-play' : '#ic-pause');
     document.getElementById('btnStop').disabled = !running || S.meta.stopping;
     document.getElementById('btnStop').lastElementChild.textContent = S.meta.stopping ? 'Đang dừng...' : 'Dừng';
     document.getElementById('btnExport').disabled = running || !S.hoso.length;
@@ -925,7 +958,7 @@
   /* ===== SETTINGS FORM SYNC ===== */
   const CFG_STR = ['tai_khoan', 'phuong_xa', 'quy_trinh', 'dieu_kien_cap_giay', 'tk_chuyen_vien',
     'tk_lanh_dao', 'noi_cap', 'thoi_han_nn', 'nguon_goc_nn', 'thoi_han_dat_o', 'nguon_goc_dat_o', 'loai_hsq_don',
-    'loai_hsq_thong_bao', 'base_url', 'profiles_dir', 'chrome_path', 'chromedriver_path', 'nhe_chan', 'nhe_an'];
+    'loai_hsq_thong_bao', 'base_url', 'chrome_path', 'chromedriver_path', 'nhe_chan', 'nhe_an'];
   if (area === 'bac-lung') CFG_STR.push('ten_giay_to_tn', 'loai_hsq_giay_to');
   else document.querySelectorAll('[data-bl]').forEach(el => el.hidden = true);
   const CFG_BOOL = ['stage_a', 'stage_b', 'tu_ket_iso', 'dang_ky_lan_dau', 'tu_tra_ho_so', 'che_do_nhe', 'dry_run', 'hide_chrome', 'chrome_app_mode'];
@@ -960,6 +993,7 @@
     for (const k of CFG_NUM) { const el = document.getElementById('cfg_' + k); if (el) el.value = s[k] ?? ''; }
     document.querySelectorAll('input[name="cfgMode"]').forEach(r => { r.checked = r.value === (s.mode || 'demo'); });
     document.getElementById('cfgDataDir').textContent = S.meta.data_dir || '';
+    document.getElementById('cfgProfilesDir').textContent = (S.meta.profiles_root || '') + ' · đổi ở mục Luồng Chrome';
   }
 
   async function saveSettings(patch = null) {
@@ -1211,8 +1245,10 @@
   document.getElementById('quickFolder').onclick = () => document.getElementById('btnPickDir').click();
   quickDir.oninput = () => {
     quickApply.hidden = quickDir.value.trim() === (S.settings.scan_dir || '');
+    quickClear.hidden = !S.settings.scan_dir || !quickApply.hidden;
     scheduleRender();
   };
+  quickClear.onclick = () => document.getElementById('btnClearDir').click();
   quickDir.onkeydown = event => { if (event.key === 'Enter') quickApply.click(); };
   quickApply.onclick = async () => {
     if (preparing) return;
@@ -1271,7 +1307,6 @@
 
   document.getElementById('btnModeDry').addEventListener('click', () => saveSettings({ dry_run: true }));
   document.getElementById('btnModeReal').addEventListener('click', () => saveSettings({ dry_run: false }));
-  document.getElementById('chkHideChrome').addEventListener('change', e => saveSettings({ hide_chrome: e.target.checked }));
 
   document.getElementById('btnRun').addEventListener('click', async () => {
     if (preparing || S.meta.running) return;
@@ -1626,10 +1661,6 @@
     onOk: () => saveSettings({switch_forget: true})
   });
   document.getElementById('btnSaveSettings').addEventListener('click', () => saveSettings());
-  document.getElementById('btnCfgPickProf').addEventListener('click', async () => {
-    const d = await api('/api/dialog/pick-profiles', {});
-    if (d.state) applyFullState(d.state);
-  });
   document.getElementById('btnCfgPickChrome').addEventListener('click', async () => {
     const d = await api('/api/dialog/pick-exe', { key: 'chrome_path' });
     if (d.path) document.getElementById('cfg_chrome_path').value = d.path;
@@ -1744,15 +1775,27 @@
   });
 
   /* ===== SSE CONNECTION ===== */
+  let sseFails = 0;
+  let sseLost = null;
   function connectSSE() {
     const es = new EventSource(prefix + '/api/events?token=' + encodeURIComponent(TOKEN));
-    es.onopen = () => loadFullState();
+    es.onopen = () => {
+      sseFails = 0;
+      sseLost?.remove();
+      sseLost = null;
+      loadFullState();
+    };
     es.onmessage = ev => {
       try { applyPatch(JSON.parse(ev.data)); } catch (err) {}
     };
     es.onerror = () => {
       es.close();
-      setTimeout(connectSSE, 1500);
+      sseFails += 1;
+      // Mất kết nối liên tục: báo một lần, giữ thông báo, thử lại thưa dần.
+      if (sseFails === 4 && !sseLost) {
+        sseLost = toast('Mất kết nối với VBDLIS trên máy - số liệu trên màn hình có thể đã cũ. Nếu không tự nối lại, hãy đóng và mở lại VBDLIS.', 'err', 0);
+      }
+      setTimeout(connectSSE, Math.min(10000, 1500 * sseFails));
     };
   }
 

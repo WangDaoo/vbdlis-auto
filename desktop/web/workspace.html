@@ -61,6 +61,7 @@
             <input id="quickDir" type="text" autocomplete="off" spellcheck="false" aria-label="Đường dẫn thư mục PDF" placeholder="Chọn hoặc dán đường dẫn">
           </div>
           <button id="quickApply" hidden>Áp dụng</button>
+          <button id="quickClear" hidden title="Bỏ Thư mục PDF" aria-label="Bỏ Thư mục PDF"><svg class="ic"><use href="#ic-x"/></svg></button>
           <svg class="ic next"><use href="#ic-chev-r"/></svg>
         </div>
         <label id="leaderField" for="quickLeader">
@@ -82,7 +83,7 @@
     <div class="top-group">
       <button class="btn-sm" id="btnTopChrome" title="Quản lý luồng Chrome & đăng nhập">
         <span class="status-dot" id="topChromeDot"></span>
-        <span id="topChromeText">0/2 luồng sẵn sàng</span>
+        <span id="topChromeText">Luồng Chrome</span>
       </button>
     </div>
 
@@ -93,9 +94,6 @@
         <button id="btnModeDry" class="active-dry" title="Dừng trước mọi nút không hoàn tác được">Chạy thử</button>
         <button id="btnModeReal" title="Bấm thật các nút Lưu / Thực thi trên VBDLIS">Chạy thật</button>
       </div>
-      <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink-2);margin:0 4px;">
-        <input type="checkbox" id="chkHideChrome"> Ẩn Chrome
-      </label>
       <div id="runControls">
       <button class="btn-primary" id="btnRun" disabled>
         <svg class="ic"><use href="#ic-play"/></svg>
@@ -136,11 +134,11 @@
       </button>
       <button class="rail-item" data-view="wall">
         <span class="rail-left"><svg class="ic"><use href="#ic-grid"/></svg>Lưới Chrome</span>
-        <span class="rail-badge" id="navCntWall">2</span>
+        <span class="rail-badge" id="navCntWall">0</span>
       </button>
       <button class="rail-item" data-view="luong">
         <span class="rail-left"><svg class="ic"><use href="#ic-layers"/></svg>Luồng Chrome</span>
-        <span class="rail-badge" id="navCntLuong">2</span>
+        <span class="rail-badge" id="navCntLuong">0</span>
       </button>
       <button class="rail-item" data-view="kiemtra">
         <span class="rail-left"><svg class="ic"><use href="#ic-shield"/></svg>Kiểm tra dữ liệu</span>
@@ -156,11 +154,11 @@
         <svg class="ic"><use href="#ic-file"/></svg>
         <span class="label" id="lblExcel">Chọn tệp Excel</span>
       </button>
-      <button class="file-pill" id="btnPickDir" title="Chọn thư mục hồ sơ quét">
+      <button class="file-pill" id="btnPickDir" title="Chọn Thư mục PDF (chứa các thư mục TB)">
         <svg class="ic"><use href="#ic-folder"/></svg>
-        <span class="label" id="lblDir">Thư mục hồ sơ</span>
+        <span class="label" id="lblDir">Thư mục PDF</span>
       </button>
-      <button class="btn-sm btn-ghost" id="btnClearDir" title="Bỏ gán thư mục TB" style="display:none;"><svg class="ic"><use href="#ic-x"/></svg></button>
+      <button class="btn-sm btn-ghost" id="btnClearDir" title="Bỏ Thư mục PDF" style="display:none;"><svg class="ic"><use href="#ic-x"/></svg></button>
       <button class="btn-sm" id="btnReload" title="Kiểm tra / Nạp lại dữ liệu">
         <svg class="ic"><use href="#ic-refresh"/></svg>
         <span>Kiểm tra lại</span>
@@ -551,12 +549,7 @@
               <div class="field-group">
                 <h3>Chrome và hiệu năng</h3>
                 <div class="field"><label>Địa chỉ VBDLIS</label><input type="text" id="cfg_base_url" class="mono"></div>
-                <div class="field"><label>Thư mục Chrome chung</label>
-                  <div class="field-inline">
-                    <input type="text" id="cfg_profiles_dir" placeholder="Thư mục chứa w1, w2, …">
-                    <button class="btn-sm" id="btnCfgPickProf">Chọn...</button>
-                  </div>
-                </div>
+                <div class="field"><label>Thư mục Chrome chung</label><span class="mono muted" id="cfgProfilesDir" style="font-size:11.5px;word-break:break-all;" title="Đổi ở mục Luồng Chrome"></span></div>
                 <div class="field"><label>Chrome (trống = tự tìm)</label>
                   <div class="field-inline">
                     <input type="text" id="cfg_chrome_path">
@@ -588,7 +581,7 @@
                 <div class="field"><label>Giai đoạn</label><div class="stages">
                   <label><input type="checkbox" id="cfg_stage_a"> Tiếp nhận</label>
                   <label><input type="checkbox" id="cfg_stage_b"> Nhập đơn</label>
-                  <label><input type="checkbox" id="cfg_stage_c" disabled> Hoàn tất khi đã chọn thư mục hồ sơ</label>
+                  <label title="Tự bật khi đã chọn Thư mục PDF, tự tắt khi bỏ thư mục"><input type="checkbox" id="cfg_stage_c" disabled> Hoàn tất (tự bật khi đã chọn Thư mục PDF)</label>
                 </div></div>
                 <div class="field" data-test-only><label>Nguồn chạy</label>
                   <div style="display:flex;gap:14px;">

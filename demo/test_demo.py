@@ -14,9 +14,12 @@ except ImportError:
 @unittest.skipUnless(sync_playwright, "Cần Playwright và Chrome")
 class DemoTests(unittest.TestCase):
     def test_offline_and_localhost(self):
-        with local_server(0) as server, sync_playwright() as pw:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            self.addCleanup(server.shutdown)
+        # Dừng vòng phục vụ rồi mới đóng cổng; đóng trước sẽ làm luồng serve_forever báo lỗi.
+        server = local_server(0)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with sync_playwright() as pw:
             base = f"http://127.0.0.1:{server.server_port}/"
             browser = pw.chromium.launch(channel="chrome")
             html = Path(__file__).parent / "bac-lung" / "index.html"

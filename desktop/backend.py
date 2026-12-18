@@ -63,8 +63,11 @@ STATUS_LABEL_KEY = {
     "redo": "Làm lại từ Tiếp nhận",
 }
 _STRIP_SYM = re.compile(r"^[✓✔✗✖✕⛔⚠🔧◐○◇◆▶◀⏸ℹ✎⬇☰↻\s]+")
-_ANY_EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+# Bỏ luôn dấu cách liền sau biểu tượng: «⚠ Lưu hồ sơ» → «Lưu hồ sơ» (không sót « Lưu hồ sơ»).
+_ANY_EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]\uFE0F?\s*")
 _TB_PREFIX = re.compile(r"^TB [^:]{1,24}: ")
+# Giao diện nhận ra lỗi này qua why_code, không dò theo chữ.
+WHY_SCAN_DIR_MISSING = "Không thấy Thư mục PDF đã chọn - chọn lại hoặc bỏ chọn"
 
 
 def _clean(text: str) -> str:
@@ -296,7 +299,7 @@ class Backend:
             return "Lượt sau: Nhập đơn -> chuyển Lãnh đạo."
         txt = "Lượt sau: 5 tác vụ -> Kết ISO -> Trả kết quả."
         if not self.settings.scan_dir:
-            txt += " Cần gán thư mục TB."
+            txt += " Cần chọn Thư mục PDF."
         if not h.so_bien_nhan:
             txt += " Chưa có SBN: app tự dò (chỉ đọc)."
         return txt
@@ -506,10 +509,12 @@ class Backend:
             return False, "Việt Yên hiện chỉ hỗ trợ đăng nhập và kiểm tra phiên. Chưa hỗ trợ nhập hồ sơ thật."
         if not self.settings.stages:
             return False, "Hãy chọn ít nhất một giai đoạn trong Cài đặt."
-        ok, why = validator.can_run(self.ds)
         s = self.settings
-        if ok and s.scan_dir and not os.path.isdir(s.scan_dir):
-            return False, "Không thấy thư mục TB đã gán - chọn lại hoặc bỏ gán"
+        # Xét trước kết quả kiểm dữ liệu: thư mục mất thì mọi TB đều báo thiếu file,
+        # nhưng nguyên nhân thật là thư mục chứ không phải tệp Excel.
+        if s.scan_dir and not os.path.isdir(s.scan_dir):
+            return False, WHY_SCAN_DIR_MISSING
+        ok, why = validator.can_run(self.ds)
         err_l = parse_luong(s.chi_luong, s.workers)[1]
         if ok and err_l:
             return False, err_l
@@ -518,9 +523,9 @@ class Backend:
     def _scan_hint(self) -> str:
         s = self.settings
         if not s.scan_dir:
-            return "Chưa gán thư mục TB"
+            return "Chưa chọn Thư mục PDF"
         if not os.path.isdir(s.scan_dir):
-            return "Thư mục TB không tồn tại"
+            return "Thư mục PDF không tồn tại"
         if not self.ds:
             return f"{_short(s.scan_dir)} (chờ nạp Excel)"
         matched = self.scan_info.get("matched", 0)
@@ -542,6 +547,7 @@ class Backend:
             "captcha": self.engine.waiting_captcha() if running else [],
             "can_run": ok,
             "why": _clean(why),
+            "why_code": "scan_dir_missing" if why == WHY_SCAN_DIR_MISSING else "",
             "excel_path": self.ds.path if self.ds else "",
             "excel_name": os.path.basename(self.ds.path) if self.ds else "",
             "scan_dir": self.settings.scan_dir or "",
@@ -777,7 +783,7 @@ class Backend:
     def set_scan_dir(self, raw: str) -> dict:
         with self.lock:
             if self._running():
-                raise ValueError("Đang chạy - không đổi được thư mục TB")
+                raise ValueError("Đang chạy - không đổi được Thư mục PDF")
             path = scan_dir.normalize_dir_input(raw)
             if path and not os.path.isdir(path):
                 raise ValueError(f"Thư mục không tồn tại: {path}")
@@ -786,7 +792,7 @@ class Backend:
             self.save_settings(self.settings)
             if self.ds:
                 return self.load_file(self.ds.path)
-            self.log_line("info", f"Thư mục TB: {path or '(đã bỏ)'}", emit=False)
+            self.log_line("info", f"Thư mục PDF: {path or '(đã bỏ)'}", emit=False)
             st = self.full_state()
         self._broadcast({"reload": True})
         return st

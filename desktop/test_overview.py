@@ -161,6 +161,47 @@ class OverviewTests(unittest.TestCase):
             rows = json.loads(messages.get(timeout=3)).get("tbs", [])
             self.assertEqual([(r["tb"], r["worker"], r["phase"]) for r in rows], [(h.tb, "L2", phase)])
 
+    def test_missing_pdf_folder_has_reason_code(self):
+        tab = self.web.workspace.get("bac-lung")
+        tab.load_file(sample(tab, self.root, 2))
+        self.assertEqual(tab.full_state()["meta"]["why_code"], "")
+        tab.settings.scan_dir = os.path.join(self.root, "da-xoa")
+        meta = tab.full_state()["meta"]
+        self.assertFalse(meta["can_run"])
+        self.assertEqual(meta["why_code"], "scan_dir_missing")
+
+    def test_deleted_pdf_folder_wins_over_blocked_rows(self):
+        # Thư mục không khớp TB nào → mọi TB bị chặn vì thiếu file. Xoá thư mục đi thì lý do
+        # phải là «mất thư mục», không phải «sửa tệp Excel».
+        tab = self.web.workspace.get("bac-lung")
+        tab.load_file(sample(tab, self.root, 2))
+        folder = Path(self.root) / "PDF-khac"
+        (folder / "TB 9999").mkdir(parents=True)
+        tab.set_scan_dir(str(folder))
+        self.assertFalse(tab.full_state()["meta"]["can_run"])
+        (folder / "TB 9999").rmdir()
+        folder.rmdir()
+        self.assertEqual(tab.full_state()["meta"]["why_code"], "scan_dir_missing")
+
+    def test_icons_inside_text_leave_no_gap(self):
+        backend = load_module("bac-lung", "backend")
+        self.assertEqual(backend._clean("Dừng trước «⚠ Lưu hồ sơ»"), "Dừng trước «Lưu hồ sơ»")
+        self.assertEqual(backend._clean("⚠️ Cảnh báo  mới ✓"), "Cảnh báo mới")
+
+    def test_missing_field_error_is_readable(self):
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+        self.addCleanup(self.web.shutdown)
+        req = Request(self.web.origin + "/bac-lung/api/data/load", data=b"{}", method="POST",
+                      headers={"X-Token": self.web.token, "Content-Type": "application/json"})
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(req, timeout=5)
+        body = json.loads(caught.exception.read())
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 400)
+        self.assertIn("«path»", body["error"])
+
     def test_distinct_phases(self):
         for key in AREAS:
             tab = self.web.workspace.get(key)

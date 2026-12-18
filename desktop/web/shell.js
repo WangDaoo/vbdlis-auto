@@ -9,6 +9,7 @@ const advanced = document.getElementById('advanced');
 let selected;
 let desired;
 let switching = false;
+let noticeTimer = 0;
 let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 
 function applyTheme() {
@@ -23,6 +24,14 @@ function informFrames() {
     frame.contentWindow.postMessage({ type: 'area', active: key === selected, theme,
       advanced: advanced.getAttribute('aria-pressed') === 'true' }, location.origin);
   }
+}
+
+// Một hẹn giờ chung: thông báo mới không bị hẹn giờ của thông báo cũ tắt sớm.
+function say(text, ms) {
+  clearTimeout(noticeTimer);
+  notice.textContent = text;
+  notice.hidden = !text;
+  if (text) noticeTimer = setTimeout(() => { notice.hidden = true; }, ms);
 }
 
 function show(tab, owner) {
@@ -45,12 +54,10 @@ function show(tab, owner) {
   }
   for (const [key, frame] of panels) frame.hidden = key !== selected;
   document.title = 'VBDLIS · ' + tab.textContent;
+  // Giữ địa bàn trên địa chỉ để tải lại trang vẫn mở đúng tab.
+  if (location.hash !== '#' + tab.id) history.replaceState(null, '', '#' + tab.id);
   informFrames();
-  notice.hidden = !owner;
-  if (owner) {
-    notice.textContent = owner + ' đang dùng Chrome. Bạn vẫn có thể kiểm tra dữ liệu ở tab này.';
-    setTimeout(() => { notice.hidden = true; }, 4500);
-  }
+  say(owner ? owner + ' đang dùng Chrome. Bạn vẫn có thể kiểm tra dữ liệu ở tab này.' : '', 4500);
 }
 
 async function activate(tab) {
@@ -68,8 +75,7 @@ async function activate(tab) {
       show(next, result.owner);
     }
   } catch (error) {
-    notice.textContent = 'Không mở được địa bàn. ' + error.message;
-    notice.hidden = false;
+    say('Không mở được địa bàn. ' + error.message, 8000);
   } finally {
     switching = false;
   }

@@ -89,8 +89,9 @@ def dispatch(self, backend, p, body):
         cnt = backend.autologin_otp(body.get("code", ""), bool(body.get("remember", True)))
         self.json({"ok": True, "count": cnt})
     elif p == "/api/chrome/hud":
-        backend.settings.extra["hud"] = bool(body.get("enabled", True))
-        backend.save_settings(backend.settings)
+        with backend.lock:
+            backend.settings.extra["hud"] = bool(body.get("enabled", True))
+            backend.save_settings(backend.settings)
         self.json({"ok": True})
     elif p == "/api/wall/snap":
         shots = backend.wall_snap([int(x) for x in body.get("ns", [])], int(body.get("quality", 35)))
@@ -109,7 +110,7 @@ def dispatch(self, backend, p, body):
     elif p == "/api/dialog/pick-dir":
         cur = backend.settings.scan_dir
         with backend._dlg_lock:
-            dp = _native_dialog("dir", title="Chọn thư mục TB (file ký số)",
+            dp = _native_dialog("dir", title="Chọn Thư mục PDF (chứa các thư mục TB)",
                                 initialdir=cur if cur and os.path.isdir(cur) else None)
         self.json({"ok": True, "state": backend.set_scan_dir(dp) if dp else None})
     elif p == "/api/dialog/pick-profiles":
